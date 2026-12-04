@@ -231,7 +231,13 @@ async function boot() {
     sb.from("classes").select("id,name,sort_order").order("sort_order"),
     sb.from("enrollments").select("class_id").eq("user_id", me.id),
   ]);
-  if (error || !prof) { $app.innerHTML = `<div class="card"><h3>Profile not found</h3><p>Please contact the Academy.</p></div>`; return; }
+  if (error || !prof) {
+    $logout.classList.remove("hidden");
+    $app.innerHTML = `<div class="card"><h3>Profile not found</h3><p class="muted">इस खाते की प्रोफ़ाइल नहीं मिली। कृपया Academy से संपर्क करें या दूसरे खाते से लॉगिन करें।</p><button class="gold" id="pnfLogout" style="margin-top:8px">🚪 Logout / फिर से लॉगिन करें</button></div>`;
+    const b = document.getElementById("pnfLogout");
+    if (b) b.onclick = async () => { await sb.auth.signOut(); location.reload(); };
+    return;
+  }
   profile = prof;
   if (pendingRoleHint) {
     if (profile.role !== pendingRoleHint) toast("यह खाता " + ({ student: "छात्र", teacher: "शिक्षक", admin: "एडमिन", parent: "अभिभावक" }[profile.role] || profile.role) + " के रूप में है — उसी से लॉगिन हो गया है");
@@ -306,7 +312,7 @@ function renderShell() {
   ];
   const staffBarIds = staffBar.map(([id]) => id);
   const navHTML = !isStaff()
-    ? [["home", "🏠", "Home"], ["study", "📚", "Study"], ["tests", "📝", "Test"], ["profile", "👤", "Profile"]].map(([id, ic, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}"><span class="ic">${ic}</span>${label}</button>`).join("")
+    ? [["home", "🏠", "Home"], ["study", "📚", "Study"], ["tests", "📝", "Tests"], ["tutor", "🤖", "AI Tutor"], ["profile", "👤", "Profile"]].map(([id, ic, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}"><span class="ic">${ic}</span>${label}</button>`).join("")
     : staffBar.map(([id, ic, label]) => `<button data-tab="${id}" class="${tab === id || (id === "more" && !staffBarIds.includes(tab)) ? "active" : ""}"><span class="ic">${ic}</span>${label}</button>`).join("");
   const extraTabs = [
     { id: "doubts", ic: "❓", label: "Doubts" },
@@ -463,45 +469,84 @@ async function renderHome() {
     const recent = (attempts || []).slice(0, 3);
     const pillFor = (p) => p >= 75 ? `<span class="pill green">बहुत अच्छा</span>` : p >= 50 ? `<span class="pill green">अच्छा</span>` : p >= 33 ? `<span class="pill gold">ठीक है</span>` : `<span class="pill red">अभ्यास करें</span>`;
 
+    const mySubjList = (subjects || []).filter(s => enrolledIds.includes(s.class_id));
     $app.innerHTML = `
-      <div class="dash-head" id="dashHead" role="button">
+      <div class="pw-hero" id="dashHead" role="button">
         <div class="avatar">${greetPhoto ? `<img src="${greetPhoto}" alt="">` : esc((profile.full_name || "T").trim()[0].toUpperCase())}</div>
         <div style="flex:1; min-width:0">
-          <div class="dh-name">${esc(profile.full_name)}</div>
-          <div class="dh-sub">${clsNames ? esc(clsNames) : "Target Academy"} • छात्र</div>
+          <div class="pw-hero-greet">नमस्ते, स्वागत है 👋</div>
+          <div class="pw-hero-name">${esc(profile.full_name)}</div>
+          <div class="pw-hero-badges">
+            <span class="pw-batch-pill">🎓 ${clsNames ? esc(clsNames) : "Target Academy"}</span>
+            <span class="pw-batch-pill">⚡ ${(attempts || []).length} टेस्ट पूरे</span>
+          </div>
         </div>
-        <span class="dh-chev">›</span>
+        <span class="pw-hero-chev">›</span>
       </div>
-      <div class="motto"><span class="mo-ic">🔔</span><span>मेहनत आज की पहचान है, कल यही सफलता बनेगी।</span></div>
+      ${mySubjList.length ? `
+        <div class="pw-sec-head">
+          <div class="pw-sec-title">📚 मेरे विषय • My Subjects</div>
+          <button type="button" class="pw-sec-more" data-go="study">सभी देखें ›</button>
+        </div>
+        <div class="pw-subj-grid">
+          ${mySubjList.map(s => {
+            const st = subjStyle(s.name);
+            return `<div class="pw-subj-card" data-open-subj="${s.id}" style="--sc:${st.c}">
+              <div class="pw-subj-ic">${st.i}</div>
+              <div class="pw-subj-info">
+                <div class="pw-subj-name">${esc(s.name)}</div>
+                <div class="pw-subj-sub">नोट्स व PDF ›</div>
+              </div>
+            </div>`;
+          }).join("")}
+        </div>` : ""}
+      <div class="pw-sec-head">
+        <div class="pw-sec-title">⚡ त्वरित सेवाएँ • Quick Hub</div>
+      </div>
+      <div class="pw-hub-grid">
+        <div class="pw-hub-item" data-go="tutor"><div class="pw-hub-ic" style="background:#eeecfc">🤖</div><div class="pw-hub-lbl">AI Tutor</div></div>
+        <div class="pw-hub-item" data-go="live"><div class="pw-hub-ic" style="background:#fee2e2">📺</div><div class="pw-hub-lbl">Live Class</div></div>
+        <div class="pw-hub-item" data-go="homework"><div class="pw-hub-ic" style="background:#e6f7f0">📒</div><div class="pw-hub-lbl">Homework</div>${hwPending ? `<span class="pw-hub-dot">${hwPending}</span>` : ""}</div>
+        <div class="pw-hub-item" data-go="attendance"><div class="pw-hub-ic" style="background:#e8f0fe">✅</div><div class="pw-hub-lbl">Attendance</div></div>
+        <div class="pw-hub-item" data-go="fees"><div class="pw-hub-ic" style="background:#fef3c7">💰</div><div class="pw-hub-lbl">Fees</div></div>
+        <div class="pw-hub-item" data-go="top"><div class="pw-hub-ic" style="background:#f3e8ff">🏆</div><div class="pw-hub-lbl">Top Rank</div></div>
+      </div>
       ${examCdHTML()}
       ${streakCardHTML(me.id, { attemptsCount: (attempts || []).length, attPresent })}
       <div class="stile-grid">
-        <div class="stile" data-go="timetable"><span class="si2" style="background:#e8f1fe">📅</span><div class="sl">आज की क्लास</div><div class="sv">${todayTT.length ? todayTT.length + " क्लास" : "कोई नहीं"}</div><div class="ssub">${todayTT.length ? esc(subById[todayTT[0].subject_id]?.name || "क्लास") + " • " + String(todayTT[0].starts_at || "").slice(0, 5) : "आज कोई क्लास नहीं है"}</div></div>
-        <div class="stile" data-go="tests"><span class="si2" style="background:#e2f4ec">📝</span><div class="sl">अगली परीक्षा</div><div class="sv">${nextTest ? (nextTest.starts_at ? new Date(nextTest.starts_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" }) : "तैयार है") : "—"}</div><div class="ssub">${nextTest ? esc(nextTest.title) : "कोई आगामी टेस्ट नहीं"}</div></div>
+        <div class="stile" data-go="timetable"><span class="si2" style="background:#e8f0fe">📅</span><div class="sl">आज की क्लास</div><div class="sv">${todayTT.length ? todayTT.length + " क्लास" : "कोई नहीं"}</div><div class="ssub">${todayTT.length ? esc(subById[todayTT[0].subject_id]?.name || "क्लास") + " • " + String(todayTT[0].starts_at || "").slice(0, 5) : "आज कोई क्लास नहीं है"}</div></div>
+        <div class="stile" data-go="tests"><span class="si2" style="background:#eeecfc">📝</span><div class="sl">अगली परीक्षा</div><div class="sv">${nextTest ? (nextTest.starts_at ? new Date(nextTest.starts_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" }) : "तैयार है") : "—"}</div><div class="ssub">${nextTest ? esc(nextTest.title) : "कोई आगामी टेस्ट नहीं"}</div></div>
         <div class="stile" data-go="attendance"><span class="si2" style="background:#e6f7f0">✅</span><div class="sl">उपस्थिति</div><div class="sv">${attPct === null ? "—" : attPct + "%"}</div><div class="ssub">${attTotal ? attPresent + "/" + attTotal + " दिन उपस्थित" : "अभी रिकॉर्ड नहीं"}</div></div>
-        <div class="stile" data-go="fees"><span class="si2" style="background:#fdf3d7">₹</span><div class="sl">फ़ीस स्थिति</div><div class="sv">${feeDue > 0 ? "₹" + feeDue.toLocaleString("en-IN") : "₹0"}</div><div class="ssub" style="color:${feeDue > 0 ? "var(--bad)" : "var(--ok)"}; font-weight:800">${feeDue > 0 ? "बकाया है" : "कोई बकाया नहीं 🎉"}</div></div>
+        <div class="stile" data-go="fees"><span class="si2" style="background:#fef3c7">₹</span><div class="sl">फ़ीस स्थिति</div><div class="sv">${feeDue > 0 ? "₹" + feeDue.toLocaleString("en-IN") : "₹0"}</div><div class="ssub" style="color:${feeDue > 0 ? "var(--bad)" : "var(--ok)"}; font-weight:800">${feeDue > 0 ? "बकाया है" : "कोई बकाया नहीं 🎉"}</div></div>
       </div>
-      <div class="card"><h3>हाल के परिणाम</h3>
-        ${recent.length ? recent.map(a => { const t = testById[a.test_id]; return `<div class="frow"><div class="fic" style="background:${a.passed ? "#e2f4ec" : "#fdecea"}">${a.passed ? "🏆" : "📝"}</div>
+      <div class="card"><h3>🏆 हाल के परिणाम</h3>
+        ${recent.length ? recent.map(a => { const t = testById[a.test_id]; return `<div class="frow"><div class="fic" style="background:${a.passed ? "#e6f7f0" : "#fee2e2"}">${a.passed ? "🏆" : "📝"}</div>
           <div style="flex:1; min-width:0"><div class="ft">${esc(t?.title || "टेस्ट")}</div><div class="fs">${t?.subject_id && subById[t.subject_id] ? esc(subById[t.subject_id].name) + " • " : ""}${new Date(a.submitted_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}</div></div>
-          <div style="text-align:right; flex:0 0 auto"><div style="font-weight:900; color:var(--navy)">${a.score}/${a.max_score}</div>${pillFor(+a.percent || 0)}</div></div>`; }).join("") : `<p class="muted" style="margin:0">अभी कोई टेस्ट नहीं दिया है — पहला टेस्ट देकर शुरुआत करें।</p>`}
+          <div style="text-align:right; flex:0 0 auto"><div style="font-weight:900; color:var(--ink)">${a.score}/${a.max_score}</div>${pillFor(+a.percent || 0)}</div></div>`; }).join("") : `<p class="muted" style="margin:0">अभी कोई टेस्ट नहीं दिया है — पहला टेस्ट देकर शुरुआत करें।</p>`}
         <div class="row" style="margin-top:12px">
-          <button data-go="tests">View All ›</button>
+          <button data-go="tests">सभी टेस्ट देखें ›</button>
           <button type="button" class="wa-btn" id="homeWaReport">📲 WhatsApp Report</button>
         </div>
       </div>
       ${myLives.length ? `<div class="card"><h3>📺 आने वाली Live Classes</h3>
-        ${myLives.map(l => { const isLive = new Date(l.starts_at).getTime() <= Date.now(); return `<div class="frow"><div class="fic" style="background:#fdecea">📺</div>
+        ${myLives.map(l => { const isLive = new Date(l.starts_at).getTime() <= Date.now(); return `<div class="frow"><div class="fic" style="background:#fee2e2">📺</div>
           <div style="flex:1"><div class="ft">${esc(l.title)}</div><div class="fs">${esc((myClasses.find(c => c.id === l.class_id) || {}).name || "")} • 🕐 ${new Date(l.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div></div>
           ${isLive ? `<button class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">जल्द आ रही है</span>`}</div>`; }).join("")}
       </div>` : ""}
-      <div class="card"><h3>अपडेट</h3>
-        <div class="hubrow" data-nav="homework"><span class="hic" style="background:#e2f4ec">📒</span><span class="hub-tx"><span class="hub-t">होमवर्क</span><span class="hub-d">${hwPending ? hwPending + " होमवर्क करना बाकी है" : "सारा होमवर्क पूरा है 🎉"}</span></span>${hwPending ? `<span class="pill gold">${hwPending} बाकी</span>` : ""}<span class="arr">›</span></div>
-        ${(anns || []).slice(0, 2).map(a => `<div class="hubrow" data-nav="notif"><span class="hic" style="background:#fdf3d7">📢</span><span class="hub-tx"><span class="hub-t">${esc(a.title)}</span><span class="hub-d">${new Date(a.created_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}${a.body ? " • " + esc(a.body) : ""}</span></span><span class="pill ${annCatMeta[annCatOf(a)].pill}">${annCatOf(a)}</span><span class="arr">›</span></div>`).join("")}
+      <div class="card"><h3>📢 अपडेट व सूचनाएँ</h3>
+        <div class="hubrow" data-nav="homework"><span class="hic" style="background:#e6f7f0">📒</span><span class="hub-tx"><span class="hub-t">होमवर्क</span><span class="hub-d">${hwPending ? hwPending + " होमवर्क करना बाकी है" : "सारा होमवर्क पूरा है 🎉"}</span></span>${hwPending ? `<span class="pill gold">${hwPending} बाकी</span>` : ""}<span class="arr">›</span></div>
+        ${(anns || []).slice(0, 2).map(a => `<div class="hubrow" data-nav="notif"><span class="hic" style="background:#fef3c7">📢</span><span class="hub-tx"><span class="hub-t">${esc(a.title)}</span><span class="hub-d">${new Date(a.created_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}${a.body ? " • " + esc(a.body) : ""}</span></span><span class="pill ${annCatMeta[annCatOf(a)].pill}">${annCatOf(a)}</span><span class="arr">›</span></div>`).join("")}
         ${!hwPending && !(anns || []).length ? `<p class="muted" style="margin:4px 0 0">कोई नया अपडेट नहीं है।</p>` : ""}
       </div>`;
     wireQA();
     startExamCountdown();
+    $app.querySelectorAll("[data-open-subj]").forEach(el => el.onclick = () => {
+      studySubjId = Number(el.dataset.openSubj) || null;
+      studyChapId = null;
+      studyLesson = null;
+      tab = "study";
+      renderShell();
+    });
     document.getElementById("dashHead").onclick = () => { tab = "profile"; renderShell(); };
     const waHome = document.getElementById("homeWaReport");
     if (waHome) waHome.onclick = () => {
