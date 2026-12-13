@@ -167,15 +167,23 @@ export async function cloudTTS(sb, text, voice = "Kore") {
 }
 
 /* ---------- v75: Offline snapshots (last seen screen readable without internet) ---------- */
-const SNAP_TABS = new Set(["home", "study", "tests", "fees", "attendance", "timetable", "homework", "notif", "live", "top"]);
-const snapKey = (uid, tab) => `ta_snap_${uid}_${tab}`;
+const SNAP_TABS = new Set(["study", "timetable"]);
+const snapKey = (uid, tab) => `ta_session_snap_${uid}_${tab}`;
+export function clearSnapshots({ legacyOnly = false } = {}) {
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith("ta_snap_")) localStorage.removeItem(key);
+  } catch (_) {}
+  if (!legacyOnly) try {
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith("ta_session_snap_")) sessionStorage.removeItem(key);
+  } catch (_) {}
+}
 export function saveSnapshot(uid, tab, html) {
   if (!uid || !SNAP_TABS.has(tab) || !html || html.length > 400000) return;
   if (html.includes("skel-wrap") || html.includes('class="loading"')) return;
-  try { localStorage.setItem(snapKey(uid, tab), JSON.stringify({ t: Date.now(), html })); } catch (_) { /* quota */ }
+  try { sessionStorage.setItem(snapKey(uid, tab), JSON.stringify({ t: Date.now(), html })); } catch (_) { /* quota */ }
 }
 export function loadSnapshot(uid, tab) {
-  try { const o = JSON.parse(localStorage.getItem(snapKey(uid, tab)) || "null"); return o && o.html ? o : null; } catch (_) { return null; }
+  try { const o = JSON.parse(sessionStorage.getItem(snapKey(uid, tab)) || "null"); return o && o.html ? o : null; } catch (_) { return null; }
 }
 export function watchSnapshots(root, getCtx) {
   // v81: lightweight snapshot only on pagehide/visibilitychange (never continuous
