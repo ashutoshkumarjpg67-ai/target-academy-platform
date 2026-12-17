@@ -25,6 +25,38 @@ let me = null;        // auth user
 let profile = null;   // profiles row (role, full_name...)
 let pendingRoleHint = null; // role tab chosen on the login screen
 let myClasses = [];   // classes visible to me
+/* v86 helpers: IST "today" for attendance dates, safe external links, label wiring */
+function istToday() {
+  return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+}
+function safeLink(u) {
+  const s = String(u == null ? "" : u).trim();
+  return /^https?:\/\/[^\s]+$/i.test(s) ? s : "";
+}
+function openSafeLink(u) {
+  const s = safeLink(u);
+  if (!s) { toast("\u26d4 \u092f\u0939 \u0932\u093f\u0902\u0915 \u0938\u0941\u0930\u0915\u094d\u0937\u093f\u0924 \u0928\u0939\u0940\u0902 \u0939\u0948"); return; }
+  window.open(s, "_blank", "noopener");
+}
+function linkLabels(root) {
+  if (!root || !root.querySelectorAll) return;
+  root.querySelectorAll("label").forEach((lab) => {
+    if (lab.htmlFor || lab.querySelector("input,select,textarea")) return;
+    let el = lab.nextElementSibling;
+    while (el && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) el = el.nextElementSibling;
+    if (!el || el.getAttribute("aria-label") || el.getAttribute("aria-labelledby")) return;
+    if (!el.id) el.id = "lbl-" + Math.random().toString(36).slice(2, 9);
+    lab.htmlFor = el.id;
+  });
+}
+function linkLabelsSoon() {
+  linkLabels($app);
+  try {
+    const mo = new MutationObserver(() => linkLabels($app));
+    mo.observe($app, { childList: true, subtree: true });
+    setTimeout(() => mo.disconnect(), 4000);
+  } catch (_) {}
+}
 let tab = "home";
 let lastTab = null, navFromPop = false, curView = "tab"; // back-button (history) support
 let revState = null; // result-review paging state
@@ -227,8 +259,8 @@ async function boot() {
   // enrollments), har ek kamzor network par 300-500ms. Ab sirf getUser
   // sequential hai, baaki teeno parallel.
   const [{ data: prof, error }, { data: cls }, { data: enr }] = await Promise.all([
-    sb.from("profiles").select("id,full_name,role,phone,photo_path,roll_number,session,created_at").eq("id", me.id).single(),
-    sb.from("classes").select("id,name,sort_order").order("sort_order"),
+    sb.from("profiles").select("id,full_name,role,phone,photo_path,roll_number,session,created_at,is_active").eq("id", me.id).single(),
+    sb.from("classes").select("id,name,sort_order").is("archived_at", null).order("sort_order"),
     sb.from("enrollments").select("class_id").eq("user_id", me.id),
   ]);
   if (error || !prof) {
@@ -239,6 +271,13 @@ async function boot() {
     return;
   }
   profile = prof;
+  if (profile.is_active === false) {
+    $logout.classList.remove("hidden");
+    $app.innerHTML = `<div class="card"><h3>\u0916\u093e\u0924\u093e \u092c\u0902\u0926 \u0939\u0948 \u2022 Account suspended</h3><p class="muted">\u092f\u0939 \u0916\u093e\u0924\u093e \u0905\u092d\u0940 \u092c\u0902\u0926 \u0939\u0948\u0964 \u0915\u0943\u092a\u092f\u093e Academy \u0938\u0947 \u0938\u0902\u092a\u0930\u094d\u0915 \u0915\u0930\u0947\u0902\u0964</p><button class="gold" id="suspLogout" style="margin-top:8px">\ud83d\udeaa Logout</button></div>`;
+    const b2 = document.getElementById("suspLogout");
+    if (b2) b2.onclick = async () => { await sb.auth.signOut(); location.reload(); };
+    return;
+  }
   if (pendingRoleHint) {
     if (profile.role !== pendingRoleHint) toast("यह खाता " + ({ student: "छात्र", teacher: "शिक्षक", admin: "एडमिन", parent: "अभिभावक" }[profile.role] || profile.role) + " के रूप में है — उसी से लॉगिन हो गया है");
     pendingRoleHint = null;
@@ -356,6 +395,7 @@ function renderShell() {
     }
   }
   ({ home: renderHome, study: renderStudy, tests: renderTests, fees: isStaff() ? renderFeesPage : renderFeesStudent, doubts: renderDoubts, tutor: renderTutor, live: renderLive, top: renderTop, notif: renderNotifs, homework: renderHomework, attendance: renderAttendance, timetable: renderTimetable, manage: renderManage, users: renderUsers, studio: renderStudio, grading: renderGrading, more: renderMore, profile: renderProfile }[tab] || renderHome)();
+  linkLabelsSoon();
 }
 
 /* ---------------- Home (EduPlus-style dashboard) ---------------- */
@@ -567,7 +607,7 @@ async function renderHome() {
       });
     };
     $app.querySelectorAll("[data-nav]").forEach(el => el.onclick = () => { tab = el.dataset.nav; renderShell(); });
-    $app.querySelectorAll("[data-join]").forEach(b => b.onclick = () => window.open(b.dataset.join, "_blank"));
+    $app.querySelectorAll("[data-join]").forEach(b => b.onclick = () => openSafeLink(b.dataset.join));
     return;
   }
 
@@ -685,14 +725,14 @@ async function renderHome() {
   const goSearch2 = () => { studyQuery = (hq2?.value || "").trim(); studyLesson = null; tab = "study"; renderShell(); };
   document.getElementById("homeGo")?.addEventListener("click", goSearch2);
   hq2?.addEventListener("keydown", (e) => { if (e.key === "Enter") goSearch2(); });
-  $app.querySelectorAll("[data-join]").forEach(b => b.onclick = () => window.open(b.dataset.join, "_blank"));
+  $app.querySelectorAll("[data-join]").forEach(b => b.onclick = () => openSafeLink(b.dataset.join));
 }
 
 /* ---------------- Manage: academic structure (staff) ---------------- */
 async function renderManage() {
   $app.innerHTML = skeletonHTML("list");
   const [{ data: classes }, { data: subjects }, { data: chapters }] = await Promise.all([
-    sb.from("classes").select("id,name,sort_order").order("sort_order"),
+    sb.from("classes").select("id,name,sort_order").is("archived_at", null).order("sort_order"),
     sb.from("subjects").select("id,name,name_hi,class_id,sort_order").order("sort_order"),
     sb.from("chapters").select("id,name,subject_id,sort_order").order("sort_order"),
   ]);
@@ -720,7 +760,7 @@ async function renderManage() {
           <div class="s">${subsOf(c.id).map(s => `${esc(s.name)} (${chapsOf(s.id).length} ch)`).join(" • ") || "No subjects"}</div></div>
           ${profile.role === "admin" ? `<div class="row" style="flex-wrap:nowrap; gap:6px">
             <button class="light small" data-renclass="${c.id}">Rename</button>
-            <button class="danger small" data-delclass="${c.id}">Delete</button>
+            <button class="danger small" data-delclass="${c.id}">Archive</button>
           </div>` : ""}
         </div>
         ${subsOf(c.id).map(s => `<div class="item" style="padding-left:18px"><div><div class="t" style="font-size:14px">📖 ${esc(s.name)}${s.name_hi ? ` • ${esc(s.name_hi)}` : ""}</div>
@@ -787,10 +827,11 @@ async function renderManage() {
       if (typed === null) return;
       if (typed.trim() !== c.name) return toast("Naam match nahi hua — delete rok diya");
     }
-    const { data: gone, error } = await sb.from("classes").delete().eq("id", c.id).select();
+    // v86 (H6): classes are archived, never deleted, so past results survive.
+    const { data: gone, error } = await sb.from("classes").update({ archived_at: new Date().toISOString() }).eq("id", c.id).select("id");
     if (error) return toast("Error: " + error.message);
-    if (!gone || !gone.length) return toast("Delete nahi hua — dobara try karo");
-    toast("Class deleted 🗑️"); renderManage();
+    if (!gone || !gone.length) return toast("Archive nahi hua \u2014 dobara try karo");
+    toast("Class archived \ud83d\uddc4\ufe0f"); renderManage();
   });
   $app.querySelectorAll("[data-addsub]").forEach(b => b.onclick = async () => {
     const name = prompt("Subject name (English):"); if (!name) return;
@@ -847,6 +888,8 @@ let feeFilterStatus = "all"; // all | pending | partial | paid
 let feeFilterClass = "";
 let feeSearch = "";
 let feeCreateMode = "class"; // class | student
+let feePage = 0;                 // v86: server-side fee page (C4)
+const FEE_PAGE_SIZE = 25;
 
 async function renderFeesPage() {
   $app.innerHTML = `<div id="fees">${skeletonHTML("dashboard")}</div>`;
@@ -855,75 +898,68 @@ async function renderFeesPage() {
 async function renderFees() {
   const host = document.getElementById("fees");
   if (!host) return;
-  const [{ data: plans }, { data: records }, { data: enrAll }, { data: allFee }] = await Promise.all([
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const now = new Date();
+  const defaultPeriod = `${MONTHS[now.getMonth()]} ${now.getFullYear()}`;
+  const nextMonthD = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const nextPeriod = `${MONTHS[nextMonthD.getMonth()]} ${nextMonthD.getFullYear()}`;
+  // v86 (C4/H1): one bounded page of fee records plus server-side totals, so the
+  // numbers stay correct past 120 records and the 1,000-row API cap.
+  const [plansRes, enrRes, pageRes, sumRes] = await Promise.all([
     sb.from("fee_plans").select("class_id,fee_type,amount"),
-    sb.from("fee_records").select("id,student_id,class_id,fee_type,period,amount,paid_amount,status,due_date").order("created_at", { ascending: false }).limit(120).is("deleted_at", null),
     sb.from("enrollments").select("user_id,class_id"),
-    sb.from("fee_records").select("amount,paid_amount,period").is("deleted_at", null),
+    sb.rpc("ta_fee_page", { p_class: feeFilterClass ? +feeFilterClass : null, p_status: feeFilterStatus, p_search: feeSearch.trim(), p_offset: feePage * FEE_PAGE_SIZE, p_size: FEE_PAGE_SIZE, p_with_ledger: true }),
+    sb.rpc("ta_fee_summary", { p_month: defaultPeriod }),
   ]);
-  const allStudIds = [...new Set([...(records || []).map(r => r.student_id), ...(enrAll || []).map(e => e.user_id)].filter(Boolean))];
+  const plans = plansRes.data || [];
+  const enrAll = enrRes.data || [];
+  const recs = pageRes.data || [];
+  const feeErr = pageRes.error || sumRes.error ? String((pageRes.error || sumRes.error).message || "load failed") : "";
+  const sm = ((sumRes.data && sumRes.data[0]) || { paid: 0, due: 0, month_paid: 0, record_count: 0, unpaid_count: 0, partial_count: 0, paid_count: 0 });
+  const allStudIds = [...new Set([...recs.map(r => r.student_id), ...enrAll.map(e => e.user_id)].filter(Boolean))];
   const { data: studs } = allStudIds.length ? await sb.from("profiles").select("id,full_name,phone").in("id", allStudIds) : { data: [] };
-  const feeRecIds = (records || []).map(r => r.id);
-  const { data: ledger } = feeRecIds.length ? await sb.from("fee_payments").select("id,fee_record_id,amount,received_by,note,created_at").in("fee_record_id", feeRecIds).order("created_at", { ascending: true }) : { data: [] };
-  const recvIds = [...new Set((ledger || []).map(p => p.received_by).filter(Boolean))];
-  const { data: recv } = recvIds.length ? await sb.from("profiles").select("id,full_name").in("id", recvIds) : { data: [] };
-  const recvName = (id) => (recv || []).find(s => s.id === id)?.full_name || "Staff";
-  const ledgerOf = (rid) => (ledger || []).filter(p => p.fee_record_id === rid);
-  const ledgerDate = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  const recById = new Map(recs.map(r => [r.id, r]));
   const clsNameOf = (cid) => (myClasses.find(c => c.id === cid) || {}).name || "";
-  const TYPE_HI = { monthly: "मासिक फ़ीस", yearly: "वार्षिक फ़ीस", admission: "प्रवेश फ़ीस", exam: "परीक्षा फ़ीस", other: "अन्य फ़ीस" };
+  const TYPE_HI = { monthly: "\u092e\u093e\u0938\u093f\u0915 \u092b\u093c\u0940\u0938", yearly: "\u0935\u093e\u0930\u094d\u0937\u093f\u0915 \u092b\u093c\u0940\u0938", admission: "\u092a\u094d\u0930\u0935\u0947\u0936 \u092b\u093c\u0940\u0938", exam: "\u092a\u0930\u0940\u0915\u094d\u0937\u093e \u092b\u093c\u0940\u0938", other: "\u0905\u0928\u094d\u092f \u092b\u093c\u0940\u0938" };
   const planOf = (cid, type) => (plans || []).find(p => p.class_id === cid && p.fee_type === type)?.amount ?? "";
-  const nameOf = (id) => (studs || []).find(s => s.id === id)?.full_name || "Student";
-  const phoneOf = (id) => (studs || []).find(s => s.id === id)?.phone || "";
+  const nameOf = (id) => ((recs.find(r => r.student_id === id) || {}).student_name) || ((studs || []).find(x => x.id === id) || {}).full_name || "Student";
+  const phoneOf = (id) => ((recs.find(r => r.student_id === id) || {}).student_phone) || ((studs || []).find(x => x.id === id) || {}).phone || "";
+  const ledgerOf = (rid) => { const r = recById.get(rid); return Array.isArray(r && r.ledger) ? r.ledger : []; };
+  const ledgerDate = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
   const waLink = (phone, text) => {
-    const p = (phone || "").replace(/\D/g, "");
-    const num = p.length === 10 ? "91" + p : p;
+    const ph = (phone || "").replace(/\D/g, "");
+    const num = ph.length === 10 ? "91" + ph : ph;
     return (num ? `https://wa.me/${num}` : "https://wa.me/") + `?text=${encodeURIComponent(text)}`;
   };
   const waMessage = (r) => {
     const due = Math.max(0, +r.amount - +r.paid_amount);
     const cls = clsNameOf(r.class_id);
     if (+r.paid_amount > 0 && due === 0) {
-      return `🙏 Namaste! Target Academy Coaching Centre — Fee Receipt ✅\n\nStudent: ${nameOf(r.student_id)}${cls ? ` (${cls})` : ""}\nFee: ${r.fee_type} — ${r.period}\nPaid: ₹${r.paid_amount} / ₹${r.amount}\nStatus: पूरी फ़ीस जमा हो गई है ✅\n\nDhanyavaad! 🙏`;
+      return `\ud83d\ude4f Namaste! Target Academy Coaching Centre \u2014 Fee Receipt \u2705\n\nStudent: ${nameOf(r.student_id)}${cls ? ` (${cls})` : ""}\nFee: ${r.fee_type} \u2014 ${r.period}\nPaid: \u20b9${r.paid_amount} / \u20b9${r.amount}\nStatus: \u092a\u0942\u0930\u0940 \u092b\u093c\u0940\u0938 \u091c\u092e\u093e \u0939\u094b \u0917\u0908 \u0939\u0948 \u2705\n\nDhanyavaad! \ud83d\ude4f`;
     }
-    return `🙏 Namaste! Target Academy Coaching Centre — Fee Reminder 🧾\n\nStudent: ${nameOf(r.student_id)}${cls ? ` (${cls})` : ""}\nFee: ${r.fee_type} — ${r.period}\nTotal: ₹${r.amount}${+r.paid_amount > 0 ? ` | Paid: ₹${r.paid_amount}` : ""}\nDue (बकाया): ₹${due}${r.due_date ? `\nDue Date: ${r.due_date}` : ""}\n\nकृपया समय पर फ़ीस जमा करें। धन्यवाद! 🙏`;
+    return `\ud83d\ude4f Namaste! Target Academy Coaching Centre \u2014 Fee Reminder \ud83e\uddfe\n\nStudent: ${nameOf(r.student_id)}${cls ? ` (${cls})` : ""}\nFee: ${r.fee_type} \u2014 ${r.period}\nTotal: \u20b9${r.amount}${+r.paid_amount > 0 ? ` | Paid: \u20b9${r.paid_amount}` : ""}\nDue (\u092c\u0915\u093e\u092f\u093e): \u20b9${due}${r.due_date ? `\nDue Date: ${r.due_date}` : ""}\n\n\u0915\u0943\u092a\u092f\u093e \u0938\u092e\u092f \u092a\u0930 \u092b\u093c\u0940\u0938 \u091c\u092e\u093e \u0915\u0930\u0947\u0902\u0964 \u0927\u0928\u094d\u092f\u0935\u093e\u0926! \ud83d\ude4f`;
   };
   const ledgerHtml = (r) => {
     const pays = ledgerOf(r.id);
-    const sum = pays.reduce((s, p) => s + +p.amount, 0);
+    const sum = pays.reduce((s2, p) => s2 + +p.amount, 0);
     return `<div id="ledger-${r.id}" class="fee-ledger hidden">
-      <div class="fee-ledger-h">🧾 भुगतान रजिस्टर (${pays.length} एंट्री • कुल ₹${sum.toLocaleString("en-IN")})</div>
-      ${pays.length ? pays.map(p => `<div class="fee-lrow"><b>₹${(+p.amount).toLocaleString("en-IN")}</b><span>${ledgerDate(p.created_at)}${p.note ? ` • ${esc(p.note)}` : ""} • ${esc(recvName(p.received_by))}</span></div>`).join("") : `<div class="muted" style="font-size:12.5px">अभी कोई भुगतान दर्ज नहीं है।</div>`}
+      <div class="fee-ledger-h">\ud83e\uddfe \u092d\u0941\u0917\u0924\u093e\u0928 \u0930\u091c\u093f\u0938\u094d\u091f\u0930 (${pays.length} \u090f\u0902\u091f\u094d\u0930\u0940 \u2022 \u0915\u0941\u0932 \u20b9${sum.toLocaleString("en-IN")})</div>
+      ${pays.length ? pays.map(p => `<div class="fee-lrow"><b>\u20b9${(+p.amount).toLocaleString("en-IN")}</b><span>${ledgerDate(p.created_at)}${p.note ? ` \u2022 ${esc(p.note)}` : ""} \u2022 ${esc(p.collector || "Staff")}</span></div>`).join("") : `<div class="muted" style="font-size:12.5px">\u0905\u092d\u0940 \u0915\u094b\u0908 \u092d\u0941\u0917\u0924\u093e\u0928 \u0926\u0930\u094d\u091c \u0928\u0939\u0940\u0902 \u0939\u0948\u0964</div>`}
     </div>`;
   };
-
-  const totalDue = (allFee || []).reduce((s, r) => s + Math.max(0, +r.amount - +r.paid_amount), 0);
-  const totalPaid = (allFee || []).reduce((s, r) => s + +r.paid_amount, 0);
+  const totalPaid = +sm.paid || 0;
+  const totalDue = +sm.due || 0;
   const grandTotal = totalPaid + totalDue;
   const colPct = grandTotal ? Math.round((totalPaid / grandTotal) * 100) : 0;
-  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const now = new Date();
-  const defaultPeriod = `${MONTHS[now.getMonth()]} ${now.getFullYear()}`;
-  const nextMonthD = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-  const nextPeriod = `${MONTHS[nextMonthD.getMonth()]} ${nextMonthD.getFullYear()}`;
-  const thisMonthPaid = (allFee || []).filter(r => r.period === defaultPeriod).reduce((s, r) => s + +r.paid_amount, 0);
-
-  const recs = records || [];
-  const cntAll = recs.length;
-  const cntPend = recs.filter(r => r.status === "pending" || (+r.paid_amount === 0 && +r.amount > 0)).length;
-  const cntPart = recs.filter(r => r.status === "partial").length;
-  const cntPaid = recs.filter(r => r.status === "paid").length;
-
-  const q = feeSearch.trim().toLowerCase();
-  const filtered = recs.filter(r => {
-    if (feeFilterStatus !== "all" && r.status !== feeFilterStatus) return false;
-    if (feeFilterClass && String(r.class_id) !== String(feeFilterClass)) return false;
-    if (q) {
-      const hay = `${nameOf(r.student_id)} ${r.period} ${r.fee_type} ${clsNameOf(r.class_id)}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const thisMonthPaid = +sm.month_paid || 0;
+  const cntAll = +sm.record_count || 0;
+  const cntPend = +sm.unpaid_count || 0;
+  const cntPart = +sm.partial_count || 0;
+  const cntPaid = +sm.paid_count || 0;
+  const totalPages = Math.max(1, Math.ceil(cntAll / FEE_PAGE_SIZE));
+  if (feePage > totalPages - 1) feePage = totalPages - 1;
+  if (feePage < 0) feePage = 0;
+  const filtered = recs;
 
   const recordCard = (r) => {
     const amt = +r.amount || 0;
@@ -985,6 +1021,7 @@ async function renderFees() {
     </div>
 
     ${feeAdminTab === "records" ? `
+      ${feeErr ? `<div class="card"><p class="muted" style="margin:0">\u26a0\ufe0f ${esc(feeErr)}<br><span style="font-size:12px">Supabase migration chalayein (ta_fee_page / ta_fee_summary), phir reload karein.</span></p></div>` : ""}
       <div class="card" style="padding:14px 16px">
         <div class="row" style="margin-bottom:10px">
           <input type="search" id="feeSearchIn" value="${esc(feeSearch)}" placeholder="🔍 छात्र, महीना या कक्षा खोजें…" style="flex:2 1 180px">
@@ -1002,6 +1039,12 @@ async function renderFees() {
       </div>
       <div class="fee-list">${filtered.map(recordCard).join("") || `<div class="card"><p class="muted" style="margin:0; text-align:center">इस फ़िल्टर में कोई फ़ीस रिकॉर्ड नहीं मिला।</p></div>`}</div>
     ` : ""}
+
+    ${feeAdminTab === "records" ? `<div class="row" style="justify-content:space-between; align-items:center; margin:10px 0 2px">
+        <button type="button" class="light small" data-fpage="-1" ${feePage <= 0 ? "disabled" : ""}>&larr; \u092a\u093f\u091b\u0932\u093e</button>
+        <span class="muted" style="font-size:12.5px">\u092a\u0947\u091c ${feePage + 1} / ${totalPages} \u2022 \u0915\u0941\u0932 ${cntAll} \u0930\u093f\u0915\u0949\u0930\u094d\u0921</span>
+        <button type="button" class="light small" data-fpage="1" ${feePage >= totalPages - 1 ? "disabled" : ""}>\u0905\u0917\u0932\u093e &rarr;</button>
+      </div>` : ""}
 
     ${feeAdminTab === "create" ? `
       <div class="card">
@@ -1053,32 +1096,46 @@ async function renderFees() {
 
   // Instant client-side search (zero DB refetch per keystroke)
   const sIn = document.getElementById("feeSearchIn");
-  if (sIn) sIn.oninput = () => {
-    feeSearch = sIn.value;
-    const ql = feeSearch.trim().toLowerCase();
-    host.querySelectorAll(".fee-list .fee-card").forEach(c => {
-      c.style.display = !ql || c.textContent.toLowerCase().includes(ql) ? "" : "none";
-    });
-  };
+  if (sIn) {
+    sIn.oninput = () => {
+      feeSearch = sIn.value;
+      const ql = feeSearch.trim().toLowerCase();
+      host.querySelectorAll(".fee-list .fee-card").forEach(c => {
+        c.style.display = !ql || c.textContent.toLowerCase().includes(ql) ? "" : "none";
+      });
+    };
+    // v86: server-side search over every record, not just the loaded page
+    sIn.onchange = () => { feePage = 0; renderFees(); };
+  }
   const cSel = document.getElementById("feeClsFilter");
-  if (cSel) cSel.onchange = () => { feeFilterClass = cSel.value; renderFees(); };
-  host.querySelectorAll("[data-fst]").forEach(b => b.onclick = () => { feeFilterStatus = b.dataset.fst; renderFees(); });
+  if (cSel) cSel.onchange = () => { feeFilterClass = cSel.value; feePage = 0; renderFees(); };
+  host.querySelectorAll("[data-fst]").forEach(b => b.onclick = () => { feeFilterStatus = b.dataset.fst; feePage = 0; renderFees(); });
+  host.querySelectorAll("[data-fpage]").forEach(b => b.onclick = () => { feePage += +b.dataset.fpage; renderFees(); });
 
   // Record payment helper
+  // v86 (H1): one atomic server call per payment — a double tap or a second
+  // staff phone can no longer overwrite a balance. The request id makes a
+  // repeated submit idempotent.
+  let payBusy = false;
   const recordPayment = async (rec, payAmt) => {
+    if (payBusy) return;
     const due = Math.max(0, +rec.amount - +rec.paid_amount);
     const vNum = Number(payAmt);
-    if (!Number.isFinite(vNum) || vNum <= 0) return toast("सही राशि डालें (0 से बड़ी संख्या)");
-    if (vNum > due) return toast(`राशि बकाया ₹${due} से ज़्यादा नहीं हो सकती`);
-    const paid = +rec.paid_amount + vNum;
-    const status = paid >= +rec.amount ? "paid" : "partial";
-    const { error } = await sb.from("fee_records").update({ paid_amount: paid, status, updated_at: new Date().toISOString() }).eq("id", rec.id);
-    if (error) return toast("Error: " + error.message);
-    const dueLeft = Math.max(0, +rec.amount - paid);
-    notifyUsers([rec.student_id], "fee", "💰 Fee Paid",
-      `₹${vNum} has been paid towards your ${rec.fee_type} fee (${rec.period}). Total paid: ₹${paid} / ₹${rec.amount}${dueLeft > 0 ? ` • Due: ₹${dueLeft}` : " • Full fee paid ✅"}`);
-    toast(`₹${vNum.toLocaleString("en-IN")} जमा दर्ज ✅`);
-    renderFees();
+    if (!Number.isFinite(vNum) || vNum <= 0) return toast("\u0938\u0939\u0940 \u0930\u093e\u0936\u093f \u0921\u093e\u0932\u0947\u0902 (0 \u0938\u0947 \u092c\u0921\u093c\u0940 \u0938\u0902\u0916\u094d\u092f\u093e)");
+    if (vNum > due) return toast(`\u0930\u093e\u0936\u093f \u092c\u0915\u093e\u092f\u093e \u20b9${due} \u0938\u0947 \u091c\u093c\u094d\u092f\u093e\u0926\u093e \u0928\u0939\u0940\u0902 \u0939\u094b \u0938\u0915\u0924\u0940`);
+    const reqId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    payBusy = true;
+    try {
+      const { data, error } = await sb.rpc("ta_record_fee_payment", { p_fee_id: rec.id, p_amount: vNum, p_request: reqId });
+      if (error) return toast("Error: " + error.message);
+      const row = Array.isArray(data) ? data[0] : data;
+      const paid = row && row.paid_amount != null ? +row.paid_amount : +rec.paid_amount + vNum;
+      const dueLeft = Math.max(0, +rec.amount - paid);
+      notifyUsers([rec.student_id], "fee", "\ud83d\udcb0 Fee Paid",
+        `\u20b9${vNum} has been paid towards your ${rec.fee_type} fee (${rec.period}). Total paid: \u20b9${paid} / \u20b9${rec.amount}${dueLeft > 0 ? ` \u2022 Due: \u20b9${dueLeft}` : " \u2022 Full fee paid \u2705"}`);
+      toast(`\u20b9${vNum.toLocaleString("en-IN")} \u091c\u092e\u093e \u0926\u0930\u094d\u091c \u2705`);
+      renderFees();
+    } finally { payBusy = false; }
   };
   host.querySelectorAll("[data-ffull]").forEach(b => b.onclick = async () => {
     const rec = recs.find(r => r.id === +b.dataset.ffull);
@@ -1176,11 +1233,21 @@ async function renderFees() {
   });
   host.querySelectorAll("[data-ledger]").forEach(b => b.onclick = () => document.getElementById("ledger-" + b.dataset.ledger).classList.toggle("hidden"));
   const csvBtn = document.getElementById("feesCsvBtn");
-  if (csvBtn) csvBtn.onclick = () => {
-    if (!recs.length) return toast("डाउनलोड करने के लिए कोई फ़ीस रिकॉर्ड नहीं है");
-    downloadCSV("fees.csv", ["Student", "Class", "Type", "Period", "Amount", "Paid", "Balance", "Status", "Due Date"],
-      recs.map(r => [nameOf(r.student_id), clsNameOf(r.class_id), r.fee_type, r.period, r.amount, r.paid_amount, +r.amount - +r.paid_amount, r.status, r.due_date || ""]));
-    toast("CSV डाउनलोड हो गई ⬇");
+  if (csvBtn) csvBtn.onclick = async () => {
+    csvBtn.disabled = true;
+    const all = [];
+    try {
+      for (let off = 0; off < 5000; off += 100) {
+        const { data, error } = await sb.rpc("ta_fee_page", { p_class: feeFilterClass ? +feeFilterClass : null, p_status: feeFilterStatus, p_search: feeSearch.trim(), p_offset: off, p_size: 100, p_with_ledger: false });
+        if (error) { toast("Error: " + error.message); return; }
+        all.push(...(data || []));
+        if (!data || data.length < 100) break;
+      }
+      if (!all.length) { toast("\u0921\u093e\u0909\u0928\u0932\u094b\u0921 \u0915\u0930\u0928\u0947 \u0915\u0947 \u0932\u093f\u090f \u0915\u094b\u0908 \u092b\u093c\u0940\u0938 \u0930\u093f\u0915\u0949\u0930\u094d\u0921 \u0928\u0939\u0940\u0902 \u0939\u0948"); return; }
+      downloadCSV("fees.csv", ["Student", "Class", "Type", "Period", "Amount", "Paid", "Balance", "Status", "Due Date"],
+        all.map(r => [r.student_name || "", clsNameOf(r.class_id), r.fee_type, r.period, r.amount, r.paid_amount, +r.amount - +r.paid_amount, r.status, r.due_date || ""]));
+      toast("CSV \u0921\u093e\u0909\u0928\u0932\u094b\u0921 \u0939\u094b \u0917\u0908 \u2b07");
+    } finally { csvBtn.disabled = false; }
   };
 }
 
@@ -1237,11 +1304,8 @@ async function renderQBank(subjects, chapters) {
     document.getElementById("q_correct_text").classList.toggle("hidden", t !== "fill_blank");
   };
   typeSel.onchange = syncQ; syncQ();
-  host.querySelectorAll("[data-qdel]").forEach(b => b.onclick = async () => {
-    if (!confirm("Delete this question?")) return;
-    const { error } = await sb.from("questions").delete().eq("id", +b.dataset.qdel);
-    if (error) return toast("Error: " + error.message);
-    toast("Question deleted"); renderManage();
+  host.querySelectorAll("[data-qdel]").forEach(b => b.onclick = () => {
+    toast("Question delete nahi hota \u2014 purane results bache rahein. Question ko test se hata dein.", 4200);
   });
   document.getElementById("q_add").onclick = async () => {
     const err = document.getElementById("q_err"); err.textContent = "";
@@ -1282,7 +1346,7 @@ async function renderQBank(subjects, chapters) {
 async function renderUsers() {
   $app.innerHTML = skeletonHTML("list");
   const [{ data: users }, { data: enr }] = await Promise.all([
-    sb.from("profiles").select("id,full_name,role,phone,father_name,mother_name,dob,admission_date,address,photo_path,roll_number,session,created_at").order("created_at", { ascending: false }),
+    sb.from("profiles").select("id,full_name,role,phone,father_name,mother_name,dob,admission_date,address,photo_path,roll_number,session,created_at,is_active").order("created_at", { ascending: false }),
     sb.from("enrollments").select("user_id,class_id"),
   ]);
   const enrOf = (uid) => (enr || []).filter(e => e.user_id === uid).map(e => e.class_id);
@@ -1357,6 +1421,8 @@ async function renderUsers() {
             <option value="">+ Class…</option>
             ${myClasses.filter(c => !enrOf(u.id).includes(c.id)).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}
           </select>` : ""}
+          ${u.is_active === false ? `<span class="pill red">Suspended</span>` : ""}
+          <button class="light small" data-suspend="${u.id}" data-suspend-to="${u.is_active === false ? "1" : "0"}">${u.is_active === false ? "\u25b6 Resume" : "\u23f8 Suspend"}</button>
           <button class="light small" data-edit="${u.id}">✏️ Edit</button>
           ${u.id !== me.id ? `<button class="danger small" data-deluser="${u.id}" data-delname="${esc(u.full_name)}">🗑 Delete</button>` : ""}
         </div>
@@ -1381,10 +1447,16 @@ async function renderUsers() {
     const name = b.dataset.delname;
     if (!confirm(`Delete "${name}"? Their fees, results, attendance, submissions — all data will be deleted and they will no longer be able to log in.`)) return;
     if (!confirm("Are you sure? This cannot be undone.")) return;
-    const { data: gone, error } = await sb.from("profiles").delete().eq("id", b.dataset.deluser).select("id");
+    const { data: gone, error } = await sb.rpc("ta_delete_account", { p_user_id: b.dataset.deluser });
     if (error) return toast("Error: " + error.message);
-    if (!gone || !gone.length) return toast("❌ Not deleted — the database blocked it, please tell me");
+    if (gone !== true) return toast("❌ Not deleted — please tell me");
     toast("User deleted 🗑"); renderUsers();
+  });
+  $app.querySelectorAll("[data-suspend]").forEach(b => b.onclick = async () => {
+    const toActive = b.dataset.suspendTo === "1";
+    const { error } = await sb.from("profiles").update({ is_active: toActive }).eq("id", b.dataset.suspend);
+    if (error) return toast("Error: " + error.message);
+    toast(toActive ? "Account resumed \u2705" : "Account suspended \u23f8"); renderUsers();
   });
   $app.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => {
     document.getElementById("edit-" + b.dataset.edit).classList.toggle("hidden");
@@ -1819,10 +1891,12 @@ async function renderStudy() {
         } else {
           let file_path = null;
           if (file) file_path = await uploadTo("materials", class_id, file);
+          const rawUrl = document.getElementById("n_url").value.trim();
+          if (rawUrl && !safeLink(rawUrl)) throw new Error("Link https:// se shuru hona chahiye");
           const { error } = await sb.from("materials").insert({
             teacher_id: me.id, class_id, subject_id, chapter_id, title,
             kind: document.getElementById("n_matkind").value, file_path,
-            external_url: document.getElementById("n_url").value.trim() || null, status });
+            external_url: safeLink(rawUrl) || null, status });
           if (error) throw error;
         }
         toast("Added ✅"); renderStudy();
@@ -1990,7 +2064,7 @@ async function renderTests() {
   const testClassIds = myClasses.map(c => c.id);
   const testClsQ = (qb) => testClassIds.length ? qb.in("class_id", testClassIds) : qb.eq("class_id", -1);
   const testsQ = isStaff()
-    ? sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at").order("created_at", { ascending: false })
+    ? sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at").neq("status", "archived").order("created_at", { ascending: false })
     : testClsQ(sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at").eq("status", "published").order("created_at", { ascending: false }));
   const [{ data: tests }, { data: myAttempts }, { data: allQ }, { data: subjects }, { data: chapters }] = await Promise.all([
     testsQ,
@@ -2307,10 +2381,10 @@ async function renderTests() {
       renderTests();
     });
     $app.querySelectorAll("[data-tdel]").forEach(b => b.onclick = async () => {
-      if (!confirm("यह टेस्ट और इसके सभी रिज़ल्ट डिलीट हो जाएँगे। क्या आप पक्का डिलीट करना चाहते हैं?")) return;
-      const { error } = await sb.from("tests").delete().eq("id", +b.dataset.tdel);
+      if (!confirm("Test archive karein? Test list se hat jayega, purane results safe rahenge.")) return;
+      const { error } = await sb.from("tests").update({ status: "archived" }).eq("id", +b.dataset.tdel);
       if (error) return toast("Error: " + error.message);
-      renderTests();
+      toast("Test archived \ud83d\uddc4"); renderTests();
     });
     $app.querySelectorAll("[data-tresults]").forEach(b => b.onclick = () => renderTestResults(+b.dataset.tresults));
     $app.querySelectorAll("[data-tpreview]").forEach(b => b.onclick = () => previewTest(allTests.find(x => x.id === +b.dataset.tpreview)));
@@ -2550,7 +2624,7 @@ async function startTest(test, myAttempts) {
     if (error) return toast("Error: " + error.message);
     attempt = data;
   }
-  const { data: qs, error } = await sb.rpc("get_test_questions", { p_test_id: test.id });
+  const { data: qs, error } = await sb.rpc("get_test_questions_v2", { p_test_id: test.id });
   if (error) return toast("Questions not found: " + error.message);
   const { data: saved } = await sb.from("attempt_responses").select("question_id,answer,marked_for_review").eq("attempt_id", attempt.id);
   let subjName = "";
@@ -2724,7 +2798,7 @@ async function confirmSubmit() {
   }
 }
 const MATCH_PREFIX = "Match the following";
-function isMatchQ(q) { return q.qtype === "mcq_single" && (q.question_text || "").startsWith(MATCH_PREFIX); }
+function isMatchQ(q) { return q.qtype === "mcq_single" && (q.ta_match_layout === true || (q.ta_match_layout !== false && (q.question_text || "").startsWith(MATCH_PREFIX))); }
 function matchLabel(q) {
   const t = q.question_text || "";
   const m = t.match(/[“"]([^”"]+)[”"]/);
@@ -3088,7 +3162,7 @@ async function showResult(attemptId, test) {
       <button type="button" class="wa-btn" id="resWaShare">📲 WhatsApp Report</button>
       ${canRestart ? `<button class="gold" id="resRestart">🔁 Retake (${test.max_attempts ? `${submittedCount}/${test.max_attempts} attempts used` : "Unlimited attempts"})</button>` : ""}
     </div>
-    ${error ? `<div class="card"><p>A detailed review is not available right now (${esc(error.message)}). Your result is shown above.</p></div>`
+    ${error ? `<div class="card"><p>${/not released|still running/i.test(error.message || "") ? "\u0928\u0924\u0940\u091c\u093e \u0905\u092d\u0940 \u091c\u093e\u0930\u0940 \u0928\u0939\u0940\u0902 \u0939\u0941\u0906 \u2014 \u0925\u094b\u0921\u093c\u0940 \u0926\u0947\u0930 \u092c\u093e\u0926 \u0926\u0947\u0916\u0947\u0902\u0964" : "A detailed review is not available right now."} <span class="muted" style="font-size:12px">(${esc(error.message)})</span></p></div>`
     : `<div id="revBox"></div>`}
     <button class="light" id="resBack2" style="width:100%">← Back to Test List</button>`;
   const goBack = () => { tab = "tests"; renderShell(); };
@@ -3402,7 +3476,7 @@ async function renderLive() {
       <h3 style="margin:0">📺 ${esc(r.title)}</h3>
       <div class="s muted" style="margin-top:4px">${esc(clsName(r.class_id))} • 🕐 ${fmt(r.starts_at)}</div>
       <div class="row" style="margin-top:10px">
-        <a href="${esc(r.meet_link)}" target="_blank" rel="noopener"><button>▶ Join</button></a>
+        <a href="${esc(safeLink(r.meet_link))}" target="_blank" rel="noopener"><button>▶ Join</button></a>
         ${isStaff() ? `<button class="danger small" data-lcdel="${r.id}">Delete</button>` : ""}
       </div>
     </div>`;
@@ -4173,10 +4247,11 @@ async function renderHomework() {
 
 /* ---------------- Attendance ---------------- */
 let attClassId = null, attDate = null, attMarks = {}, attSaved = {}, attSearch = "";
+let attSlot = 1; // v86 (M2): separate same-day batch slots
 let attMonth = null; // v44: student attendance calendar month (YYYY-MM)
 async function renderAttendance() {
   $app.innerHTML = skeletonHTML("dashboard");
-  const today = new Date().toISOString().slice(0, 10);
+  const today = istToday();
   if (!attDate) attDate = today;
   const clsName = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
 
@@ -4184,7 +4259,7 @@ async function renderAttendance() {
     if (!attClassId && myClasses.length) attClassId = myClasses[0].id;
     const [{ data: enr }, { data: existing }] = await Promise.all([
       sb.from("enrollments").select("user_id").eq("class_id", attClassId),
-      sb.from("attendance").select("student_id,status").eq("class_id", attClassId).eq("on_date", attDate),
+      sb.from("attendance").select("student_id,status,session_slot").eq("class_id", attClassId).eq("on_date", attDate).eq("session_slot", attSlot),
     ]);
     const ids = (enr || []).map(e => e.user_id);
     const { data: studs } = ids.length ? await sb.from("profiles").select("id,full_name").in("id", ids) : { data: [] };
@@ -4215,6 +4290,7 @@ async function renderAttendance() {
         <div class="row" style="margin-bottom:10px">
           <div><label style="margin-top:0">कक्षा • Class</label><select id="att_class">${myClasses.map(c => `<option value="${c.id}" ${c.id === attClassId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
           <div><label style="margin-top:0">तारीख़ • Date</label><input id="att_date" type="date" value="${attDate}"></div>
+          <div><label style="margin-top:0">Batch / Slot</label><select id="att_slot">${[1, 2, 3, 4].map(n => `<option value="${n}" ${attSlot === n ? "selected" : ""}>Slot ${n}</option>`).join("")}</select></div>
         </div>
         <div class="row" style="margin-bottom:10px">
           <button type="button" class="small" id="attAllP" style="background:var(--ok)">✅ सभी उपस्थित (${allStuds.length})</button>
@@ -4230,6 +4306,7 @@ async function renderAttendance() {
       </div>`;
     document.getElementById("att_class").onchange = (e) => { attClassId = +e.target.value; attMarks = {}; renderAttendance(); };
     document.getElementById("att_date").onchange = (e) => { attDate = e.target.value; attMarks = {}; renderAttendance(); };
+    document.getElementById("att_slot").onchange = (e) => { attSlot = +e.target.value; attMarks = {}; renderAttendance(); };
     const asIn = document.getElementById("attSearchIn");
     if (asIn) asIn.oninput = () => {
       attSearch = asIn.value;
@@ -4245,9 +4322,9 @@ async function renderAttendance() {
       const [sid, v] = b.dataset.att.split(":"); attMarks[sid] = v; renderAttendance();
     });
     document.getElementById("att_save").onclick = async () => {
-      const rows = Object.entries(attMarks).map(([sid, st]) => ({ student_id: sid, class_id: attClassId, on_date: attDate, status: st, marked_by: me.id }));
+      const rows = Object.entries(attMarks).map(([sid, st]) => ({ student_id: sid, class_id: attClassId, on_date: attDate, session_slot: attSlot, status: st, marked_by: me.id }));
       if (!rows.length) return toast("पहले उपस्थिति मार्क करें");
-      const { error } = await sb.from("attendance").upsert(rows, { onConflict: "student_id,on_date" });
+      const { error } = await sb.from("attendance").upsert(rows, { onConflict: "student_id,class_id,on_date,session_slot" });
       if (error) return toast("Error: " + error.message);
       const changed = rows.filter(r => attSaved[r.student_id] !== r.status).length;
       toast(changed ? `उपस्थिति सेव हो गई ✅ (${changed} अपडेट)` : "उपस्थिति सेव हो गई ✅"); attMarks = {}; renderAttendance();

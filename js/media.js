@@ -62,11 +62,23 @@ export function viewPhoto(url) {
   closePhoto();
   const d = document.createElement("div");
   d.className = "lightbox"; d.id = "photoLightbox";
-  d.innerHTML = `<button class="lb-x" aria-label="Close">✕</button><img src="${url}" alt="photo">`;
-  d.onclick = () => closePhoto();
-  document.body.appendChild(d);
+  const prev = document.activeElement;
+  d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true"); d.setAttribute("aria-label", "Photo preview");
+  const close = document.createElement("button");
+  close.className = "lb-x"; close.setAttribute("aria-label", "Close photo preview"); close.textContent = "✕";
+  const image = document.createElement("img"); image.src = url; image.alt = "Enlarged photo";
+  d.append(close, image);
+  const dismiss = () => { closePhoto(); prev?.focus(); };
+  close.onclick = dismiss;
+  d.onclick = (e) => { if (e.target === d) dismiss(); };
+  d.onkeydown = (e) => {
+    if (e.key === "Escape") dismiss();
+    else if (e.key === "Tab") { e.preventDefault(); close.focus(); }
+  };
+  document.body.appendChild(d); close.focus();
 }
 export function closePhoto() { const d = document.getElementById("photoLightbox"); if (d) d.remove(); }
+
 document.addEventListener("click", (e) => {
   const t = e.target.closest ? e.target.closest("[data-zoom]") : null;
   if (t) viewPhoto(t.dataset.zoom);
