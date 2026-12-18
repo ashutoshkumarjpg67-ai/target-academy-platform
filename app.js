@@ -1,4 +1,4 @@
-import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm";
+import { createClient } from "./vendor/supabase-2.89.0.js"; // v93: local pinned bundle (SW precache) — CDN round-trip gaya
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=16";
 import { downloadCSV } from "./js/csv.js?v=1";
 import { fmtKB, compressImageFile, enhanceFilePicker } from "./js/media.js?v=1";
@@ -13,7 +13,16 @@ async function prepareUploadFile(file) {
   return out;
 }
 
-const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+/* v93: latki hui request UI ko hamesha ke liye na roke — REST 20s,
+   auth 15s timeout. AI functions/storage apne timeout par rehte hain. */
+const taFetch = (url, opts = {}) => {
+  const u = String(url);
+  const ms = u.includes("/rest/v1/") ? 20000 : u.includes("/auth/v1/") ? 15000 : 0;
+  if (!ms || opts.signal) return fetch(url, opts);
+  try { return fetch(url, { ...opts, signal: AbortSignal.timeout(ms) }); }
+  catch (_) { return fetch(url, opts); }
+};
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { global: { fetch: taFetch } });
 const $app = document.getElementById("app");
 const $tabbar = document.getElementById("tabbar");
 const $logout = document.getElementById("logoutBtn");
@@ -85,6 +94,30 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const isStaff = () => profile && (profile.role === "admin" || profile.role === "teacher");
 /* v90 (M7): load failure must never look like empty data. */
 const firstErr = (...rs) => { for (const r of rs) if (r && r.error) return r.error; return null; };
+/* v93 speed: chhoti, kam-badalne wali lists (subjects/chapters) memory
+   cache me — har tab par dobara download nahi. Edit par taCacheClear. */
+const taCache = new Map();
+async function taCached(key, ttlMs, loader) {
+  const hit = taCache.get(key);
+  if (hit && Date.now() - hit.t < ttlMs) return hit.v;
+  const v = await loader();
+  if (v && !v.error) taCache.set(key, { t: Date.now(), v });
+  return v;
+}
+function taCacheClear(prefix) {
+  if (!prefix) { taCache.clear(); return; }
+  [...taCache.keys()].forEach(k => { if (k.startsWith(prefix)) taCache.delete(k); });
+}
+const fetchSubjects = () => taCached("subjects", 180000, () =>
+  sb.from("subjects").select("id,name,name_hi,class_id,sort_order").order("sort_order"));
+const fetchChapters = () => taCached("chapters", 180000, () =>
+  sb.from("chapters").select("id,name,name_hi,subject_id,sort_order").order("sort_order"));
+async function subjectNameOf(subjectId) {
+  if (!subjectId) return "";
+  const { data } = await fetchSubjects();
+  const sj = (data || []).find(x => x.id === subjectId);
+  return sj ? sj.name + (sj.name_hi ? " \u2022 " + sj.name_hi : "") : "";
+}
 function showLoadError(title, retryFn, err) {
   $app.innerHTML = `<div class="card"><h3>${esc(title)}</h3><p class="muted">Data load nahi ho paya — network check karke dobara try karein. Ye khaali list nahi hai.${err ? `<br><span style="font-size:12.5px">Wajah: ${esc(friendlyErr(err))}</span>` : ""}</p><button class="gold" id="loadRetry" style="width:100%">Retry</button></div>`;
   const b = document.getElementById("loadRetry"); if (b) b.onclick = retryFn;
@@ -286,8 +319,15 @@ function renderAuth(mode = "login") {
 /* ---------------- Boot / session ---------------- */
 async function boot() {
   applyBrandLogo();
-  const { data } = await sb.auth.getUser();
-  me = data?.user || null;
+  // v93: session phone se turant (localStorage) — getUser ka network
+  // round-trip boot se hata. Session na ho to getUser se pakka karo.
+  let sessUser = null;
+  try { const { data: sess } = await sb.auth.getSession(); sessUser = sess?.session?.user || null; } catch (_) {}
+  if (sessUser) me = sessUser;
+  else {
+    const { data } = await sb.auth.getUser();
+    me = data?.user || null;
+  }
   if (!me) { renderAuth("login"); return; }
   // v81: profile + classes + enrollments EK SAATH fetch karo — pehle ye
   // chaar round-trip ek-ke-baad-ek hote the (getUser → profile → classes →
@@ -299,6 +339,9 @@ async function boot() {
     sb.from("enrollments").select("class_id").eq("user_id", me.id),
   ]);
   if (error || !prof) {
+    // v93: session expire ho gaya ho to login screen, galat error nahi
+    const { data: chkUser } = await sb.auth.getUser();
+    if (!chkUser?.user) { me = null; renderAuth("login"); return; }
     // v89: suspended user ki profile restrictive policy se padhi nahi jaati,
     // isliye pehle chhote RPC se pakka karo ki khata band hai ya profile gayab.
     const { data: acctActive } = await sb.rpc("ta_my_account_active");
@@ -515,13 +558,12 @@ async function renderHome() {
     // whole subjects/tests/assignments/timetable tables were downloaded and
     // filtered in JS). Dead fetches removed: chapters, notes, materials and
     // content_progress were never read in this branch.
-    const { data: enr, error: enrErr } = await sb.from("enrollments").select("class_id").eq("user_id", me.id);
-    if (enrErr) { showLoadError("🏠 Home", renderHome); return; }
-    const enrolledIds = (enr || []).map(e => e.class_id);
+    // v93: enrolled classes boot me hi myClasses me hain — dobara query nahi
+    const enrolledIds = myClasses.map(c => c.id);
     const inMyClasses = (qb) => enrolledIds.length ? qb.in("class_id", enrolledIds) : qb.eq("class_id", -1);
     const todayWd = new Date().getDay();
     const homeRes = await Promise.all([
-      inMyClasses(sb.from("subjects").select("id,name,class_id").order("sort_order")),
+      fetchSubjects(),
       sb.from("test_attempts").select("test_id,score,max_score,percent,passed,submitted_at").eq("student_id", me.id).neq("status", "in_progress").order("submitted_at", { ascending: false }),
       sb.from("announcements").select("title,body,created_at,category").order("created_at", { ascending: false }).limit(4),
       inMyClasses(sb.from("live_classes").select("title,class_id,starts_at,meet_link").gte("starts_at", new Date(Date.now() - 2 * 3600 * 1000).toISOString()).order("starts_at", { ascending: true }).limit(10)),
@@ -674,7 +716,7 @@ async function renderHome() {
     sb.rpc("ta_fee_summary", { p_month: ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][new Date().getMonth()] + " " + new Date().getFullYear() }),
     sb.from("attendance").select("student_id,status").eq("on_date", todayISO),
     sb.from("timetable_entries").select("class_id,subject_id,weekday,starts_at,ends_at").eq("weekday", todayWdS),
-    sb.from("subjects").select("id,name,class_id"),
+    fetchSubjects(),
     Promise.resolve({ data: null }), // v90 (M8): total due bhi ta_fee_summary se
     sb.from("fee_records").select("student_id,paid_amount,amount,fee_type,period,created_at").order("created_at", { ascending: false }).limit(3).is("deleted_at", null),
     // v81: avatar signed URL bhi isi batch me — pehle ye alag round-trip tha
@@ -785,8 +827,8 @@ async function renderManage() {
   $app.innerHTML = skeletonHTML("list");
   const manageRes = await Promise.all([
     sb.from("classes").select("id,name,sort_order").is("archived_at", null).order("sort_order"),
-    sb.from("subjects").select("id,name,name_hi,class_id,sort_order").order("sort_order"),
-    sb.from("chapters").select("id,name,subject_id,sort_order").order("sort_order"),
+    fetchSubjects(),
+    fetchChapters(),
     sb.from("classes").select("id,name,archived_at").not("archived_at", "is", null).order("archived_at", { ascending: false }),
     sb.from("tests").select("id,title,class_id").eq("status", "archived").order("created_at", { ascending: false }).limit(50),
   ]);
@@ -848,7 +890,7 @@ async function renderManage() {
     if (!name) return toast("Enter the class name");
     const { error } = await sb.from("classes").insert({ name, sort_order: (classes || []).length + 1 });
     if (error) return toast("Error: " + error.message);
-    toast("Class added ✅"); renderManage();
+    toast("Class added ✅"); taCacheClear(); renderManage();
   };
   // Class rename / delete (admin only). Deleting a class CASCADES in the
   // database (subjects, chapters, notes, materials, questions, tests,
@@ -863,7 +905,7 @@ async function renderManage() {
     if (!name || !name.trim() || name.trim() === c.name) return;
     const { error } = await sb.from("classes").update({ name: name.trim() }).eq("id", c.id);
     if (error) return toast("Error: " + error.message);
-    toast("Class renamed ✅"); renderManage();
+    toast("Class renamed ✅"); taCacheClear(); renderManage();
   });
   $app.querySelectorAll("[data-delclass]").forEach(b => b.onclick = async () => {
     const c = (classes || []).find(x => x.id === +b.dataset.delclass); if (!c) return;
@@ -887,25 +929,25 @@ async function renderManage() {
     const { data: gone, error } = await sb.from("classes").update({ archived_at: new Date().toISOString() }).eq("id", c.id).select("id");
     if (error) return toast("Error: " + error.message);
     if (!gone || !gone.length) return toast("Archive nahi hua \u2014 dobara try karo");
-    toast("Class archived \ud83d\uddc4\ufe0f"); renderManage();
+    toast("Class archived \ud83d\uddc4\ufe0f"); taCacheClear(); renderManage();
   });
   $app.querySelectorAll("[data-addsub]").forEach(b => b.onclick = async () => {
     const name = prompt("Subject name (English):"); if (!name) return;
     const name_hi = prompt("Subject name (Hindi) — you may leave it blank:") || null;
     const { error } = await sb.from("subjects").insert({ class_id: +b.dataset.addsub, name, name_hi });
     if (error) return toast("Error: " + error.message);
-    toast("Subject added ✅"); renderManage();
+    toast("Subject added ✅"); taCacheClear(); renderManage();
   });
   $app.querySelectorAll("[data-addchap]").forEach(b => b.onclick = async () => {
     const name = prompt("Chapter name:"); if (!name) return;
     const { error } = await sb.from("chapters").insert({ subject_id: +b.dataset.addchap, name });
     if (error) return toast("Error: " + error.message);
-    toast("Chapter added ✅"); renderManage();
+    toast("Chapter added ✅"); taCacheClear(); renderManage();
   });
   $app.querySelectorAll("[data-restoreclass]").forEach(b => b.onclick = async () => {
     const { error } = await sb.from("classes").update({ archived_at: null }).eq("id", +b.dataset.restoreclass);
     if (error) return toast("Error: " + error.message);
-    toast("Class restore ho gayi ↩"); renderManage();
+    toast("Class restore ho gayi ↩"); taCacheClear(); renderManage();
   });
   $app.querySelectorAll("[data-restoretest]").forEach(b => b.onclick = async () => {
     const { error } = await sb.from("tests").update({ status: "draft" }).eq("id", +b.dataset.restoretest);
@@ -972,8 +1014,8 @@ async function renderFees() {
   // v86 (C4/H1): one bounded page of fee records plus server-side totals, so the
   // numbers stay correct past 120 records and the 1,000-row API cap.
   const [plansRes, enrRes, pageRes, sumRes, cntRes] = await Promise.all([
-    sb.from("fee_plans").select("class_id,fee_type,amount"),
-    sb.from("enrollments").select("user_id,class_id"),
+    taCached("fee_plans", 120000, () => sb.from("fee_plans").select("class_id,fee_type,amount")),
+    taCached("enrollments_all", 120000, () => sb.from("enrollments").select("user_id,class_id")),
     sb.rpc("ta_fee_page", { p_class: feeFilterClass ? +feeFilterClass : null, p_status: feeFilterStatus, p_search: feeSearch.trim(), p_offset: feePage * FEE_PAGE_SIZE, p_size: FEE_PAGE_SIZE, p_with_ledger: true }),
     sb.rpc("ta_fee_summary", { p_month: defaultPeriod }),
     sb.rpc("ta_fee_filtered_count", { p_class: feeFilterClass ? +feeFilterClass : null, p_status: feeFilterStatus, p_search: feeSearch.trim() }),
@@ -983,8 +1025,13 @@ async function renderFees() {
   const recs = pageRes.data || [];
   const feeErr = pageRes.error || sumRes.error ? String((pageRes.error || sumRes.error).message || "load failed") : "";
   const sm = ((sumRes.data && sumRes.data[0]) || { paid: 0, due: 0, month_paid: 0, record_count: 0, unpaid_count: 0, partial_count: 0, paid_count: 0 });
-  const allStudIds = [...new Set([...recs.map(r => r.student_id), ...enrAll.map(e => e.user_id)].filter(Boolean))];
-  const { data: studs } = allStudIds.length ? await sb.from("profiles").select("id,full_name,phone").in("id", allStudIds) : { data: [] };
+  // v93: naam/phone fee page RPC se hi aata hai; profiles sirf Create
+  // tab ke student dropdown ke liye chahiye — records tab par ye
+  // dusra round-trip poori tarah bacha.
+  const allStudIds = feeAdminTab === "create" ? [...new Set(enrAll.map(e => e.user_id).filter(Boolean))] : [];
+  const { data: studs } = allStudIds.length
+    ? await taCached("fee_studs", 120000, () => sb.from("profiles").select("id,full_name,phone").in("id", allStudIds))
+    : { data: [] };
   const recById = new Map(recs.map(r => [r.id, r]));
   const clsNameOf = (cid) => (myClasses.find(c => c.id === cid) || {}).name || "";
   const TYPE_HI = { monthly: "\u092e\u093e\u0938\u093f\u0915 \u092b\u093c\u0940\u0938", yearly: "\u0935\u093e\u0930\u094d\u0937\u093f\u0915 \u092b\u093c\u0940\u0938", admission: "\u092a\u094d\u0930\u0935\u0947\u0936 \u092b\u093c\u0940\u0938", exam: "\u092a\u0930\u0940\u0915\u094d\u0937\u093e \u092b\u093c\u0940\u0938", other: "\u0905\u0928\u094d\u092f \u092b\u093c\u0940\u0938" };
@@ -1241,7 +1288,7 @@ async function renderFees() {
     if (!planRows.length) return toast("Pehle rate bharein");
     const { error } = await sb.from("fee_plans").upsert(planRows, { onConflict: "class_id,fee_type" });
     if (error) return toast("Error: " + friendlyErr(error));
-    toast("Class fee rates saved 💰"); renderFees();
+    toast("Class fee rates saved 💰"); taCacheClear("fee_plans"); renderFees();
   });
 
   // Create Fee tab wiring
@@ -1407,11 +1454,11 @@ async function renderQBank(subjects, chapters) {
   host.querySelectorAll("[data-qdel]").forEach(b => b.onclick = () => {
     toast("Question delete nahi hota \u2014 purane results bache rahein. Question ko test se hata dein.", 4200);
   });
-  const doQSearch = () => { qEditId = null; qBankSearch = document.getElementById("q_search").value; renderManage(); };
+  const doQSearch = () => { qEditId = null; qBankSearch = document.getElementById("q_search").value; renderQBank(subjects, chapters); }; // v93: poora Manage refetch nahi
   document.getElementById("q_search_btn").onclick = doQSearch;
   document.getElementById("q_search").onkeydown = (e) => { if (e.key === "Enter") doQSearch(); };
   const qClear = document.getElementById("q_search_clear");
-  if (qClear) qClear.onclick = () => { qEditId = null; qBankSearch = ""; renderManage(); };
+  if (qClear) qClear.onclick = () => { qEditId = null; qBankSearch = ""; renderQBank(subjects, chapters); };
   host.querySelectorAll("[data-qedit]").forEach(b => b.onclick = () => {
     const q = (qs || []).find(x => x.id === +b.dataset.qedit); if (!q) return;
     qEditId = q.id;
@@ -1437,7 +1484,7 @@ async function renderQBank(subjects, chapters) {
     banner.innerHTML = "✏️ <b>Edit ho raha hai:</b> " + esc((q.question_text || "").slice(0, 80)) + " — badlav save karne par aage ke tests me sahi key lagegi.";
     host.scrollIntoView({ behavior: "smooth", block: "start" });
   });
-  document.getElementById("q_cancel_edit").onclick = () => { qEditId = null; renderManage(); };
+  document.getElementById("q_cancel_edit").onclick = () => { qEditId = null; renderQBank(subjects, chapters); };
   document.getElementById("q_add").onclick = async () => {
     const err = document.getElementById("q_err"); err.textContent = "";
     const t = typeSel.value;
@@ -1495,7 +1542,8 @@ async function renderQBank(subjects, chapters) {
     if (error) { err.textContent = error.message; return; }
     toast(qEditId ? "Question theek ho gaya ✅" : "Question added ❓");
     qEditId = null;
-    renderManage();
+    pickerCache.clear();
+    renderQBank(subjects, chapters);
   };
 }
 
@@ -1513,7 +1561,7 @@ async function renderUsers() {
   const urlMap = {};
   const photoPaths = (users || []).filter(u => u.photo_path).map(u => u.photo_path);
   if (photoPaths.length) {
-    const { data: signed } = await sb.storage.from("avatars").createSignedUrls(photoPaths, 3600);
+    const { data: signed } = await taCached("avatar_urls:" + photoPaths.length + ":" + photoPaths[photoPaths.length - 1], 1800000, () => sb.storage.from("avatars").createSignedUrls(photoPaths, 3600));
     (signed || []).forEach(s => { if (s.path && s.signedUrl) urlMap[s.path] = s.signedUrl; });
   }
 
@@ -1758,41 +1806,66 @@ async function uploadTo(bucket, classId, file) {
   return path;
 }
 
-async function renderStudy() {
-  $app.innerHTML = skeletonHTML("list");
-  // Phase 2: students fetch only their own classes' subjects/chapters and
-  // published notes/materials (RLS already scoped students, this is the
-  // defence-in-depth + payload cut). Staff keep the full lists (drafts
-  // included) for the add/manage forms.
+let studyDataCache = null; // v93: filter/tab/search par refetch nahi
+async function renderStudy(force) {
   const studyClassIds = myClasses.map(c => c.id);
   const studyClsQ = (qb) => studyClassIds.length ? qb.in("class_id", studyClassIds) : qb.eq("class_id", -1);
-  const { data: subjects, error: subjErr } = await (isStaff()
-    ? sb.from("subjects").select("id,name,name_hi,class_id").order("sort_order")
-    : studyClsQ(sb.from("subjects").select("id,name,name_hi,class_id").order("sort_order")));
-  const studySubjIds = (subjects || []).map(x => x.id);
-  const chapQ = isStaff()
-    ? sb.from("chapters").select("id,name,name_hi,subject_id,sort_order").order("sort_order")
-    : (studySubjIds.length
-      ? sb.from("chapters").select("id,name,name_hi,subject_id,sort_order").in("subject_id", studySubjIds).order("sort_order")
-      : sb.from("chapters").select("id,name,name_hi,subject_id,sort_order").eq("subject_id", -1));
-  const notesQ = isStaff()
-    ? sb.from("notes").select("id,class_id,subject_id,chapter_id,title,description,body,file_path,status,created_at").order("created_at", { ascending: false })
-    : studyClsQ(sb.from("notes").select("id,class_id,subject_id,chapter_id,title,description,body,file_path,status,created_at").eq("status", "published").order("created_at", { ascending: false }));
-  const matsQ = isStaff()
-    ? sb.from("materials").select("id,class_id,subject_id,chapter_id,title,description,kind,file_path,external_url,difficulty,status,created_at").order("created_at", { ascending: false })
-    : studyClsQ(sb.from("materials").select("id,class_id,subject_id,chapter_id,title,description,kind,file_path,external_url,difficulty,status,created_at").eq("status", "published").order("created_at", { ascending: false }));
-  const studyRes = await Promise.all([
-    chapQ, notesQ, matsQ,
-    sb.from("bookmarks").select("item_type,item_id").eq("user_id", me.id),
-    sb.from("content_progress").select("item_type,item_id,completed,last_opened_at").eq("user_id", me.id),
-  ]);
-  if (subjErr || firstErr(studyRes[0], studyRes[1], studyRes[2])) { showLoadError("📚 Study Material", renderStudy); return; }
-  const [{ data: chapters }, { data: notes }, { data: materials }, { data: bms }, { data: prog }] = studyRes;
+  let subjects, chapters, notes, materials, bms, prog;
+  if (!force && studyDataCache && Date.now() - studyDataCache.t < 60000) {
+    ({ subjects, chapters, notes, materials, bms, prog } = studyDataCache);
+  } else {
+    $app.innerHTML = skeletonHTML("list");
+    // v93: subjects/chapters cache se, baaki sab EK parallel round me
+    // (pehle subjects sequential tha, phir dusra round).
+    const notesQ = isStaff()
+      ? sb.from("notes").select("id,class_id,subject_id,chapter_id,title,description,body,file_path,status,created_at").order("created_at", { ascending: false })
+      : studyClsQ(sb.from("notes").select("id,class_id,subject_id,chapter_id,title,description,body,file_path,status,created_at").eq("status", "published").order("created_at", { ascending: false }));
+    const matsQ = isStaff()
+      ? sb.from("materials").select("id,class_id,subject_id,chapter_id,title,description,kind,file_path,external_url,difficulty,status,created_at").order("created_at", { ascending: false })
+      : studyClsQ(sb.from("materials").select("id,class_id,subject_id,chapter_id,title,description,kind,file_path,external_url,difficulty,status,created_at").eq("status", "published").order("created_at", { ascending: false }));
+    const studyRes = await Promise.all([
+      fetchSubjects(), fetchChapters(), notesQ, matsQ,
+      sb.from("bookmarks").select("item_type,item_id").eq("user_id", me.id),
+      sb.from("content_progress").select("item_type,item_id,completed,last_opened_at").eq("user_id", me.id),
+    ]);
+    if (firstErr(studyRes[0], studyRes[1], studyRes[2], studyRes[3])) { showLoadError("📚 Study Material", () => renderStudy(true)); return; }
+    subjects = (studyRes[0].data || []).filter(x => isStaff() || studyClassIds.includes(x.class_id));
+    const subjIdSet = new Set(subjects.map(x => x.id));
+    chapters = (studyRes[1].data || []).filter(c => isStaff() || subjIdSet.has(c.subject_id));
+    notes = studyRes[2].data; materials = studyRes[3].data;
+    bms = studyRes[4].data; prog = studyRes[5].data;
+    studyDataCache = { t: Date.now(), subjects, chapters, notes, materials, bms, prog };
+  }
   const subName = (id) => (subjects || []).find(s => s.id === id)?.name || "";
   const chapName = (id) => (chapters || []).find(c => c.id === id)?.name || "";
   const clsName = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
   const isBm = (type, id) => (bms || []).some(b => b.item_type === type && b.item_id === id);
   const isDone = (type, id) => (prog || []).some(p => p.item_type === type && p.item_id === id && p.completed);
+  // v93 optimistic: tap turant dikhe, server write background me;
+  // fail ho to fresh data ke saath wapas sahi haal.
+  const toggleBm = (type, id) => {
+    const had = isBm(type, id);
+    if (studyDataCache) studyDataCache.bms = had
+      ? (studyDataCache.bms || []).filter(x => !(x.item_type === type && x.item_id === id))
+      : [...(studyDataCache.bms || []), { item_type: type, item_id: id }];
+    renderStudy();
+    const write = had
+      ? sb.from("bookmarks").delete().eq("user_id", me.id).eq("item_type", type).eq("item_id", id)
+      : sb.from("bookmarks").insert({ user_id: me.id, item_type: type, item_id: id });
+    Promise.resolve(write).then(({ error }) => { if (error) { toast("Bookmark save nahi hua — dobara try karein"); renderStudy(true); } }).catch(() => renderStudy(true));
+  };
+  const setDone = (type, id, val) => {
+    if (studyDataCache) {
+      const rest = (studyDataCache.prog || []).filter(p => !(p.item_type === type && p.item_id === id));
+      studyDataCache.prog = [...rest, { item_type: type, item_id: id, completed: val, last_opened_at: new Date().toISOString() }];
+    }
+    renderStudy();
+    sb.from("content_progress").upsert(
+      { user_id: me.id, item_type: type, item_id: id, completed: val, last_opened_at: new Date().toISOString() },
+      { onConflict: "user_id,item_type,item_id" })
+      .then(({ error }) => { if (error) { toast("Save nahi hua — dobara try karein"); renderStudy(true); } })
+      .catch(() => renderStudy(true));
+  };
   if (studyClassId && !myClasses.some(c => c.id === studyClassId)) studyClassId = null;
   const inClass = (x) => !studyClassId || x.class_id === studyClassId;
   const ytIdOf = (u = "") => (String(u).match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{6,})/) || [])[1] || null;
@@ -1830,10 +1903,7 @@ async function renderStudy() {
       const le = document.getElementById("lessonExt");
       if (le) le.onclick = () => openSafeLink(lm.external_url);
       const ld = document.getElementById("lessonDone");
-      if (ld) ld.onclick = async () => {
-        await sb.from("content_progress").upsert({ user_id: me.id, item_type: "material", item_id: lm.id, completed: !isDone("material", lm.id), last_opened_at: new Date().toISOString() }, { onConflict: "user_id,item_type,item_id" });
-        renderStudy();
-      };
+      if (ld) ld.onclick = () => setDone("material", lm.id, !isDone("material", lm.id));
       const nb = document.getElementById("lessonNoteBody");
       if (nb && relNote) nb.textContent = relNote.body || "";
       return;
@@ -1925,19 +1995,8 @@ async function renderStudy() {
       const src = type === "note" ? (notes || []).find(n => n.id === +id) : (materials || []).find(m => m.id === +id);
       if (src?.file_path) openStoredFile(type === "note" ? "notes-files" : "materials", src.file_path);
     });
-    $app.querySelectorAll("[data-bm]").forEach(b => b.onclick = async () => {
-      const [type, id] = b.dataset.bm.split(":");
-      if (isBm(type, +id)) await sb.from("bookmarks").delete().eq("user_id", me.id).eq("item_type", type).eq("item_id", +id);
-      else await sb.from("bookmarks").insert({ user_id: me.id, item_type: type, item_id: +id });
-      renderStudy();
-    });
-    $app.querySelectorAll("[data-done]").forEach(b => b.onclick = async () => {
-      const [type, id] = b.dataset.done.split(":");
-      await sb.from("content_progress").upsert(
-        { user_id: me.id, item_type: type, item_id: +id, completed: true, last_opened_at: new Date().toISOString() },
-        { onConflict: "user_id,item_type,item_id" });
-      renderStudy();
-    });
+    $app.querySelectorAll("[data-bm]").forEach(b => b.onclick = () => { const [type, id] = b.dataset.bm.split(":"); toggleBm(type, +id); });
+    $app.querySelectorAll("[data-done]").forEach(b => b.onclick = () => { const [type, id] = b.dataset.done.split(":"); setDone(type, +id, true); });
     return;
   }
 
@@ -2035,7 +2094,7 @@ async function renderStudy() {
     const [type, id, st] = b.dataset.spub.split(":");
     const { error } = await sb.from(type === "note" ? "notes" : "materials").update({ status: st === "published" ? "draft" : "published" }).eq("id", +id);
     if (error) return toast("Error: " + error.message);
-    toast(st === "published" ? "Unpublished — ab sirf staff ko dikhega" : "Published ✅"); renderStudy();
+    toast(st === "published" ? "Unpublished — ab sirf staff ko dikhega" : "Published ✅"); renderStudy(true);
   });
   $app.querySelectorAll("[data-sedit]").forEach(b => b.onclick = async () => {
     const [type, id] = b.dataset.sedit.split(":");
@@ -2055,25 +2114,14 @@ async function renderStudy() {
     }
     const { error } = await sb.from(type === "note" ? "notes" : "materials").update(patch).eq("id", +id);
     if (error) return toast("Error: " + error.message);
-    toast("Saved ✅"); renderStudy();
+    toast("Saved ✅"); renderStudy(true);
   });
   $app.querySelectorAll("[data-body]").forEach(b => b.onclick = () => {
     const el = document.getElementById("body-" + b.dataset.body);
     el.textContent = el.textContent ? "" : (noteById(+b.dataset.body).body || "");
   });
-  $app.querySelectorAll("[data-bm]").forEach(b => b.onclick = async () => {
-    const [type, id] = b.dataset.bm.split(":");
-    if (isBm(type, +id)) await sb.from("bookmarks").delete().eq("user_id", me.id).eq("item_type", type).eq("item_id", +id);
-    else await sb.from("bookmarks").insert({ user_id: me.id, item_type: type, item_id: +id });
-    renderStudy();
-  });
-  $app.querySelectorAll("[data-done]").forEach(b => b.onclick = async () => {
-    const [type, id] = b.dataset.done.split(":");
-    await sb.from("content_progress").upsert(
-      { user_id: me.id, item_type: type, item_id: +id, completed: !isDone(type, +id), last_opened_at: new Date().toISOString() },
-      { onConflict: "user_id,item_type,item_id" });
-    renderStudy();
-  });
+  $app.querySelectorAll("[data-bm]").forEach(b => b.onclick = () => { const [type, id] = b.dataset.bm.split(":"); toggleBm(type, +id); });
+  $app.querySelectorAll("[data-done]").forEach(b => b.onclick = () => { const [type, id] = b.dataset.done.split(":"); setDone(type, +id, !isDone(type, +id)); });
 
   if (isStaff()) {
     const kindSel = document.getElementById("n_kind");
@@ -2109,7 +2157,7 @@ async function renderStudy() {
             external_url: safeLink(rawUrl) || null, status });
           if (error) throw error;
         }
-        toast("Added ✅"); renderStudy();
+        toast("Added ✅"); renderStudy(true);
       } catch (e) { err.textContent = e.message; }
     };
   }
@@ -2130,19 +2178,19 @@ async function renderFeesStudent() {
   const { data: records, error: feeStudErr } = await feeQ;
   if (feeStudErr) { showLoadError("💰 Fees", renderFeesStudent); return; }
   const recs = records || [];
-  let nameOf = () => "";
-  if (profile.role === "parent" && recs.length) {
-    const ids = [...new Set(recs.map(r => r.student_id))];
-    const { data: kids } = await sb.from("profiles").select("id,full_name").in("id", ids);
-    nameOf = (id) => (kids || []).find(k => k.id === id)?.full_name || "Student";
-  }
   const clsName = (id) => (myClasses.find(c => c.id === id) || {}).name || "Class";
   const totalDue = recs.reduce((s, r) => s + (+r.amount - +r.paid_amount), 0);
   const totalPaid = recs.reduce((s, r) => s + +r.paid_amount, 0);
-  // Phase 4: fee_payments ledger for exactly these records
-  // (RLS returns only the viewer's own / linked children's rows).
   const recById = Object.fromEntries(recs.map(r => [r.id, r]));
-  const { data: ledger } = recs.length ? await sb.from("fee_payments").select("id,fee_record_id,amount,received_by,note,created_at").in("fee_record_id", recs.map(r => r.id)).order("created_at", { ascending: true }) : { data: [] };
+  // v93: ledger + bachchon ke naam EK saath (pehle sequential rounds)
+  const kidIds = profile.role === "parent" ? [...new Set(recs.map(r => r.student_id))] : [];
+  const [ledgerRes, kidsRes] = await Promise.all([
+    recs.length ? sb.from("fee_payments").select("id,fee_record_id,amount,received_by,note,created_at").in("fee_record_id", recs.map(r => r.id)).order("created_at", { ascending: true }) : Promise.resolve({ data: [] }),
+    kidIds.length ? sb.from("profiles").select("id,full_name").in("id", kidIds) : Promise.resolve({ data: [] }),
+  ]);
+  const ledger = ledgerRes.data;
+  const kids = kidsRes.data;
+  const nameOf = (id) => (kids || []).find(k => k.id === id)?.full_name || "Student";
   const ledgerPays = ledger || [];
   const recvIds2 = [...new Set(ledgerPays.map(p => p.received_by).filter(Boolean))];
   const { data: recv2 } = recvIds2.length ? await sb.from("profiles").select("id,full_name").in("id", recvIds2) : { data: [] };
@@ -2269,33 +2317,51 @@ let testFilterStatus = "all"; // student: all|pending|done ; staff: all|publishe
 let testFilterSubj = "";
 let testSearch = "";
 
-async function fetchAllQuestionsForPicker() {
+/* v93: picker ke sawal sirf Create tab khulne par, sirf chuni class/
+   subject ke — pehle har Tests render par poora 4,298-question bank
+   (5 sequential page) download hota tha, list dekhne par bhi. */
+const pickerCache = new Map();
+async function fetchPickerQuestions(classId, subjectId) {
+  const key = classId + ":" + (subjectId || "");
+  if (pickerCache.has(key)) return pickerCache.get(key);
   const all = [];
   for (let off = 0; off < 20000; off += 1000) {
-    const { data, error } = await sb.from("questions").select("id,class_id,subject_id,chapter_id,question_text,qtype,marks").order("created_at", { ascending: false }).range(off, off + 999);
+    let q = sb.from("questions").select("id,class_id,subject_id,chapter_id,question_text,qtype,marks")
+      .eq("class_id", classId).order("created_at", { ascending: false }).range(off, off + 999);
+    if (subjectId) q = q.eq("subject_id", +subjectId);
+    const { data, error } = await q;
     if (error || !data || !data.length) break;
     all.push(...data);
     if (data.length < 1000) break;
   }
-  return { data: all };
+  pickerCache.set(key, all);
+  return all;
 }
-async function renderTests() {
+let testsDataCache = null; // v93: filter/tab par refetch nahi
+async function renderTests(force) {
   if (run) { renderRun(); return; }
-  $app.innerHTML = skeletonHTML("dashboard");
+  const useCache = !force && testsDataCache && Date.now() - testsDataCache.t < 30000;
+  if (!useCache) $app.innerHTML = skeletonHTML("dashboard");
   const testClassIds = myClasses.map(c => c.id);
   const testClsQ = (qb) => testClassIds.length ? qb.in("class_id", testClassIds) : qb.eq("class_id", -1);
   const testsQ = isStaff()
     ? sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at,passing_percent,result_release,results_released,shuffle_questions").neq("status", "archived").order("created_at", { ascending: false })
     : testClsQ(sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at,passing_percent,result_release,results_released,shuffle_questions").eq("status", "published").order("created_at", { ascending: false }));
-  const testsRes = await Promise.all([
-    testsQ,
-    sb.from("test_attempts").select("id,test_id,status,score,max_score,percent,passed,submitted_at,started_at").eq("student_id", me.id).order("started_at", { ascending: false }),
-    isStaff() ? fetchAllQuestionsForPicker() : Promise.resolve({ data: [] }),
-    sb.from("subjects").select("id,name,name_hi,class_id").order("sort_order"),
-    sb.from("chapters").select("id,sort_order").order("sort_order"),
-  ]);
-  if (firstErr(testsRes[0], testsRes[1], testsRes[3])) { showLoadError("📝 Tests", renderTests); return; }
-  const [{ data: tests }, { data: myAttempts }, { data: allQ }, { data: subjects }, { data: chapters }] = testsRes;
+  let tests, myAttempts, subjects, chapters;
+  if (useCache) {
+    ({ tests, myAttempts, subjects, chapters } = testsDataCache);
+  } else {
+    const testsRes = await Promise.all([
+      testsQ,
+      sb.from("test_attempts").select("id,test_id,status,score,max_score,percent,passed,submitted_at,started_at").eq("student_id", me.id).order("started_at", { ascending: false }),
+      fetchSubjects(),
+      fetchChapters(),
+    ]);
+    if (firstErr(testsRes[0], testsRes[1], testsRes[2])) { showLoadError("📝 Tests", () => renderTests(true)); return; }
+    tests = testsRes[0].data; myAttempts = testsRes[1].data;
+    subjects = testsRes[2].data; chapters = testsRes[3].data;
+    testsDataCache = { t: Date.now(), tests, myAttempts, subjects, chapters };
+  }
   const attemptsOf = (tid) => (myAttempts || []).filter(a => a.test_id === tid);
   const chapSortOf = (t) => {
     const ch = (chapters || []).find(c => c.id === t.chapter_id);
@@ -2541,21 +2607,34 @@ async function renderTests() {
     const qSubjSel = document.getElementById("t_qsubj");
     const selCnt = document.getElementById("t_sel_cnt");
     const pickedSet = new Set(); // v90 (M9): filter badalne par selection bacha rahe
+    const pickedInfo = new Map(); // id -> question row (marks/subject/chapter)
+    let pickerList = [], pickerShown = 200;
     const updateCount = () => {
       const ids = [...pickedSet];
-      const mks = ids.reduce((s, id) => s + (+((allQ || []).find(q => q.id === id) || {}).marks || 1), 0);
+      const mks = ids.reduce((s, id) => s + (+((pickedInfo.get(id) || {}).marks) || 1), 0);
       if (selCnt) selCnt.textContent = `${ids.length} सवाल • ${mks} अंक`;
     };
-    const drawPicker = () => {
-      const cid = +classSel.value;
-      const sid = qSubjSel.value;
-      const list = (allQ || []).filter(q => q.class_id === cid && (!sid || String(q.subject_id) === sid));
-      picker.innerHTML = list.length ? list.map(q => `
+    const paintPicker = () => {
+      const list = pickerList.slice(0, pickerShown);
+      picker.innerHTML = (list.length ? list.map(q => `
         <label class="checkrow"><input type="checkbox" class="tq" value="${q.id}" ${pickedSet.has(q.id) ? "checked" : ""}>
         <span><b>${esc(q.question_text.slice(0, 90))}</b><br><span class="muted">${esc(q.qtype)} • ${q.marks} अंक</span></span></label>`).join("")
-        : `<p class="muted" style="margin:6px 0">इस कक्षा/विषय में Question Bank में कोई प्रश्न नहीं है — पहले Manage → Question Bank में प्रश्न जोड़ें।</p>`;
+        : `<p class="muted" style="margin:6px 0">इस कक्षा/विषय में Question Bank में कोई प्रश्न नहीं है — पहले Manage → Question Bank में प्रश्न जोड़ें।</p>`)
+        + (pickerList.length > pickerShown ? `<button type="button" class="light small" id="t_pick_more" style="width:100%; margin-top:8px">Show More (${pickerList.length - pickerShown} aur sawal)</button>` : "");
       picker.querySelectorAll(".tq").forEach(cb => cb.onchange = () => { if (cb.checked) pickedSet.add(+cb.value); else pickedSet.delete(+cb.value); updateCount(); });
+      const more = document.getElementById("t_pick_more");
+      if (more) more.onclick = () => { pickerShown += 300; paintPicker(); };
       updateCount();
+    };
+    const drawPicker = async () => {
+      const cid = +classSel.value;
+      const sid = qSubjSel.value;
+      picker.innerHTML = `<p class="muted" style="margin:6px 0">⏳ सवाल load ho rahe hain…</p>`;
+      pickerList = await fetchPickerQuestions(cid, sid);
+      if (+classSel.value !== cid || qSubjSel.value !== sid) return;
+      pickerList.forEach(q => pickedInfo.set(q.id, q));
+      pickerShown = 200;
+      paintPicker();
     };
     const syncSubjDrop = () => {
       const cid = +classSel.value;
@@ -2582,8 +2661,8 @@ async function renderTests() {
       if (!Number.isFinite(passN) || passN < 0 || passN > 100) { err.textContent = "Pass % 0 se 100 ke beech rakhein"; return; }
       const stV = document.getElementById("t_start").value, enV = document.getElementById("t_end").value;
       if (stV && enV && new Date(enV) <= new Date(stV)) { err.textContent = "End time, Start time के बाद होना चाहिए"; return; }
-      const total = picked.reduce((s, id) => s + (+((allQ || []).find(q => q.id === id) || {}).marks || 1), 0);
-      const pickedQs = picked.map(id => (allQ || []).find(q => q.id === id)).filter(Boolean);
+      const total = picked.reduce((s, id) => s + (+((pickedInfo.get(id) || {}).marks) || 1), 0);
+      const pickedQs = picked.map(id => pickedInfo.get(id)).filter(Boolean);
       const subjIds = [...new Set(pickedQs.map(q => q.subject_id).filter(Boolean))];
       const chapIds = [...new Set(pickedQs.map(q => q.chapter_id).filter(Boolean))];
       const createBtn = ev.currentTarget; createBtn.disabled = true; createBtn.textContent = "⏳ Creating…";
@@ -2612,7 +2691,7 @@ async function renderTests() {
       }
       toast("टेस्ट बन गया 📝 — अब 🚀 Publish करें");
       testViewTab = "list";
-      renderTests();
+      renderTests(true);
     };
   }
 
@@ -2626,25 +2705,25 @@ async function renderTests() {
         const t = allTests.find(x => x.id === +id);
         if (t) await notifyClassStudents(t.class_id, "test", "📝 New Test: " + t.title, "A new test has started — go to the Tests section and take it.");
       }
-      renderTests();
+      renderTests(true);
     });
     $app.querySelectorAll("[data-tdel]").forEach(b => b.onclick = async () => {
       if (!confirm("Test archive karein? Test list se hat jayega, purane results safe rahenge.")) return;
       const { error } = await sb.from("tests").update({ status: "archived" }).eq("id", +b.dataset.tdel);
       if (error) return toast("Error: " + error.message);
-      toast("Test archived \ud83d\uddc4"); renderTests();
+      toast("Test archived \ud83d\uddc4"); renderTests(true);
     });
     $app.querySelectorAll("[data-trelease]").forEach(b => b.onclick = async () => {
       if (!confirm("Release results for this test? Students will see score and explanations.")) return;
       const { error } = await sb.from("tests").update({ results_released: true }).eq("id", +b.dataset.trelease);
       if (error) return toast("Error: " + error.message);
-      toast("Results released ✅"); renderTests();
+      toast("Results released ✅"); renderTests(true);
     });
     $app.querySelectorAll("[data-tshuffle]").forEach(b => b.onclick = async () => {
       const [id, on] = b.dataset.tshuffle.split(":");
       const { error } = await sb.from("tests").update({ shuffle_questions: on !== "1" }).eq("id", +id);
       if (error) return toast("Error: " + error.message);
-      toast(on === "1" ? "🔀 Shuffle OFF — sawal wahi kram me milenge" : "🔀 Shuffle ON"); renderTests();
+      toast(on === "1" ? "🔀 Shuffle OFF — sawal wahi kram me milenge" : "🔀 Shuffle ON"); renderTests(true);
     });
     $app.querySelectorAll("[data-tresults]").forEach(b => b.onclick = () => renderTestResults(+b.dataset.tresults));
     $app.querySelectorAll("[data-tpreview]").forEach(b => b.onclick = () => previewTest(allTests.find(x => x.id === +b.dataset.tpreview)));
@@ -2653,7 +2732,7 @@ async function renderTests() {
       const { error } = await sb.from("tests").update({ instant_feedback: on !== "1" }).eq("id", +id);
       if (error) return toast("Error: " + error.message);
       toast(on === "1" ? "⚡ Practice Mode बंद — उत्तर सबमिट के बाद दिखेंगे" : "⚡ Practice Mode चालू — उत्तर चुनते ही व्याख्या दिखेगी");
-      renderTests();
+      renderTests(true);
     });
   }
   $app.querySelectorAll("[data-tstart]").forEach(b => b.onclick = () => {
@@ -3004,14 +3083,15 @@ async function startTest(test, myAttempts) {
     if (error) return toast("Error: " + error.message);
     attempt = data;
   }
-  const { data: qs, error } = await sb.rpc("get_test_questions_v2", { p_test_id: test.id });
+  // v93: sawal + saved jawab + subject naam EK saath (pehle 3 round-trip)
+  const [qsRes, savedRes, subjName] = await Promise.all([
+    sb.rpc("get_test_questions_v2", { p_test_id: test.id }),
+    sb.from("attempt_responses").select("question_id,answer,marked_for_review").eq("attempt_id", attempt.id),
+    subjectNameOf(test.subject_id),
+  ]);
+  const { data: qs, error } = qsRes;
   if (error) return toast("Questions not found: " + error.message);
-  const { data: saved } = await sb.from("attempt_responses").select("question_id,answer,marked_for_review").eq("attempt_id", attempt.id);
-  let subjName = "";
-  if (test.subject_id) {
-    const { data: sj } = await sb.from("subjects").select("name, name_hi").eq("id", test.subject_id).maybeSingle();
-    if (sj) subjName = sj.name + (sj.name_hi ? " • " + sj.name_hi : "");
-  }
+  const saved = savedRes.data;
   run = {
     test, attempt, qs: test.shuffle_questions === false ? (qs || []).map(q => ({ ...q })) : shuffleForAttempt(qs || [], attempt.id), idx: 0, screen: "run", subjName,
     answers: new Map((saved || []).map(r => [r.question_id, r.answer])),
@@ -3036,18 +3116,37 @@ async function startTest(test, myAttempts) {
     if (row.pending) run.synced.delete(+qid);
   });
   taSyncPending();
-  if (test.instant_feedback) {
-    const answeredMcq = run.qs.filter(x => ["mcq_single","mcq_multi","true_false"].includes(x.qtype) && run.answers.has(x.question_id) && run.answers.get(x.question_id) !== null);
-    for (const x of answeredMcq) {
-      const fb = await revealWithRetry(attempt.id, x.question_id);
-      if (fb) run.feedback.set(x.question_id, fb);
-    }
-  }
+  testsDataCache = null; // attempt haal badal gaya
   window.__taRunActive = true;
   curView = "run"; hidePageHead();
   try { history.pushState({ view: "run" }, ""); } catch (e) {}
   renderRun();
   run.timer = setInterval(tickTimer, 500); tickTimer();
+  // v93: practice resume par explanation background me — pehle har
+  // jawab ke liye sequential reveal RPC test khulne se pehle hota tha
+  // (50 jawab = 50 round-trip). Ab ek bulk RPC; migration na ho to
+  // purana sequential rasta, lekin test screen pehle dikh jati hai.
+  if (test.instant_feedback) {
+    const answeredMcq = run.qs.filter(x => ["mcq_single","mcq_multi","true_false"].includes(x.qtype) && run.answers.has(x.question_id) && run.answers.get(x.question_id) !== null);
+    if (answeredMcq.length) (async () => {
+      const attId = attempt.id;
+      let got = null;
+      try {
+        const { data, error } = await sb.rpc("reveal_answers_bulk", { p_attempt_id: attId, p_question_ids: answeredMcq.map(x => x.question_id) });
+        if (!error && Array.isArray(data)) got = data;
+      } catch (_) {}
+      if (got) {
+        got.forEach(r => { if (run && run.attempt.id === attId) run.feedback.set(r.question_id, r); });
+      } else {
+        for (const x of answeredMcq) {
+          if (!run || run.attempt.id !== attId) return;
+          const fb = await revealWithRetry(attId, x.question_id);
+          if (fb && run && run.attempt.id === attId) run.feedback.set(x.question_id, fb);
+        }
+      }
+      if (run && run.attempt.id === attId && curView === "run") renderRun();
+    })();
+  }
   } finally { startingTest = false; }
 }
 function tickTimer() {
@@ -3517,6 +3616,7 @@ async function finishTest(auto) {
     return;
   }
   const attemptId = data.id;
+  testsDataCache = null;
   taQueueClear(attempt.id);
   run = null; window.__taRunActive = false;
   if (auto) toast("⏰ Time's up — the test was submitted automatically");
@@ -3581,7 +3681,7 @@ async function showResult(attemptId, test) {
     sb.from("test_attempts").select("id,status,score,max_score,percent,passed,submitted_at,time_taken_seconds").eq("id", attemptId).single(),
     sb.rpc("get_attempt_review", { p_attempt_id: attemptId }),
     (test && !isStaff()) ? sb.from("test_attempts").select("id,status,score,max_score,percent,passed,submitted_at,started_at").eq("test_id", test.id).eq("student_id", me.id).order("started_at", { ascending: false }) : Promise.resolve({ data: [] }),
-    (test && test.subject_id) ? sb.from("subjects").select("name, name_hi").eq("id", test.subject_id).maybeSingle() : Promise.resolve({ data: null }),
+    subjectNameOf(test && test.subject_id),
   ]);
   const attempt = attRes.data;
   if (attRes.error || !attempt) { showLoadError("📊 Result", () => showResult(attemptId, test)); return; }
@@ -3593,9 +3693,7 @@ async function showResult(attemptId, test) {
   const inWindow = !!test && test.status === "published" && (!test.starts_at || Date.now() >= new Date(test.starts_at).getTime()) && (!test.ends_at || Date.now() < new Date(test.ends_at).getTime());
   const canRestart = !!test && !isStaff() && inWindow && !liveAttempt && (!test.max_attempts || submittedCount < test.max_attempts);
   revState = error ? null : { rows: (review || []).map((r, i) => ({ ...r, _i: i })), filter: "all", page: 0 };
-  let resSubj = "";
-  const sj = sjRes.data;
-  if (sj) resSubj = sj.name + (sj.name_hi ? " • " + sj.name_hi : "");
+  const resSubj = sjRes || "";
   const resClass = test ? ((myClasses.find(c => c.id === test.class_id) || {}).name || "") : "";
   let cntR = null;
   if (revState) {
@@ -3692,30 +3790,29 @@ async function showResult(attemptId, test) {
 async function renderMore() {
   let classNames = [];
   let testsGiven = 0, avg = 0;
+  // v93: attempts + fees + photo EK parallel round (pehle 3 sequential),
+  // class naam boot ke myClasses se.
+  let moreFeeQ = null;
+  if (profile.role === "student" || profile.role === "parent") {
+    moreFeeQ = sb.from("fee_records").select("fee_type,period,amount,paid_amount,due_date,status").order("created_at", { ascending: false }).is("deleted_at", null);
+    if (profile.role === "student") moreFeeQ = moreFeeQ.eq("student_id", me.id);
+  }
+  const moreRes = await Promise.all([
+    profile.role === "student"
+      ? sb.from("test_attempts").select("percent").eq("student_id", me.id).neq("status", "in_progress")
+      : Promise.resolve({ data: [] }),
+    moreFeeQ || Promise.resolve({ data: [] }),
+    profile.photo_path ? sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600) : Promise.resolve({ data: null }),
+  ]);
+  if (firstErr(moreRes[0], moreRes[1])) { showLoadError("☰ More", renderMore, firstErr(moreRes[0], moreRes[1])); return; }
   if (profile.role === "student") {
-    const moreRes = await Promise.all([
-      sb.from("enrollments").select("class_id").eq("user_id", me.id),
-      sb.from("test_attempts").select("percent").eq("student_id", me.id).neq("status", "in_progress"),
-    ]);
-    if (firstErr(...moreRes)) { showLoadError("☰ More", renderMore, firstErr(...moreRes)); return; }
-    const [{ data: enr }, { data: atts }] = moreRes;
-    classNames = (enr || []).map(e => (myClasses.find(c => c.id === e.class_id) || {}).name).filter(Boolean);
+    const atts = moreRes[0].data;
+    classNames = myClasses.map(c => c.name).filter(Boolean);
     testsGiven = (atts || []).length;
     avg = testsGiven ? Math.round((atts || []).reduce((s, a) => s + (+a.percent || 0), 0) / testsGiven) : 0;
   }
-  let myFees = [];
-  if (profile.role === "student" || profile.role === "parent") {
-    let moreFeeQ = sb.from("fee_records").select("fee_type,period,amount,paid_amount,due_date,status").order("created_at", { ascending: false }).is("deleted_at", null);
-    if (profile.role === "student") moreFeeQ = moreFeeQ.eq("student_id", me.id);
-    const { data, error: moreFeeErr } = await moreFeeQ;
-    if (moreFeeErr) { showLoadError("☰ More", renderMore, moreFeeErr); return; }
-    myFees = data || [];
-  }
-  let myPhoto = null;
-  if (profile.photo_path) {
-    const { data } = await sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600);
-    myPhoto = data?.signedUrl || null;
-  }
+  const myFees = moreRes[1].data || [];
+  const myPhoto = moreRes[2].data?.signedUrl || null;
   const feeDueTotal = myFees.reduce((s, r) => s + (+r.amount - +r.paid_amount), 0);
   $app.innerHTML = `
     <div class="prof-head"><h3 class="prof-title">☰ अधिक • More</h3></div>
@@ -3918,13 +4015,20 @@ const annCatMeta = {
   "छुट्टी": { ic: "🏖", bg: "#fdf3d7", pill: "gold" },
   "महत्वपूर्ण": { ic: "🔴", bg: "#fdecea", pill: "red" },
 };
-async function renderNotifs() {
-  const notifRes = await Promise.all([
-    sb.from("notifications").select("id,title,body,kind,is_read,created_at").eq("user_id", me.id).order("created_at", { ascending: false }).limit(50),
-    sb.from("announcements").select("class_id,title,body,created_at,category").order("created_at", { ascending: false }).limit(30),
-  ]);
-  if (firstErr(...notifRes)) { showLoadError("🔔 Notifications", renderNotifs, firstErr(...notifRes)); return; }
-  const [{ data: rows }, { data: anns }] = notifRes;
+let notifDataCache = null;
+async function renderNotifs(force) {
+  let rows, anns;
+  if (!force && notifDataCache && Date.now() - notifDataCache.t < 30000) {
+    ({ rows, anns } = notifDataCache);
+  } else {
+    const notifRes = await Promise.all([
+      sb.from("notifications").select("id,title,body,kind,is_read,created_at").eq("user_id", me.id).order("created_at", { ascending: false }).limit(50),
+      sb.from("announcements").select("class_id,title,body,created_at,category").order("created_at", { ascending: false }).limit(30),
+    ]);
+    if (firstErr(...notifRes)) { showLoadError("🔔 Notifications", () => renderNotifs(true), firstErr(...notifRes)); return; }
+    rows = notifRes[0].data; anns = notifRes[1].data;
+    notifDataCache = { t: Date.now(), rows, anns };
+  }
   const annCls = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
   const icons = { announcement: "📢", test: "📝", doubt: "❓", live: "📺", note: "📚", assignment: "📒", fee: "💰", result: "🏆", admission: "✅", welcome: "🎉" };
   const unread = (rows || []).filter(n => !n.is_read).length;
@@ -3971,15 +4075,16 @@ async function renderNotifs() {
   const allBtn = document.getElementById("nReadAll");
   if (allBtn) allBtn.onclick = async () => {
     await sb.from("notifications").update({ is_read: true }).eq("user_id", me.id).eq("is_read", false);
-    refreshBell(); renderNotifs();
+    refreshBell(); renderNotifs(true);
   };
   $app.querySelectorAll("[data-nread]").forEach(c => c.onclick = async () => {
     await sb.from("notifications").update({ is_read: true }).eq("id", +c.dataset.nread);
-    refreshBell(); renderNotifs();
+    refreshBell(); renderNotifs(true);
   });
 }
 
-async function renderLive() {
+let liveDataCache = null;
+async function renderLive(force) {
   const clsName = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
   const liveClassIds = myClasses.map(c => c.id);
   const liveQ = isStaff()
@@ -3987,8 +4092,14 @@ async function renderLive() {
     : (liveClassIds.length
       ? sb.from("live_classes").select("id,title,class_id,starts_at,meet_link").in("class_id", liveClassIds).order("starts_at", { ascending: true })
       : sb.from("live_classes").select("id,title,class_id,starts_at,meet_link").eq("class_id", -1).order("starts_at", { ascending: true }));
-  const { data: rows, error } = await liveQ;
-  if (error) { showLoadError("📺 Live Class", renderLive); return; }
+  let rows;
+  if (!force && liveDataCache && Date.now() - liveDataCache.t < 30000) rows = liveDataCache.rows;
+  else {
+    const { data, error } = await liveQ.limit(100);
+    if (error) { showLoadError("📺 Live Class", () => renderLive(true)); return; }
+    rows = data;
+    liveDataCache = { t: Date.now(), rows };
+  }
   const cutoff = Date.now() - 2 * 3600 * 1000;
   const up = (rows || []).filter(r => new Date(r.starts_at).getTime() > cutoff);
   const past = (rows || []).filter(r => new Date(r.starts_at).getTime() <= cutoff).reverse();
@@ -4027,7 +4138,7 @@ async function renderLive() {
       const { error } = await sb.from("live_classes").insert({ class_id, title, meet_link, starts_at: new Date(tval).toISOString(), created_by: me.id });
       if (error) { err.textContent = error.message; return; }
       await notifyClassStudents(class_id, "live", "📺 Live Class: " + title, fmt(new Date(tval).toISOString()) + " — you will find the join link in the Live Class section.");
-      toast("Live Class created 📺"); renderLive();
+      toast("Live Class created 📺"); renderLive(true);
     };
     $app.querySelectorAll("[data-lcedit]").forEach(b => b.onclick = async () => {
       const r = (rows || []).find(x => x.id === +b.dataset.lcedit); if (!r) return;
@@ -4039,21 +4150,29 @@ async function renderLive() {
       const dt = new Date(when); if (isNaN(dt)) return toast("Sahi date/time likhein");
       const { error } = await sb.from("live_classes").update({ title: title.trim(), meet_link: safeLink(link.trim()), starts_at: dt.toISOString() }).eq("id", r.id);
       if (error) return toast("Error: " + error.message);
-      toast("Live class updated ✅"); renderLive();
+      toast("Live class updated ✅"); renderLive(true);
     });
     $app.querySelectorAll("[data-lcdel]").forEach(b => b.onclick = async () => {
       if (!confirm("Delete this live class?")) return;
       const { error } = await sb.from("live_classes").delete().eq("id", +b.dataset.lcdel);
       if (error) return toast("Error: " + error.message);
-      renderLive();
+      renderLive(true);
     });
   }
 }
 
 let topClass = "all";
+const topDataCache = new Map();
 async function renderTop() {
-  const { data, error } = await sb.rpc("get_leaderboard", { p_class_id: topClass === "all" ? null : +topClass });
-  if (error) { showLoadError("🏆 Leaderboard", renderTop); return; }
+  const topHit = topDataCache.get(String(topClass));
+  let data;
+  if (topHit && Date.now() - topHit.t < 60000) data = topHit.data;
+  else {
+    const res = await sb.rpc("get_leaderboard", { p_class_id: topClass === "all" ? null : +topClass });
+    if (res.error) { showLoadError("🏆 Leaderboard", renderTop); return; }
+    data = res.data;
+    topDataCache.set(String(topClass), { t: Date.now(), data });
+  }
   const medals = ["🥇", "🥈", "🥉"];
   $app.innerHTML = `
     <div class="card"><h3 style="margin:0">🏆 Leaderboard</h3>
@@ -4318,7 +4437,7 @@ async function renderTutor() {
       const [{ data: atts }, { data: tsts }, { data: chps }] = await Promise.all([
         sb.from("test_attempts").select("test_id,percent").eq("student_id", me.id).neq("status", "in_progress"),
         sb.from("tests").select("id,chapter_id"),
-        sb.from("chapters").select("id,name"),
+        fetchChapters(),
       ]);
       const chapOfTest = {}; (tsts || []).forEach(t => { if (t.chapter_id) chapOfTest[t.id] = t.chapter_id; });
       const agg = {};
@@ -4427,17 +4546,21 @@ async function renderTutor() {
 
 /* ---------------- Doubts ---------------- */
 let doubtTab = "open"; // staff filter: open | answered | all
-async function renderDoubts() {
-  $app.innerHTML = skeletonHTML("list");
+let doubtsDataCache = null;
+async function renderDoubts(force) {
+  if (force || !doubtsDataCache || Date.now() - doubtsDataCache.t >= 30000) $app.innerHTML = skeletonHTML("list");
   const doubtsQ = isStaff()
     ? sb.from("doubts").select("id,student_id,class_id,subject_id,question_text,answer_text,ai_answer,answered_by,status,created_at,answered_at").order("created_at", { ascending: false })
     : sb.from("doubts").select("id,student_id,class_id,subject_id,question_text,answer_text,ai_answer,answered_by,status,created_at,answered_at").eq("student_id", me.id).order("created_at", { ascending: false });
-  const doubtsRes = await Promise.all([
-    doubtsQ,
-    sb.from("subjects").select("id,name,name_hi,class_id").order("sort_order"),
-  ]);
-  if (firstErr(...doubtsRes)) { showLoadError("❓ Doubts", renderDoubts); return; }
-  const [{ data: doubts }, { data: subjects }] = doubtsRes;
+  let doubts, subjects;
+  if (!force && doubtsDataCache && Date.now() - doubtsDataCache.t < 30000) {
+    ({ doubts, subjects } = doubtsDataCache);
+  } else {
+    const doubtsRes = await Promise.all([doubtsQ, fetchSubjects()]);
+    if (firstErr(...doubtsRes)) { showLoadError("❓ Doubts", () => renderDoubts(true)); return; }
+    doubts = doubtsRes[0].data; subjects = doubtsRes[1].data;
+    doubtsDataCache = { t: Date.now(), doubts, subjects };
+  }
   const list = doubts || [];
   const subName = (id) => (subjects || []).find(s => s.id === id)?.name || "";
   const clsName = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
@@ -4474,7 +4597,7 @@ async function renderDoubts() {
       b.disabled = true; b.textContent = "🤖 Getting the AI answer…";
       const { error } = await invokeAI("answer-doubt", { doubt_id: +b.dataset.dai });
       if (error) toast(aiQuotaHit(error) ? "Aaj ki AI limit khatm — Sir jawab denge" : "The AI answer couldn't be fetched right now — Sir will answer", 4500);
-      renderDoubts();
+      renderDoubts(true);
     });
   };
   const wireEdit = () => {
@@ -4484,7 +4607,7 @@ async function renderDoubts() {
       if (!txt.trim()) return toast("Answer khaali nahi ho sakta");
       const { error } = await sb.from("doubts").update({ answer_text: txt.trim(), answered_by: me.id, status: "answered", answered_at: new Date().toISOString() }).eq("id", d.id);
       if (error) return toast("Error: " + error.message);
-      toast("Answer updated ✅"); renderDoubts();
+      toast("Answer updated ✅"); renderDoubts(true);
     });
     $app.querySelectorAll("[data-deditq]").forEach(b => b.onclick = async () => {
       const d = list.find(x => x.id === +b.dataset.deditq); if (!d) return;
@@ -4492,13 +4615,13 @@ async function renderDoubts() {
       if (!txt.trim()) return toast("Sawal khaali nahi ho sakta");
       const { error } = await sb.from("doubts").update({ question_text: txt.trim() }).eq("id", d.id);
       if (error) return toast("Error: " + error.message);
-      toast("Doubt updated ✅"); renderDoubts();
+      toast("Doubt updated ✅"); renderDoubts(true);
     });
     $app.querySelectorAll("[data-dclose]").forEach(b => b.onclick = async () => {
       if (!confirm("Close this doubt?")) return;
       const { error } = await sb.from("doubts").update({ status: "closed" }).eq("id", +b.dataset.dclose);
       if (error) return toast("Error: " + error.message);
-      toast("Doubt closed"); renderDoubts();
+      toast("Doubt closed"); renderDoubts(true);
     });
   };
   const wireSpeak = () => {
@@ -4532,15 +4655,14 @@ async function renderDoubts() {
       if (error) { err.textContent = error.message; return; }
       const d0 = (list || []).find(x => x.id === id);
       if (d0) await notifyUsers([d0.student_id], "doubt", "✅ Your doubt has been answered", (d0.question_text || "").slice(0, 120));
-      toast("Answer sent ✅"); renderDoubts();
+      toast("Answer sent ✅"); renderDoubts(true);
     });
     wireAI(); wireSpeak(); wireEdit();
     return;
   }
 
   // Student view: ask + my doubts
-  const { data: enr } = await sb.from("enrollments").select("class_id").eq("user_id", me.id);
-  const enrolledIds = (enr || []).map(e => e.class_id);
+  const enrolledIds = myClasses.map(c => c.id); // v93: boot se ready
   const mySubjs = (subjects || []).filter(s => enrolledIds.includes(s.class_id));
   $app.innerHTML = `
     <div class="card"><h3>❓ Ask Your Doubt</h3>
@@ -4572,7 +4694,7 @@ async function renderDoubts() {
     if (error) { err.textContent = error.message; return; }
     toast("Doubt sent ❓ — 🤖 Getting the AI answer…");
     if (nd) { try { await invokeAI("answer-doubt", { doubt_id: nd.id }); } catch (_) { /* AI न आए तो Sir जवाब देंगे */ } }
-    renderDoubts();
+    renderDoubts(true);
   };
   const dbmic = document.getElementById("db_mic");
   if (dbmic) dbmic.onclick = () => startVoice(document.getElementById("db_q"), dbmic);
@@ -4584,21 +4706,28 @@ let hwClassId = null, hwOpenId = null, hwSubmitId = null;
 let hwViewTab = "list"; // list | create (staff)
 let hwFilterStatus = "all"; // all | pending | submitted | reviewed
 
-async function renderHomework() {
-  $app.innerHTML = skeletonHTML("dashboard");
+let hwDataCache = null;
+async function renderHomework(force) {
+  if (force || !hwDataCache || Date.now() - hwDataCache.t >= 30000) $app.innerHTML = skeletonHTML("dashboard");
   const hwClassIds = myClasses.map(c => c.id);
   const hwClsQ = (qb) => hwClassIds.length ? qb.in("class_id", hwClassIds) : qb.eq("class_id", -1);
-  const hwRes = await Promise.all([
-    isStaff()
-      ? sb.from("assignments").select("id,class_id,subject_id,title,instructions,due_at,max_marks,allow_resubmit,status,created_at").order("created_at", { ascending: false })
-      : hwClsQ(sb.from("assignments").select("id,class_id,subject_id,title,instructions,due_at,max_marks,allow_resubmit,status,created_at").order("created_at", { ascending: false })),
-    isStaff()
-      ? sb.from("submissions").select("id,assignment_id,student_id,body,file_path,submitted_at,marks,feedback,status")
-      : sb.from("submissions").select("id,assignment_id,student_id,body,file_path,submitted_at,marks,feedback,status").eq("student_id", me.id),
-    sb.from("subjects").select("id,name,class_id"),
-  ]);
-  if (firstErr(...hwRes)) { showLoadError("📒 Homework", renderHomework); return; }
-  const [{ data: assigns }, { data: subs }, { data: subjects }] = hwRes;
+  let assigns, subs, subjects;
+  if (!force && hwDataCache && Date.now() - hwDataCache.t < 30000) {
+    ({ assigns, subs, subjects } = hwDataCache);
+  } else {
+    const hwRes = await Promise.all([
+      isStaff()
+        ? sb.from("assignments").select("id,class_id,subject_id,title,instructions,due_at,max_marks,allow_resubmit,status,created_at").order("created_at", { ascending: false })
+        : hwClsQ(sb.from("assignments").select("id,class_id,subject_id,title,instructions,due_at,max_marks,allow_resubmit,status,created_at").order("created_at", { ascending: false })),
+      isStaff()
+        ? sb.from("submissions").select("id,assignment_id,student_id,body,file_path,submitted_at,marks,feedback,status")
+        : sb.from("submissions").select("id,assignment_id,student_id,body,file_path,submitted_at,marks,feedback,status").eq("student_id", me.id),
+      fetchSubjects(),
+    ]);
+    if (firstErr(...hwRes)) { showLoadError("📒 Homework", () => renderHomework(true)); return; }
+    assigns = hwRes[0].data; subs = hwRes[1].data; subjects = hwRes[2].data;
+    hwDataCache = { t: Date.now(), assigns, subs, subjects };
+  }
   const subName = (id) => (subjects || []).find(s => s.id === id)?.name || "";
   const clsName = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
   const allAssigns = assigns || [];
@@ -4762,13 +4891,13 @@ async function renderHomework() {
         status: "published" });
       if (error) { err.textContent = error.message; return; }
       await notifyClassStudents(hwClassId2, "assignment", "📒 New Homework: " + title, due ? "Last date: " + due : "Homework section me dekhein.");
-      toast("होमवर्क भेज दिया गया 📒"); hwViewTab = "list"; renderHomework();
+      toast("होमवर्क भेज दिया गया 📒"); hwViewTab = "list"; renderHomework(true);
     };
     $app.querySelectorAll("[data-hwdel]").forEach(b => b.onclick = async () => {
       if (!confirm("यह होमवर्क और इसके सभी सबमिशन डिलीट हो जाएँगे। क्या आप पक्का हैं?")) return;
       const { error } = await sb.from("assignments").delete().eq("id", +b.dataset.hwdel);
       if (error) return toast("Error: " + error.message);
-      renderHomework();
+      renderHomework(true);
     });
     $app.querySelectorAll("[data-hwopen]").forEach(b => b.onclick = async () => {
       hwOpenId = hwOpenId === +b.dataset.hwopen ? null : +b.dataset.hwopen;
@@ -4788,7 +4917,7 @@ async function renderHomework() {
       if (error) return toast("Error: " + error.message);
       const sub0 = (subs || []).find(x => x.id === sid);
       if (sub0) await notifyUsers([sub0.student_id], "assignment", "✏️ Homework correction requested", fb || "Sudhaar karke dobara jama karein.");
-      toast("Correction requested ✏️"); renderHomework();
+      toast("Correction requested ✏️"); renderHomework(true);
     });
     $app.querySelectorAll("[data-grade]").forEach(b => b.onclick = async () => {
       const sid = +b.dataset.grade;
@@ -4803,7 +4932,7 @@ async function renderHomework() {
         feedback: document.getElementById("gf-" + sid).value.trim() || null,
         status: "reviewed" }).eq("id", sid);
       if (error) return toast("Error: " + error.message);
-      toast("अंक सेव हो गए 🏅"); renderHomework();
+      toast("अंक सेव हो गए 🏅"); renderHomework(true);
     });
   } else {
     $app.querySelectorAll("[data-hwsub]").forEach(b => b.onclick = () => { hwSubmitId = hwSubmitId === +b.dataset.hwsub ? null : +b.dataset.hwsub; renderHomework(); });
@@ -4833,7 +4962,7 @@ async function renderHomework() {
         }, { onConflict: "assignment_id,student_id" });
         if (error) throw error;
         if (firstSubmit) recordStudyActivity(me.id, 15, "hw_" + a.id);
-        hwSubmitId = null; toast(firstSubmit ? "होमवर्क जमा हो गया ✅ (+15 XP)" : "होमवर्क dobara जमा हो गया ✅"); renderHomework();
+        hwSubmitId = null; toast(firstSubmit ? "होमवर्क जमा हो गया ✅ (+15 XP)" : "होमवर्क dobara जमा हो गया ✅"); renderHomework(true);
       } catch (e) { err.textContent = e.message; }
     };
   }
@@ -4852,15 +4981,22 @@ async function renderAttendance() {
 
   if (isStaff()) {
     if (!attClassId && myClasses.length) attClassId = myClasses[0].id;
+    // v93: class roster (enrollments+names) cache — date/slot badalne
+    // par sirf attendance query chalti hai, pehle 2 round-trip the.
+    const rosterP = taCached("roster:" + attClassId, 300000, async () => {
+      const { data: enr, error: enrErr } = await sb.from("enrollments").select("user_id").eq("class_id", attClassId);
+      if (enrErr) return { error: enrErr, data: [] };
+      const ids = (enr || []).map(e => e.user_id);
+      if (!ids.length) return { data: [] };
+      return sb.from("profiles").select("id,full_name").in("id", ids);
+    });
     const attRes = await Promise.all([
-      sb.from("enrollments").select("user_id").eq("class_id", attClassId),
+      rosterP,
       sb.from("attendance").select("student_id,status,session_slot").eq("class_id", attClassId).eq("on_date", attDate).eq("session_slot", attSlot),
     ]);
     if (firstErr(...attRes)) { showLoadError("✅ Attendance", renderAttendance); return; }
-    const [{ data: enr }, { data: existing }] = attRes;
-    const ids = (enr || []).map(e => e.user_id);
-    const { data: studs, error: studErr } = ids.length ? await sb.from("profiles").select("id,full_name").in("id", ids) : { data: [] };
-    if (studErr) { showLoadError("✅ Attendance", renderAttendance); return; }
+    const studs = attRes[0].data;
+    const existing = attRes[1].data;
     attSaved = {};
     (existing || []).forEach(r => { attSaved[r.student_id] = r.status; if (!(r.student_id in attMarks)) attMarks[r.student_id] = r.status; });
     const allStuds = (studs || []).slice().sort((a, b) => String(a.full_name || "").localeCompare(String(b.full_name || "")));
@@ -5050,16 +5186,24 @@ async function renderAttendance() {
 /* ---------------- Timetable ---------------- */
 let ttClassId = null;
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-async function renderTimetable() {
-  $app.innerHTML = skeletonHTML("list");
+const ttDataCache = new Map();
+async function renderTimetable(force) {
   if (!myClasses.some(c => c.id === ttClassId)) ttClassId = myClasses.length ? myClasses[0].id : null;
-  const ttRes = await Promise.all([
-    sb.from("timetable_entries").select("id,class_id,subject_id,teacher_id,weekday,starts_at,ends_at").eq("class_id", ttClassId).order("starts_at"),
-    sb.from("subjects").select("id,name,class_id"),
-    isStaff() ? sb.from("profiles").select("id,full_name,role").in("role", ["teacher", "admin"]) : Promise.resolve({ data: [] }),
-  ]);
-  if (firstErr(...ttRes)) { showLoadError("🗓️ Timetable", renderTimetable, firstErr(...ttRes)); return; }
-  const [{ data: entries }, { data: subjects }, { data: staffList }] = ttRes;
+  const ttHit = ttDataCache.get(ttClassId);
+  if (force || !ttHit || Date.now() - ttHit.t >= 60000) $app.innerHTML = skeletonHTML("list");
+  let entries, subjects, staffList;
+  if (!force && ttHit && Date.now() - ttHit.t < 60000) {
+    ({ entries, subjects, staffList } = ttHit);
+  } else {
+    const ttRes = await Promise.all([
+      sb.from("timetable_entries").select("id,class_id,subject_id,teacher_id,weekday,starts_at,ends_at").eq("class_id", ttClassId).order("starts_at"),
+      fetchSubjects(),
+      isStaff() ? taCached("staff_list", 300000, () => sb.from("profiles").select("id,full_name,role").in("role", ["teacher", "admin"])) : Promise.resolve({ data: [] }),
+    ]);
+    if (firstErr(...ttRes)) { showLoadError("🗓️ Timetable", () => renderTimetable(true), firstErr(...ttRes)); return; }
+    entries = ttRes[0].data; subjects = ttRes[1].data; staffList = ttRes[2].data;
+    ttDataCache.set(ttClassId, { t: Date.now(), entries, subjects, staffList });
+  }
   const subName = (id) => (subjects || []).find(s => s.id === id)?.name || "—";
   const staffName = (id) => (staffList || []).find(s => s.id === id)?.full_name || "";
   const fmt = (t) => (t || "").slice(0, 5);
@@ -5125,14 +5269,14 @@ async function renderTimetable() {
         ? await sb.from("timetable_entries").update(row).eq("id", ttEditId)
         : await sb.from("timetable_entries").insert(row);
       if (error) { err.textContent = friendlyErr(error); return; }
-      toast(ttEditId ? "Period updated 🗓️" : "Period added 🗓️"); renderTimetable();
+      toast(ttEditId ? "Period updated 🗓️" : "Period added 🗓️"); renderTimetable(true);
     };
     $app.querySelectorAll("[data-ttdel]").forEach(b => b.onclick = async () => {
       const e = (entries || []).find(x => x.id === +b.dataset.ttdel);
       if (!confirm(`Ye period delete karein?${e ? `\n${WEEKDAYS[e.weekday]} • ${subName(e.subject_id)} • ${fmt(e.starts_at)} – ${fmt(e.ends_at)}` : ""}`)) return;
       const { error } = await sb.from("timetable_entries").delete().eq("id", +b.dataset.ttdel);
       if (error) return toast("Error: " + friendlyErr(error));
-      toast("Period deleted"); renderTimetable();
+      toast("Period deleted"); renderTimetable(true);
     });
   }
 }
@@ -5161,8 +5305,8 @@ async function renderStudio() {
   $app.innerHTML = skeletonHTML("list");
   const [gRes, sRes, cRes] = await Promise.all([
     sb.from("studio_generations").select("id,created_at,youtube_url,video_title,class_label,subject,chapter,language_mode,difficulty").eq("user_id", me.id).order("created_at", { ascending: false }).limit(50),
-    sb.from("subjects").select("id,name,class_id").order("sort_order"),
-    sb.from("chapters").select("id,name,subject_id").order("sort_order"),
+    fetchSubjects(),
+    fetchChapters(),
   ]);
   if (gRes.error || sRes.error || cRes.error) {
     showLoadError("🎬 Video Studio", renderStudio, gRes.error || sRes.error || cRes.error);

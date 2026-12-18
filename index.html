@@ -8,6 +8,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#5a4bda">
 <link rel="icon" href="icon.svg?v=31">
+<link rel="preconnect" href="https://atdynurhryjqawvqhvan.supabase.co">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;700;800&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
@@ -83,7 +84,10 @@ try{if(localStorage.getItem("ta_theme")==="dark")document.documentElement.setAtt
   });
 })();
 </script>
-<script type="module" src="app.js?v=92"></script>
+<link rel="modulepreload" href="vendor/supabase-2.89.0.js">
+<link rel="modulepreload" href="config.js?v=16">
+<link rel="modulepreload" href="js/enhancements.js?v=3">
+<script type="module" src="app.min.js?v=93"></script>
 
   </div>
 </div>
