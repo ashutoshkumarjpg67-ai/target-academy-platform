@@ -1,14 +1,14 @@
-// Target Academy — service worker (v90):
+// Target Academy — service worker (v91):
 // 1) Cache-first for versioned static assets (?v=...) so CSS/JS load instantly (0ms).
 // 2) Fast network-first (2.5s timeout) for index.html so users get updates quickly
 //    without ever waiting on slow mobile data.
 // 3) Web Push notifications for announcements, homework, live classes & tests.
-const CACHE_NAME = "ta-shell-v90";
+const CACHE_NAME = "ta-shell-v91";
 const SHELL_ASSETS = [
   "./",
   "index.html",
   "styles.css?v=84",
-  "app.min.js?v=90",
+  "app.min.js?v=91",
   "config.js?v=16",
   "vendor/supabase-2.89.0.js",
   "icon.svg?v=31",

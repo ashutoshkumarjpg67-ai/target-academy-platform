@@ -85,11 +85,23 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const isStaff = () => profile && (profile.role === "admin" || profile.role === "teacher");
 /* v90 (M7): load failure must never look like empty data. */
 const firstErr = (...rs) => { for (const r of rs) if (r && r.error) return r.error; return null; };
-function showLoadError(title, retryFn) {
-  $app.innerHTML = `<div class="card"><h3>${esc(title)}</h3><p class="muted">Data load nahi ho paya — network check karke dobara try karein. Ye khaali list nahi hai.</p><button class="gold" id="loadRetry" style="width:100%">Retry</button></div>`;
+function showLoadError(title, retryFn, err) {
+  $app.innerHTML = `<div class="card"><h3>${esc(title)}</h3><p class="muted">Data load nahi ho paya — network check karke dobara try karein. Ye khaali list nahi hai.${err ? `<br><span style="font-size:12.5px">Wajah: ${esc(friendlyErr(err))}</span>` : ""}</p><button class="gold" id="loadRetry" style="width:100%">Retry</button></div>`;
   const b = document.getElementById("loadRetry"); if (b) b.onclick = retryFn;
 }
 const aiQuotaHit = (err) => !!err && err.context && err.context.status === 429;
+/* v91: raw DB/constraint errors must not reach staff/students as-is. */
+function friendlyErr(err) {
+  const m = String((err && err.message) || err || "");
+  if (/violates check constraint|check constraint/i.test(m)) return "Value sahi nahi hai — amount/number dobara check karein";
+  if (/duplicate key|already exists/i.test(m)) return "Ye pehle se maujood hai";
+  if (/foreign key/i.test(m)) return "Chuna gaya class/subject ab maujood nahi — page refresh karke dobara try karein";
+  if (/row-level security|permission denied|not allowed/i.test(m)) return "Is kaam ki anumati nahi hai";
+  if (/invalid input syntax|invalid uuid/i.test(m)) return "Kuch value galat format me hai — dobara check karein";
+  if (/failed to fetch|network|timeout/i.test(m)) return "Network problem — internet check karke dobara try karein";
+  if (/url/i.test(m)) return "Link sahi nahi hai — poora https:// wala link daalein";
+  return m || "Kuch galat ho gaya — dobara try karein";
+}
 
 
 
@@ -400,11 +412,11 @@ function renderShell() {
   const byId = {};
   [...tabs, ...extraTabs].forEach(t => { byId[t.id] = t; });
   const sideGroups = [
-    ["मुख्य • Main", ["home", "study", "tests", "fees"]],
-    ["पढ़ाई • Learn", ["homework", "live", "timetable", ...(isStaff() ? [] : ["studio"])]],
-    ["सहायता और प्रगति • Help & Progress", ["doubts", "tutor", "top", "attendance"]],
-    ...(isStaff() ? [["स्टाफ़ • Staff", ["manage", "grading", "studio", ...(profile.role === "admin" ? ["users"] : [])]]] : []),
-    ["खाता • Account", ["more"]],
+    ["Main", ["home", "study", "tests", "fees"]],
+    ["Learn", ["homework", "live", "timetable", ...(isStaff() ? [] : ["studio"])]],
+    ["Help & Progress", ["doubts", "tutor", "top", "attendance"]],
+    ...(isStaff() ? [["Staff", ["manage", "grading", "studio", ...(profile.role === "admin" ? ["users"] : [])]]] : []),
+    ["Account", ["more"]],
   ];
   const sideHTML = sideGroups.map(([label, ids]) => {
     const btns = ids.map(id => byId[id]).filter(Boolean).map(t => `<button data-tab="${t.id}" class="${tab === t.id ? "active" : ""}"><span class="ic">${t.ic}</span>${t.label}</button>`).join("");
@@ -543,7 +555,7 @@ async function renderHome() {
     const mySubIds = new Set((subs || []).map(s => s.assignment_id));
     const hwPending = (assigns || []).filter(a => enrolledIds.includes(a.class_id) && !mySubIds.has(a.id)).length;
     const recent = (attempts || []).slice(0, 3);
-    const pillFor = (p) => p >= 75 ? `<span class="pill green">बहुत अच्छा</span>` : p >= 50 ? `<span class="pill green">अच्छा</span>` : p >= 33 ? `<span class="pill gold">ठीक है</span>` : `<span class="pill red">अभ्यास करें</span>`;
+    const pillFor = (p) => p >= 75 ? `<span class="pill green">Excellent</span>` : p >= 50 ? `<span class="pill green">Good</span>` : p >= 33 ? `<span class="pill gold">Fair</span>` : `<span class="pill red">Keep Practising</span>`;
 
     const mySubjList = (subjects || []).filter(s => enrolledIds.includes(s.class_id));
     $app.innerHTML = `
@@ -554,7 +566,7 @@ async function renderHome() {
           <div class="pw-hero-name">${esc(profile.full_name)}</div>
           <div class="pw-hero-badges">
             <span class="pw-batch-pill">🎓 ${clsNames ? esc(clsNames) : "Target Academy"}</span>
-            <span class="pw-batch-pill">⚡ ${(attempts || []).length} टेस्ट पूरे</span>
+            <span class="pw-batch-pill">⚡ ${(attempts || []).length} tests done</span>
           </div>
         </div>
         <span class="pw-hero-chev">›</span>
@@ -562,7 +574,7 @@ async function renderHome() {
       ${mySubjList.length ? `
         <div class="pw-sec-head">
           <div class="pw-sec-title">📚 मेरे विषय • My Subjects</div>
-          <button type="button" class="pw-sec-more" data-go="study">सभी देखें ›</button>
+          <button type="button" class="pw-sec-more" data-go="study">View All ›</button>
         </div>
         <div class="pw-subj-grid">
           ${mySubjList.map(s => {
@@ -600,17 +612,17 @@ async function renderHome() {
           <div style="flex:1; min-width:0"><div class="ft">${esc(t?.title || "टेस्ट")}</div><div class="fs">${t?.subject_id && subById[t.subject_id] ? esc(subById[t.subject_id].name) + " • " : ""}${new Date(a.submitted_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}</div></div>
           <div style="text-align:right; flex:0 0 auto"><div style="font-weight:900; color:var(--ink)">${a.score}/${a.max_score}</div>${pillFor(+a.percent || 0)}</div></div>`; }).join("") : `<p class="muted" style="margin:0">अभी कोई टेस्ट नहीं दिया है — पहला टेस्ट देकर शुरुआत करें।</p>`}
         <div class="row" style="margin-top:12px">
-          <button data-go="tests">सभी टेस्ट देखें ›</button>
+          <button data-go="tests">View All Tests ›</button>
           <button type="button" class="wa-btn" id="homeWaReport">📲 WhatsApp Report</button>
         </div>
       </div>
       ${myLives.length ? `<div class="card"><h3>📺 आने वाली Live Classes</h3>
         ${myLives.map(l => { const isLive = new Date(l.starts_at).getTime() <= Date.now(); return `<div class="frow"><div class="fic" style="background:#fee2e2">📺</div>
           <div style="flex:1"><div class="ft">${esc(l.title)}</div><div class="fs">${esc((myClasses.find(c => c.id === l.class_id) || {}).name || "")} • 🕐 ${new Date(l.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div></div>
-          ${isLive ? `<button class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">जल्द आ रही है</span>`}</div>`; }).join("")}
+          ${isLive ? `<button class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">Coming Soon</span>`}</div>`; }).join("")}
       </div>` : ""}
       <div class="card"><h3>📢 अपडेट व सूचनाएँ</h3>
-        <div class="hubrow" data-nav="homework"><span class="hic" style="background:#e6f7f0">📒</span><span class="hub-tx"><span class="hub-t">होमवर्क</span><span class="hub-d">${hwPending ? hwPending + " होमवर्क करना बाकी है" : "सारा होमवर्क पूरा है 🎉"}</span></span>${hwPending ? `<span class="pill gold">${hwPending} बाकी</span>` : ""}<span class="arr">›</span></div>
+        <div class="hubrow" data-nav="homework"><span class="hic" style="background:#e6f7f0">📒</span><span class="hub-tx"><span class="hub-t">Homework</span><span class="hub-d">${hwPending ? hwPending + " होमवर्क करना बाकी है" : "सारा होमवर्क पूरा है 🎉"}</span></span>${hwPending ? `<span class="pill gold">${hwPending} बाकी</span>` : ""}<span class="arr">›</span></div>
         ${(anns || []).slice(0, 2).map(a => `<div class="hubrow" data-nav="notif"><span class="hic" style="background:#fef3c7">📢</span><span class="hub-tx"><span class="hub-t">${esc(a.title)}</span><span class="hub-d">${new Date(a.created_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}${a.body ? " • " + esc(a.body) : ""}</span></span><span class="pill ${annCatMeta[annCatOf(a)].pill}">${annCatOf(a)}</span><span class="arr">›</span></div>`).join("")}
         ${!hwPending && !(anns || []).length ? `<p class="muted" style="margin:4px 0 0">कोई नया अपडेट नहीं है।</p>` : ""}
       </div>`;
@@ -739,7 +751,7 @@ async function renderHome() {
     ${(sLives || []).length ? `<div class="card"><h3>📺 Live Classes</h3>
       ${(sLives || []).slice(0, 3).map(l => { const isLive = new Date(l.starts_at).getTime() <= Date.now(); return `<div class="frow"><div class="fic" style="background:#fdecea">📺</div>
         <div style="flex:1"><div class="ft">${esc(l.title)}</div><div class="fs">${esc((myClasses.find(c => c.id === l.class_id) || {}).name || "")} • 🕐 ${new Date(l.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div></div>
-        ${isLive ? `<button class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">जल्द आ रही है</span>`}</div>`; }).join("")}
+        ${isLive ? `<button class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">Coming Soon</span>`}</div>`; }).join("")}
     </div>` : ""}
     <div class="card"><h3>🕘 हाल की गतिविधि</h3>
       ${(recentUsers || []).map(u => `<div class="act"><div class="ai" style="background:#e8effe">👤</div>
@@ -756,9 +768,9 @@ async function renderHome() {
       ${!(recentUsers || []).length && !(recentAttempts || []).length && !(recentFees || []).length ? `<p class="muted">अभी कोई गतिविधि नहीं है।</p>` : ""}
     </div>
     <div class="card"><h3>🧭 सभी सेवाएँ</h3>
-      <div class="hubrow" data-go="top"><span class="hic" style="background:#fff4cf">🏆</span><span class="hub-tx"><span class="hub-t">Leaderboard रिपोर्ट</span><span class="hub-d">Academy के टॉप छात्र और परिणाम</span></span><span class="arr">›</span></div>
-      <div class="hubrow" data-go="tests"><span class="hic" style="background:#fde8e8">📊</span><span class="hub-tx"><span class="hub-t">Test परिणाम रिपोर्ट</span><span class="hub-d">किसी भी टेस्ट के नतीजे देखें</span></span><span class="arr">›</span></div>
-      <div class="hubrow" data-go="more"><span class="hic" style="background:#e8f1fe">☰</span><span class="hub-tx"><span class="hub-t">सभी सेक्शन और खाता</span><span class="hub-d">Video Studio, प्रबंध, सूचनाएँ — सब कुछ एक जगह</span></span><span class="arr">›</span></div>
+      <div class="hubrow" data-go="top"><span class="hic" style="background:#fff4cf">🏆</span><span class="hub-tx"><span class="hub-t">Leaderboard</span><span class="hub-d">Academy के टॉप छात्र और परिणाम</span></span><span class="arr">›</span></div>
+      <div class="hubrow" data-go="tests"><span class="hic" style="background:#fde8e8">📊</span><span class="hub-tx"><span class="hub-t">Test Results</span><span class="hub-d">किसी भी टेस्ट के नतीजे देखें</span></span><span class="arr">›</span></div>
+      <div class="hubrow" data-go="more"><span class="hic" style="background:#e8f1fe">☰</span><span class="hub-tx"><span class="hub-t">All Sections & Account</span><span class="hub-d">Video Studio, प्रबंध, सूचनाएँ — सब कुछ एक जगह</span></span><span class="arr">›</span></div>
     </div>`;
   wireQA();
   const hq2 = document.getElementById("homeQ");
@@ -771,13 +783,15 @@ async function renderHome() {
 /* ---------------- Manage: academic structure (staff) ---------------- */
 async function renderManage() {
   $app.innerHTML = skeletonHTML("list");
-  const [{ data: classes }, { data: subjects }, { data: chapters }, { data: archClasses }, { data: archTests }] = await Promise.all([
+  const manageRes = await Promise.all([
     sb.from("classes").select("id,name,sort_order").is("archived_at", null).order("sort_order"),
     sb.from("subjects").select("id,name,name_hi,class_id,sort_order").order("sort_order"),
     sb.from("chapters").select("id,name,subject_id,sort_order").order("sort_order"),
     sb.from("classes").select("id,name,archived_at").not("archived_at", "is", null).order("archived_at", { ascending: false }),
     sb.from("tests").select("id,title,class_id").eq("status", "archived").order("created_at", { ascending: false }).limit(50),
   ]);
+  if (firstErr(...manageRes)) { showLoadError("🛠️ Manage", renderManage, firstErr(...manageRes)); return; }
+  const [{ data: classes }, { data: subjects }, { data: chapters }, { data: archClasses }, { data: archTests }] = manageRes;
   const subsOf = (cid) => (subjects || []).filter(s => s.class_id === cid);
   const chapsOf = (sid) => (chapters || []).filter(c => c.subject_id === sid);
 
@@ -1022,7 +1036,7 @@ async function renderFees() {
     const pct = amt ? Math.min(100, Math.round((paid / amt) * 100)) : 0;
     const isPaid = r.status === "paid" || due === 0;
     const pillCls = isPaid ? "green" : r.status === "partial" ? "gold" : "red";
-    const pillTxt = isPaid ? "Paid • जमा" : r.status === "partial" ? "Partial • आंशिक" : "Pending • बाकी";
+    const pillTxt = isPaid ? "Paid" : r.status === "partial" ? "Partial" : "Pending";
     return `<div class="fee-card">
       <div class="fee-top">
         <div style="min-width:0; flex:1">
@@ -1045,7 +1059,7 @@ async function renderFees() {
       </div>
       ${!isPaid ? `<div id="paybox-${r.id}" class="fee-paybox hidden">
         <input type="number" id="payin-${r.id}" min="1" max="${due}" value="${due}" placeholder="राशि (₹)">
-        <button type="button" class="gold small" data-fpay-save="${r.id}">जमा करें ✅</button>
+        <button type="button" class="gold small" data-fpay-save="${r.id}">Collect ✅</button>
       </div>` : ""}
       ${ledgerHtml(r)}
     </div>`;
@@ -1069,9 +1083,9 @@ async function renderFees() {
     </div>
 
     <div class="seg-tabs" style="margin-bottom:14px">
-      <button type="button" class="${feeAdminTab === "records" ? "on" : ""}" data-fatab="records">📋 रिकॉर्ड (${cntAll})</button>
-      <button type="button" class="${feeAdminTab === "create" ? "on" : ""}" data-fatab="create">➕ नई फ़ीस</button>
-      <button type="button" class="${feeAdminTab === "plans" ? "on" : ""}" data-fatab="plans">⚙️ क्लास रेट</button>
+      <button type="button" class="${feeAdminTab === "records" ? "on" : ""}" data-fatab="records">📋 Records (${cntAll})</button>
+      <button type="button" class="${feeAdminTab === "create" ? "on" : ""}" data-fatab="create">➕ New Fee</button>
+      <button type="button" class="${feeAdminTab === "plans" ? "on" : ""}" data-fatab="plans">⚙️ Class Rates</button>
     </div>
 
     ${feeAdminTab === "records" ? `
@@ -1085,19 +1099,19 @@ async function renderFees() {
           </select>
         </div>
         <div class="fee-filter-pills">
-          <button type="button" class="chip ${feeFilterStatus === "all" ? "on" : ""}" data-fst="all">सभी (${cntAll})</button>
-          <button type="button" class="chip ${feeFilterStatus === "pending" ? "on" : ""}" data-fst="pending">🔴 बाकी (${cntPend})</button>
-          <button type="button" class="chip ${feeFilterStatus === "partial" ? "on" : ""}" data-fst="partial">🟡 आंशिक (${cntPart})</button>
-          <button type="button" class="chip ${feeFilterStatus === "paid" ? "on" : ""}" data-fst="paid">🟢 जमा (${cntPaid})</button>
+          <button type="button" class="chip ${feeFilterStatus === "all" ? "on" : ""}" data-fst="all">All (${cntAll})</button>
+          <button type="button" class="chip ${feeFilterStatus === "pending" ? "on" : ""}" data-fst="pending">🔴 Pending (${cntPend})</button>
+          <button type="button" class="chip ${feeFilterStatus === "partial" ? "on" : ""}" data-fst="partial">🟡 Partial (${cntPart})</button>
+          <button type="button" class="chip ${feeFilterStatus === "paid" ? "on" : ""}" data-fst="paid">🟢 Paid (${cntPaid})</button>
         </div>
       </div>
       <div class="fee-list">${filtered.map(recordCard).join("") || `<div class="card"><p class="muted" style="margin:0; text-align:center">इस फ़िल्टर में कोई फ़ीस रिकॉर्ड नहीं मिला।</p></div>`}</div>
     ` : ""}
 
     ${feeAdminTab === "records" ? `<div class="row" style="justify-content:space-between; align-items:center; margin:10px 0 2px">
-        <button type="button" class="light small" data-fpage="-1" ${feePage <= 0 ? "disabled" : ""}>&larr; \u092a\u093f\u091b\u0932\u093e</button>
-        <span class="muted" style="font-size:12.5px">\u092a\u0947\u091c ${feePage + 1} / ${totalPages} \u2022 \u0915\u0941\u0932 ${cntFiltered} \u0930\u093f\u0915\u0949\u0930\u094d\u0921</span>
-        <button type="button" class="light small" data-fpage="1" ${feePage >= totalPages - 1 ? "disabled" : ""}>\u0905\u0917\u0932\u093e &rarr;</button>
+        <button type="button" class="light small" data-fpage="-1" ${feePage <= 0 ? "disabled" : ""}>&larr; Previous</button>
+        <span class="muted" style="font-size:12.5px">Page ${feePage + 1} / ${totalPages} \u2022 ${cntFiltered} records</span>
+        <button type="button" class="light small" data-fpage="1" ${feePage >= totalPages - 1 ? "disabled" : ""}>Next &rarr;</button>
       </div>` : ""}
 
     ${feeAdminTab === "create" ? `
@@ -1105,8 +1119,8 @@ async function renderFees() {
         <h3>➕ नई फ़ीस बनाएँ • Create Fee</h3>
         <p class="muted" style="margin:0 0 12px">आप पूरी कक्षा के लिए एक साथ या किसी एक छात्र के लिए अलग राशि (डिस्काउंट/एडमिशन/एग्ज़ाम) के साथ फ़ीस बना सकते हैं।</p>
         <div class="seg-tabs" style="margin-bottom:12px">
-          <button type="button" class="${feeCreateMode === "class" ? "on" : ""}" data-fcmode="class">👥 पूरी कक्षा (Whole Class)</button>
-          <button type="button" class="${feeCreateMode === "student" ? "on" : ""}" data-fcmode="student">👤 एक छात्र (Single Student)</button>
+          <button type="button" class="${feeCreateMode === "class" ? "on" : ""}" data-fcmode="class">👥 Whole Class</button>
+          <button type="button" class="${feeCreateMode === "student" ? "on" : ""}" data-fcmode="student">👤 Single Student</button>
         </div>
         <div class="row">
           <div><label>कक्षा • Class</label><select id="fg_class">${myClasses.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></div>
@@ -1125,7 +1139,7 @@ async function renderFees() {
           <div><input id="fg_due" type="date" title="Due Date (Optional)"></div>
         </div>
         <div class="error" id="fg_err"></div>
-        <button type="button" class="gold" id="fg_gen" style="width:100%; margin-top:6px">${feeCreateMode === "class" ? "👥 पूरी कक्षा के लिए फ़ीस बनाएँ" : "👤 चुने गए छात्र के लिए फ़ीस बनाएँ"}</button>
+        <button type="button" class="gold" id="fg_gen" style="width:100%; margin-top:6px">${feeCreateMode === "class" ? "👥 Create Fee for Whole Class" : "👤 Create Fee for Selected Student"}</button>
       </div>
     ` : ""}
 
@@ -1217,13 +1231,17 @@ async function renderFees() {
   // Plans save
   host.querySelectorAll("[data-fpsave]").forEach(b => b.onclick = async () => {
     const cid = +b.dataset.fpsave;
+    const planRows = [];
     for (const [type, el] of [["monthly", "fp_m_"], ["yearly", "fp_y_"]]) {
       const v = document.getElementById(el + cid).value;
       if (v === "") continue;
-      const { error } = await sb.from("fee_plans").upsert({ class_id: cid, fee_type: type, amount: +v }, { onConflict: "class_id,fee_type" });
-      if (error) return toast("Error: " + error.message);
+      if (!(+v > 0)) return toast((type === "monthly" ? "Monthly" : "Yearly") + " rate 0 se zyada rakhein");
+      planRows.push({ class_id: cid, fee_type: type, amount: +v });
     }
-    toast("क्लास फ़ीस रेट सेव हो गया 💰"); renderFees();
+    if (!planRows.length) return toast("Pehle rate bharein");
+    const { error } = await sb.from("fee_plans").upsert(planRows, { onConflict: "class_id,fee_type" });
+    if (error) return toast("Error: " + friendlyErr(error));
+    toast("Class fee rates saved 💰"); renderFees();
   });
 
   // Create Fee tab wiring
@@ -1833,8 +1851,8 @@ async function renderStudy() {
       : studyTab === "more" ? fMats.filter(m => !["worksheet","video_link"].includes(m.kind)).map(x => ({ ...x, _t: "material" }))
       : fMats.filter(m => m.kind === "worksheet").map(x => ({ ...x, _t: "material" }));
     const kindMeta = (x) => {
-      if (x._t === "note") return x.file_path ? ["📕", "#fdecea", "PDF"] : ["📗", "#e2f4ec", "नोट्स"];
-      return ({ pdf: ["📕", "#fdecea", "PDF"], doc: ["📘", "#e8f1fe", "दस्तावेज़"], worksheet: ["📝", "#efe7fd", "वर्कशीट"], video_link: ["🎬", "#fdecea", "Video"], image: ["🖼️", "#e8f1fe", "तस्वीर"], practice: ["✍️", "#fdf3d7", "अभ्यास"], summary: ["📋", "#e2f4ec", "सारांश"], revision: ["🔁", "#e2f4ec", "रिवीज़न"], question_bank: ["❓", "#fdf3d7", "प्रश्न बैंक"], sample_paper: ["📄", "#e8f1fe", "सैंपल पेपर"], pyq: ["🗂️", "#efe7fd", "PYQ"] })[x.kind] || ["📄", "#eef2fa", "मटेरियल"];
+      if (x._t === "note") return x.file_path ? ["📕", "#fdecea", "PDF"] : ["📗", "#e2f4ec", "Notes"];
+      return ({ pdf: ["📕", "#fdecea", "PDF"], doc: ["📘", "#e8f1fe", "Document"], worksheet: ["📝", "#efe7fd", "Worksheet"], video_link: ["🎬", "#fdecea", "Video"], image: ["🖼️", "#e8f1fe", "Image"], practice: ["✍️", "#fdf3d7", "Practice"], summary: ["📋", "#e2f4ec", "Summary"], revision: ["🔁", "#e2f4ec", "Revision"], question_bank: ["❓", "#fdf3d7", "Question Bank"], sample_paper: ["📄", "#e8f1fe", "Sample Paper"], pyq: ["🗂️", "#efe7fd", "PYQ"] })[x.kind] || ["📄", "#eef2fa", "Material"];
     };
     const rowHTML = (x, inRecent = false) => {
       const [ic, bg, kl] = kindMeta(x);
@@ -1855,8 +1873,12 @@ async function renderStudy() {
     };
     const recentProg = (prog || []).filter(p => p.last_opened_at).sort((a, b) => new Date(b.last_opened_at) - new Date(a.last_opened_at)).slice(0, 3);
     const recentItems = recentProg.map(p => { const src = p.item_type === "note" ? (notes || []).find(n => n.id === p.item_id) : (materials || []).find(m => m.id === p.item_id); return src ? { ...src, _t: p.item_type } : null; }).filter(Boolean);
-    const subjOpts = (subjects || []).filter(s => !studyClassId || s.class_id === studyClassId);
-    const chapOpts = (chapters || []).filter(c => !studySubjId || c.subject_id === studySubjId);
+    const hasContentSubj = new Set([...myNotes, ...myMats].map(x => x.subject_id).filter(Boolean));
+    const hasContentChap = new Set([...myNotes, ...myMats].map(x => x.chapter_id).filter(Boolean));
+    const subjOpts = (subjects || []).filter(s => (!studyClassId || s.class_id === studyClassId) && hasContentSubj.has(s.id));
+    const chapOpts = (chapters || []).filter(c => (!studySubjId || c.subject_id === studySubjId) && hasContentChap.has(c.id));
+    if (studySubjId && !subjOpts.some(s => s.id === studySubjId)) studySubjId = null;
+    if (studyChapId && !chapOpts.some(c => c.id === studyChapId)) studyChapId = null;
     $app.innerHTML = `
       <div class="searchbar"><span>🔍</span><input id="studyQ" placeholder="नोट्स, PDF, विषय खोजें…" value="${esc(studyQuery)}"><button class="small gold" id="studyGo">Search</button></div>
       <div class="seg-tabs">
@@ -2183,7 +2205,7 @@ async function renderFeesStudent() {
             <div class="muted" style="font-size:12px; font-weight:700">कुल बकाया • Total Due</div>
             <div class="due-big" style="color:${totalDue > 0 ? "var(--bad)" : "var(--ok)"}">₹${Math.max(0, totalDue).toLocaleString("en-IN")}</div>
           </div>
-          <span class="pill ${totalDue > 0 ? "red" : "green"}">${totalDue > 0 ? "बाकी है" : "सब जमा 🎉"}</span>
+          <span class="pill ${totalDue > 0 ? "red" : "green"}">${totalDue > 0 ? "Due" : "All Paid 🎉"}</span>
         </div>
         <div class="stats" style="margin-top:12px">
           <div class="stat"><div class="n">₹${grandStud.toLocaleString("en-IN")}</div><div class="l">कुल फ़ीस</div></div>
@@ -2194,8 +2216,8 @@ async function renderFeesStudent() {
         ${nextDue ? `<p class="muted" style="margin:10px 0 0; font-weight:700">📅 अगली देय तिथि: ${new Date(nextDue.due_date + "T00:00:00").toLocaleDateString("hi-IN", { day: "numeric", month: "long", year: "numeric" })}</p>` : ""}
       </div>
       <div class="seg-tabs" style="margin-bottom:14px">
-        <button type="button" class="${feesTab === "monthly" ? "on" : ""}" data-ftab="monthly">🗓️ फ़ीस लिस्ट (${recs.length})</button>
-        <button type="button" class="${feesTab === "history" ? "on" : ""}" data-ftab="history">🧾 रसीदें (${ledgerPays.length || history.length})</button>
+        <button type="button" class="${feesTab === "monthly" ? "on" : ""}" data-ftab="monthly">🗓️ Fee List (${recs.length})</button>
+        <button type="button" class="${feesTab === "history" ? "on" : ""}" data-ftab="history">🧾 Receipts (${ledgerPays.length || history.length})</button>
       </div>
       ${feesTab === "monthly" ? `
         <div class="fee-list">${[...monthly, ...others].map(feeRow).join("") || `<div class="card"><p class="muted" style="margin:0; text-align:center">अभी कोई फ़ीस रिकॉर्ड नहीं है।</p></div>`}</div>`
@@ -2356,7 +2378,7 @@ async function renderTests() {
       </div>
       <div class="test-chips">
         <span class="tchip">⏱ ${isUnlimitedTime(t.duration_minutes) ? "Unlimited" : `${t.duration_minutes} min`}</span>
-        <span class="tchip">🎯 ${t.total_marks} अंक</span>
+        <span class="tchip">🎯 ${t.total_marks} marks</span>
         ${t.instant_feedback ? `<span class="tchip tchip-acc">⚡ Practice</span>` : ""}
         ${!t.max_attempts ? `<span class="tchip">♾️ Unlimited</span>` : `<span class="tchip">🔁 Max ${t.max_attempts}</span>`}
         ${+t.negative_marking ? `<span class="tchip tchip-bad">−${t.negative_marking} Neg</span>` : ""}
@@ -2376,7 +2398,7 @@ async function renderTests() {
           <button type="button" class="light small" data-tpreview="${t.id}">👁 Preview</button>
           <button type="button" class="small" data-tresults="${t.id}">📊 Results</button>
           <button type="button" class="light small" data-tinst="${t.id}:${t.instant_feedback ? 1 : 0}" title="Toggle Practice Mode">⚡ ${t.instant_feedback ? "ON" : "OFF"}</button>
-          <button type="button" class="light small" data-tpub="${t.id}:${t.status}">${t.status === "published" ? "📝 Draft" : "🚀 Publish"}</button>
+          <button type="button" class="light small" data-tpub="${t.id}:${t.status}">${t.status === "published" ? "📝 Move to Draft" : "🚀 Publish"}</button>
           <button type="button" class="light small" data-tshuffle="${t.id}:${t.shuffle_questions ? 1 : 0}" title="Shuffle Questions">🔀 Shuffle ${t.shuffle_questions ? "ON" : "OFF"}</button>
           ${t.result_release && t.result_release !== "immediate" ? (t.results_released ? `<span class="pill green">Results Released</span>` : `<button type="button" class="gold small" data-trelease="${t.id}">Release Results</button>`) : ""}
           <button type="button" class="light small" style="color:var(--bad)" data-tdel="${t.id}" title="Delete">🗑</button>
@@ -2402,14 +2424,14 @@ async function renderTests() {
         if (!inSub.length) return;
         const st = subjStyle(s.name);
         html += `<details class="test-group" open>
-          <summary class="test-subhead"><span class="ts-ic" style="background:${st.c}">${st.i}</span><span style="flex:1">${esc(s.name)}${s.name_hi ? ` • ${esc(s.name_hi)}` : ""}</span><span class="pill">${inSub.length} टेस्ट</span></summary>
+          <summary class="test-subhead"><span class="ts-ic" style="background:${st.c}">${st.i}</span><span style="flex:1">${esc(s.name)}${s.name_hi ? ` • ${esc(s.name_hi)}` : ""}</span><span class="pill">${inSub.length} tests</span></summary>
           <div class="fee-list" style="margin-top:10px">${inSub.map(testCard).join("")}</div>
         </details>`;
       });
       const rest = inClass.filter(t => !t.subject_id || !knownIds.has(t.subject_id));
       if (rest.length) {
         html += `<details class="test-group" open>
-          <summary class="test-subhead"><span class="ts-ic" style="background:var(--accent)">📝</span><span style="flex:1">अन्य टेस्ट • Other Tests</span><span class="pill">${rest.length} टेस्ट</span></summary>
+          <summary class="test-subhead"><span class="ts-ic" style="background:var(--accent)">📝</span><span style="flex:1">Other Tests</span><span class="pill">${rest.length} tests</span></summary>
           <div class="fee-list" style="margin-top:10px">${rest.map(testCard).join("")}</div>
         </details>`;
       }
@@ -2440,8 +2462,8 @@ async function renderTests() {
     </div>
 
     ${isStaff() ? `<div class="seg-tabs" style="margin-bottom:14px">
-      <button type="button" class="${testViewTab === "list" ? "on" : ""}" data-tvtab="list">📋 सभी टेस्ट (${totalCount})</button>
-      <button type="button" class="${testViewTab === "create" ? "on" : ""}" data-tvtab="create">➕ नया टेस्ट बनाएँ</button>
+      <button type="button" class="${testViewTab === "list" ? "on" : ""}" data-tvtab="list">📋 All Tests (${totalCount})</button>
+      <button type="button" class="${testViewTab === "create" ? "on" : ""}" data-tvtab="create">➕ Create Test</button>
     </div>` : ""}
 
     ${(!isStaff() || testViewTab === "list") ? `
@@ -2455,13 +2477,13 @@ async function renderTests() {
         </div>
         <div class="fee-filter-pills">
           ${isStaff() ? `
-            <button type="button" class="chip ${testFilterStatus === "all" ? "on" : ""}" data-tst="all">सभी (${totalCount})</button>
+            <button type="button" class="chip ${testFilterStatus === "all" ? "on" : ""}" data-tst="all">All (${totalCount})</button>
             <button type="button" class="chip ${testFilterStatus === "published" ? "on" : ""}" data-tst="published">🟢 Live (${pubCount})</button>
             <button type="button" class="chip ${testFilterStatus === "draft" ? "on" : ""}" data-tst="draft">🟡 Draft (${draftCount})</button>
           ` : `
-            <button type="button" class="chip ${testFilterStatus === "all" ? "on" : ""}" data-tst="all">सभी (${totalCount})</button>
-            <button type="button" class="chip ${testFilterStatus === "pending" ? "on" : ""}" data-tst="pending">🆕 बाकी (${pendingCount})</button>
-            <button type="button" class="chip ${testFilterStatus === "done" ? "on" : ""}" data-tst="done">✅ पूरे (${doneCount})</button>
+            <button type="button" class="chip ${testFilterStatus === "all" ? "on" : ""}" data-tst="all">All (${totalCount})</button>
+            <button type="button" class="chip ${testFilterStatus === "pending" ? "on" : ""}" data-tst="pending">🆕 Pending (${pendingCount})</button>
+            <button type="button" class="chip ${testFilterStatus === "done" ? "on" : ""}" data-tst="done">✅ Done (${doneCount})</button>
           `}
         </div>
       </div>
@@ -2489,7 +2511,7 @@ async function renderTests() {
         <label>Result Release</label><select id="t_release"><option value="immediate">Immediately after submit</option><option value="manual">Manually (Release Results button)</option><option value="after_end">After test end time</option></select>
         <div class="v45-head" style="margin-top:12px">
           <label style="margin:0">प्रश्न चुनें (Question Bank)</label>
-          <span class="pill blue" id="t_sel_cnt">0 सवाल • 0 अंक</span>
+          <span class="pill blue" id="t_sel_cnt">0 questions • 0 marks</span>
         </div>
         <select id="t_qsubj" style="margin-bottom:8px"><option value="">सभी विषय के प्रश्न</option></select>
         <div id="t_picker" class="test-picker"></div>
@@ -2675,7 +2697,7 @@ async function renderTestResults(testId) {
       <span style="display:flex; gap:6px"><button class="light small" id="resCsvBtn">⬇ CSV Download</button><button class="light small" id="resPrintBtn">🖨 Print</button></span></div>
     ${(attempts && attempts.length) ? attempts.map(a => `<div class="item"><div>
       <div class="t">${esc(nameOf(a.student_id))}</div>
-      <div class="s">${a.status === "in_progress" ? "⏳ Test in progress" : `${new Date(a.submitted_at).toLocaleString("en-IN")} • ${(() => { const mm = Math.round((a.time_taken_seconds || 0) / 60); return mm >= 60 ? `${Math.floor(mm / 60)} घंटे ${mm % 60} मिनट` : `${mm} min`; })()}`}</div></div>
+      <div class="s">${a.status === "in_progress" ? "⏳ Test in progress" : `${new Date(a.submitted_at).toLocaleString("en-IN")} • ${(() => { const mm = Math.round((a.time_taken_seconds || 0) / 60); return mm > 1440 ? "1 din se zyada" : mm >= 60 ? `${Math.floor(mm / 60)} घंटे ${mm % 60} मिनट` : `${mm} min`; })()}`}</div></div>
       ${a.status === "in_progress" ? `<span class="pill gold">LIVE</span>` : `<span class="pill ${a.passed ? "green" : "red"}">${a.score}/${a.max_score} • ${a.percent}%</span>`}
     </div>`).join("") : `<p>No student has taken this test yet.</p>`}
   </div>`;
@@ -2775,22 +2797,34 @@ async function previewTest(test) {
   $app.innerHTML = skeletonHTML("list");
   curView = "preview"; hidePageHead();
   try { history.pushState({ view: "preview" }, ""); } catch (e) {}
-  const { data: tqs } = await sb.from("test_questions").select("question_id, sort_order").eq("test_id", test.id).order("sort_order");
+  const { data: tqs, error: tqErr } = await sb.from("test_questions").select("question_id, sort_order, marks").eq("test_id", test.id).order("sort_order");
+  if (tqErr) { showLoadError("👁 Preview", () => previewTest(test), tqErr); return; }
   const ids = (tqs || []).map(x => x.question_id);
   if (!ids.length) { $app.innerHTML = `<div class="card"><p>This test has no questions yet.</p><button class="light" id="pv_back">← Back to Tests</button></div>`; document.getElementById("pv_back").onclick = () => { tab = "tests"; renderShell(); }; return; }
-  const { data: qs } = await sb.from("questions").select("id,question_text,options,correct_answer,explanation,qtype,marks").in("id", ids);
+  const { data: qs, error: qsErr } = await sb.from("questions").select("id,question_text,options,correct_answer,explanation,qtype,marks,ta_match_layout").in("id", ids);
+  if (qsErr) { showLoadError("👁 Preview", () => previewTest(test), qsErr); return; }
   const byId = {}; (qs || []).forEach(q => byId[q.id] = q);
-  const ordered = ids.map(id => byId[id]).filter(Boolean);
+  const tqMarks = {}; (tqs || []).forEach(x => { if (x.marks != null) tqMarks[x.question_id] = x.marks; });
+  const ordered = ids.map(id => byId[id]).filter(Boolean).map(q => ({ ...q, marks: tqMarks[q.id] ?? q.marks }));
+  const previewTotal = ordered.reduce((sum, q) => sum + (+q.marks || 0), 0);
   $app.innerHTML = `
     <div class="card">
       <button class="light small" id="pv_back">← Back to Tests</button>
       <h3 style="margin-top:10px">👁 ${esc(test.title)}</h3>
-      <p class="muted">${esc((myClasses.find(c => c.id === test.class_id) || {}).name || "")} • ⏱ ${isUnlimitedTime(test.duration_minutes) ? "Unlimited time" : `${test.duration_minutes} min`} • ${test.total_marks} marks • ${ordered.length} questions • ${esc(test.status)}${test.starts_at || test.ends_at ? ` • 🕒 ${test.starts_at ? "Starts " + new Date(test.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}${test.starts_at && test.ends_at ? " – " : ""}${test.ends_at ? "Ends " + new Date(test.ends_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}` : ""}</p>
+      <p class="muted">${esc((myClasses.find(c => c.id === test.class_id) || {}).name || "")} • ⏱ ${isUnlimitedTime(test.duration_minutes) ? "Unlimited time" : `${test.duration_minutes} min`} • ${previewTotal} marks${+test.total_marks !== previewTotal ? ` (test total me ${test.total_marks} likha hai — mel nahi kha raha)` : ""} • ${ordered.length} questions • ${esc(test.status)}${test.starts_at || test.ends_at ? ` • 🕒 ${test.starts_at ? "Starts " + new Date(test.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}${test.starts_at && test.ends_at ? " – " : ""}${test.ends_at ? "Ends " + new Date(test.ends_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}` : ""}</p>
       <p class="muted">This is for checking only — no attempt is created here and no result is saved. The correct answer is shown in green.</p>
     </div>
     ${ordered.map((q, i) => {
       const opts = Array.isArray(q.options) ? q.options : [];
       const corr = Array.isArray(q.correct_answer) ? q.correct_answer.map(String) : [];
+      if (isMatchQ(q)) {
+        return `<div class="card">
+        <div class="t">Question ${i + 1}. Match the following — ${esc(matchLabel(q))}</div>
+        <div class="s">${esc(q.qtype)} • ${q.marks} marks • Match layout</div>
+        ${opts.map((o, oi) => `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; border:1.5px solid ${corr.includes(String(o.key)) ? "var(--green, #1a9e54)" : "#e3e8f2"}; background:${corr.includes(String(o.key)) ? "#e9f9f0" : "#fff"}"><b>(${"abcdefgh"[oi] || esc(String(o.key).toLowerCase())})</b> ${esc(o.text)} ${corr.includes(String(o.key)) ? "✅" : ""}</div>`).join("")}
+        ${q.explanation ? `<p class="muted" style="margin-top:8px">💡 ${esc(q.explanation)}</p>` : ""}
+      </div>`;
+      }
       return `<div class="card">
         <div class="t">Question ${i + 1}. ${esc(q.question_text)}</div>
         <div class="s">${esc(q.qtype)} • ${q.marks} marks</div>
@@ -2907,8 +2941,8 @@ function confirmStartTest(test, myAttempts) {
     ${expired ? `<p class="muted">⏰ आपका पिछला attempt समय खत्म होने से रुका था — शुरू करने पर वह पहले जमा (submit) हो जाएगा, फिर नया attempt मिलेगा।</p>`
       : live ? `<p class="muted">▶ आपका attempt पहले से चल रहा है — वहीं से आगे बढ़ेंगे, timer वही रहेगा।</p>`
       : `<p class="muted">Timer <b>शुरू करें</b> दबाने के बाद ही चलेगा। प्रश्न skip कर सकते हैं, review के लिए mark कर सकते हैं, और उत्तर बाद में बदल सकते हैं।</p>`}
-    <button class="gold" id="csGo" style="width:100%; margin-top:10px">${expired ? "पिछला जमा करके नया शुरू करें" : live ? "▶ Continue करें" : submitted.length ? "🔁 Retake शुरू करें" : "▶ शुरू करें"}</button>
-    <button class="light" id="csCancel" style="width:100%; margin-top:8px">रद्द करें</button>
+    <button class="gold" id="csGo" style="width:100%; margin-top:10px">${expired ? "Submit Previous & Start New" : live ? "▶ Continue Test" : submitted.length ? "🔁 Start Retake" : "▶ Start Test"}</button>
+    <button class="light" id="csCancel" style="width:100%; margin-top:8px">Cancel</button>
   </div>`;
   document.body.appendChild(ov);
   const close = () => ov.remove();
@@ -3351,7 +3385,7 @@ function renderRun() {
     </div>
     <div class="pal-overlay hidden" id="palOverlay">
       <div class="pal-sheet">
-        <div class="pal-head"><b>🔢 सभी प्रश्न — Question List</b><button class="light small" id="palClose">✕ Close</button></div>
+        <div class="pal-head"><b>🔢 Question List</b><button class="light small" id="palClose">✕ Close</button></div>
         <div id="palGrid">${palGridHTML()}</div>
         <button class="gold" id="palReview" style="width:100%; margin-top:14px">📋 Review & Submit Test</button>
       </div>
@@ -3535,7 +3569,7 @@ async function showResult(attemptId, test) {
       pend: rows.filter(r => r.is_correct === null && given(r)).length,
     };
   }
-  const fmtDur43 = (s) => { s = Math.max(0, Math.round(+s || 0)); const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60; if (d) return `${d} दिन${h ? ` ${h} घंटे` : ""}`; if (h) return `${h} घंटे${m ? ` ${m} मिनट` : ""}`; return m ? (ss ? `${m} मिनट ${ss} सेकंड` : `${m} मिनट`) : `${ss} सेकंड`; };
+  const fmtDur43 = (s) => { s = Math.max(0, Math.round(+s || 0)); if (s > 86400) return "1 din se zyada (test beech me chhodkar baad me pura kiya)"; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60; if (h) return `${h} घंटे${m ? ` ${m} मिनट` : ""}`; return m ? (ss ? `${m} मिनट ${ss} सेकंड` : `${m} मिनट`) : `${ss} सेकंड`; };
   const pct = attempt ? +attempt.percent || 0 : 0;
   const C = 2 * Math.PI * 44;
   $app.innerHTML = `
@@ -3572,7 +3606,7 @@ async function showResult(attemptId, test) {
     ${!isStaff() && cntR && (cntR.wrong > 0 || cntR.skip > 0) ? `<div class="card booster-card">
       <h3 style="margin-top:0">🤖 AI Weak-Topic Booster</h3>
       <p style="margin:0 0 12px">आपके ${cntR.wrong} गलत और ${cntR.skip} छूटे हुए सवालों के कॉन्सेप्ट को AI Tutor से आसान हिंदी में तुरंत समझें और याद करने की ट्रिक पाएं।</p>
-      <button type="button" id="resBoostAI" style="width:100%">🚀 कमज़ोर टॉपिक अभी समझें (AI Tutor)</button>
+      <button type="button" id="resBoostAI" style="width:100%">🚀 Understand Weak Topics (AI Tutor)</button>
     </div>` : ""}
     <div class="row" style="margin:12px 0">
       <button class="light" id="resBack">← Test List</button>
@@ -3620,10 +3654,12 @@ async function renderMore() {
   let classNames = [];
   let testsGiven = 0, avg = 0;
   if (profile.role === "student") {
-    const [{ data: enr }, { data: atts }] = await Promise.all([
+    const moreRes = await Promise.all([
       sb.from("enrollments").select("class_id").eq("user_id", me.id),
       sb.from("test_attempts").select("percent").eq("student_id", me.id).neq("status", "in_progress"),
     ]);
+    if (firstErr(...moreRes)) { showLoadError("☰ More", renderMore, firstErr(...moreRes)); return; }
+    const [{ data: enr }, { data: atts }] = moreRes;
     classNames = (enr || []).map(e => (myClasses.find(c => c.id === e.class_id) || {}).name).filter(Boolean);
     testsGiven = (atts || []).length;
     avg = testsGiven ? Math.round((atts || []).reduce((s, a) => s + (+a.percent || 0), 0) / testsGiven) : 0;
@@ -3632,7 +3668,8 @@ async function renderMore() {
   if (profile.role === "student" || profile.role === "parent") {
     let moreFeeQ = sb.from("fee_records").select("fee_type,period,amount,paid_amount,due_date,status").order("created_at", { ascending: false }).is("deleted_at", null);
     if (profile.role === "student") moreFeeQ = moreFeeQ.eq("student_id", me.id);
-    const { data } = await moreFeeQ;
+    const { data, error: moreFeeErr } = await moreFeeQ;
+    if (moreFeeErr) { showLoadError("☰ More", renderMore, moreFeeErr); return; }
     myFees = data || [];
   }
   let myPhoto = null;
@@ -3843,10 +3880,12 @@ const annCatMeta = {
   "महत्वपूर्ण": { ic: "🔴", bg: "#fdecea", pill: "red" },
 };
 async function renderNotifs() {
-  const [{ data: rows }, { data: anns }] = await Promise.all([
+  const notifRes = await Promise.all([
     sb.from("notifications").select("id,title,body,kind,is_read,created_at").eq("user_id", me.id).order("created_at", { ascending: false }).limit(50),
     sb.from("announcements").select("class_id,title,body,created_at,category").order("created_at", { ascending: false }).limit(30),
   ]);
+  if (firstErr(...notifRes)) { showLoadError("🔔 Notifications", renderNotifs, firstErr(...notifRes)); return; }
+  const [{ data: rows }, { data: anns }] = notifRes;
   const annCls = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
   const icons = { announcement: "📢", test: "📝", doubt: "❓", live: "📺", note: "📚", assignment: "📒", fee: "💰", result: "🏆", admission: "✅", welcome: "🎉" };
   const unread = (rows || []).filter(n => !n.is_read).length;
@@ -3857,9 +3896,9 @@ async function renderNotifs() {
         ? (annFilter === "सभी" ? (anns || []) : (anns || []).filter(a => annCatOf(a) === annFilter)).map(a => { const bd = a.body ? String(a.body) : ""; const cm = annCatMeta[annCatOf(a)]; return `<div class="item"><div style="display:flex; gap:10px; align-items:flex-start">
           <div class="nicon" style="background:${cm.bg}">${cm.ic}</div>
           <div style="flex:1; min-width:0"><div class="t" style="font-size:14.5px">${esc(a.title)}</div>
-          ${bd ? `<div class="s">${esc(bd.length > 120 ? bd.slice(0, 120) + "…" : bd)}</div>` : ""}
+          ${bd ? `<div class="s">${esc(bd.length > 120 ? bd.slice(0, 120) + "…" : bd)}${bd.length > 120 ? ` <button type="button" class="light small" data-annmore="${esc(bd)}">Read More</button>` : ""}</div>` : ""}
           <div class="s muted">${new Date(a.created_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short", year: "numeric" })}${a.class_id && annCls(a.class_id) ? " • " + esc(annCls(a.class_id)) : " • सभी छात्र"}</div></div></div>
-          <span class="pill ${cm.pill}">${annCatOf(a)}</span></div>`; }).join("")
+          <span class="pill ${cm.pill}">${ANN_CAT_EN[annCatOf(a)] || annCatOf(a)}</span></div>`; }).join("")
         : `<p class="muted" style="margin:8px 0 0">इस श्रेणी में अभी कोई सूचना नहीं है।</p>`)}
     </div>` : ""}
     <div class="card"><h3 style="margin:0">📲 फ़ोन पर सूचना • Notifications on Phone</h3>
@@ -3874,19 +3913,20 @@ async function renderNotifs() {
             : `<button id="npBtn" style="margin-top:10px">📲 Turn on Phone Notifications</button>`)
         : `<p style="margin:10px 0 0">यह ब्राउज़र फ़ोन सूचना नहीं देता — ऐप को Chrome में खोलें।</p>`}
     </div>
-    <div class="card"><h3 style="margin:0">🔔 मेरी सूचनाएँ • My Notifications ${unread ? `<span class="pill green">${unread} नई</span>` : ""}</h3>
+    <div class="card"><h3 style="margin:0">🔔 मेरी सूचनाएँ • My Notifications ${unread ? `<span class="pill green">${unread} new</span>` : ""}</h3>
       <p class="muted" style="margin:6px 0 0">Academy की सभी ताज़ा जानकारी — नोटिस, नए टेस्ट, Doubt के जवाब — यहाँ मिलेगी।</p>
       ${unread ? `<button class="light" id="nReadAll" style="margin-top:10px">✓ Mark all as read</button>` : ""}
     </div>
     ${(rows || []).map(n => `
       <div class="card" data-nread="${n.id}" style="cursor:pointer;${n.is_read ? "opacity:.72" : ""}">
         <div class="row" style="justify-content:space-between">
-          <b>${icons[n.kind] || "🔔"} ${esc(n.title)}</b>${n.is_read ? "" : `<span class="pill green">नया</span>`}
+          <b>${icons[n.kind] || "🔔"} ${esc(n.title)}</b>${n.is_read ? "" : `<span class="pill green">New</span>`}
         </div>
         ${n.body ? `<p class="muted" style="margin:6px 0 0">${esc(n.body)}</p>` : ""}
         <div class="s muted" style="margin-top:6px">${new Date(n.created_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div>
       </div>`).join("") || `<div class="card"><p class="muted">अभी कोई सूचना नहीं है।</p></div>`}`;
   $app.querySelectorAll("[data-annf]").forEach(b => b.onclick = () => { annFilter = b.dataset.annf; renderNotifs(); });
+  $app.querySelectorAll("[data-annmore]").forEach(b => b.onclick = () => { b.parentElement.textContent = b.dataset.annmore; });
   const npBtn = document.getElementById("npBtn");
   if (npBtn) npBtn.onclick = enablePush;
   const allBtn = document.getElementById("nReadAll");
@@ -4091,8 +4131,9 @@ async function speakText(text, btn) {
       await a.play();
       _cloudFails = 0;
       return;
-    } catch (_) {
+    } catch (ttsErr) {
       _cloudFails++;
+      if (!window._ttsFallbackTold) { window._ttsFallbackTold = true; toast("AI voice ki aaj ki limit khatm ya network slow hai — phone ki voice se suna raha hoon", 4200); }
       if (session !== _saySession) return;
       stopCloudAudio();
       if (btn) { btn.innerHTML = "🔊 Listen"; }
@@ -4430,7 +4471,7 @@ async function renderDoubts() {
 
   if (isStaff()) {
     const open = list.filter(d => d.status === "open");
-    const answered = list.filter(d => d.status !== "open");
+    const answered = list.filter(d => d.status === "answered");
     const shown = doubtTab === "open" ? open : doubtTab === "answered" ? answered : list;
     $app.innerHTML = `
       <div class="card"><h3>❓ Students' Doubts</h3>
@@ -4544,10 +4585,10 @@ async function renderHomework() {
     const subCount = (subs || []).filter(s => s.assignment_id === a.id).length;
     const overdue = a.due_at && new Date(a.due_at) < new Date();
     const statusPill = isStaff()
-      ? `<span class="pill blue">📥 ${subCount} जमा</span>`
+      ? `<span class="pill blue">📥 ${subCount} submitted</span>`
       : mine
-        ? `<span class="pill ${mine.status === "reviewed" ? "green" : "gold"}">${mine.status === "reviewed" ? "🏅 चेक हो गया" : "✅ जमा किया"}</span>`
-        : `<span class="pill red">${overdue ? "⚠️ समय समाप्त" : "⏳ बाकी है"}</span>`;
+        ? `<span class="pill ${mine.status === "reviewed" ? "green" : "gold"}">${mine.status === "reviewed" ? "🏅 Checked" : "✅ Submitted"}</span>`
+        : `<span class="pill red">${overdue ? "⚠️ Overdue" : "⏳ Pending"}</span>`;
     return `<div class="fee-card">
       <div class="fee-top">
         <div style="min-width:0; flex:1">
@@ -4557,19 +4598,19 @@ async function renderHomework() {
         ${statusPill}
       </div>
       <div class="test-chips">
-        ${a.due_at ? `<span class="tchip ${overdue && !mine ? "tchip-bad" : ""}">📅 अंतिम तिथि: ${new Date(a.due_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}</span>` : ""}
-        ${a.max_marks ? `<span class="tchip tchip-acc">🎯 ${a.max_marks} अंक</span>` : ""}
+        ${a.due_at ? `<span class="tchip ${overdue && !mine ? "tchip-bad" : ""}">📅 Due: ${new Date(a.due_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}</span>` : ""}
+        ${a.max_marks ? `<span class="tchip tchip-acc">🎯 ${a.max_marks} marks</span>` : ""}
       </div>
       ${a.instructions ? `<p style="white-space:pre-wrap; margin:10px 0 0; font-size:14px; color:var(--ink); line-height:1.6">${esc(a.instructions)}</p>` : ""}
       ${isStaff() ? `
         <div class="fee-acts">
-          <button type="button" class="small" data-hwopen="${a.id}">${hwOpenId === a.id ? "▲ सबमिशन छिपाएँ" : `📋 सबमिशन देखें (${subCount})`}</button>
-          <button type="button" class="light small" style="color:var(--bad)" data-hwdel="${a.id}">🗑 डिलीट</button>
+          <button type="button" class="small" data-hwopen="${a.id}">${hwOpenId === a.id ? "▲ Hide Submissions" : `📋 View Submissions (${subCount})`}</button>
+          <button type="button" class="light small" style="color:var(--bad)" data-hwdel="${a.id}">🗑 Delete</button>
         </div>
         ${hwOpenId === a.id ? `<div class="fee-ledger">${(subs || []).filter(s => s.assignment_id === a.id).map(s => `
           <div class="item"><div style="flex:1; min-width:0"><div class="t" style="font-size:14px" data-subname="${s.student_id}">Student</div>
             <div class="s">${new Date(s.submitted_at).toLocaleString("en-IN")}${s.body ? `<br>${esc(s.body)}` : ""}</div>
-            ${s.file_path ? `<button type="button" class="small light" style="margin-top:6px" data-hwfile="${esc(s.file_path)}">📎 फ़ाइल खोलें</button>` : ""}
+            ${s.file_path ? `<button type="button" class="small light" style="margin-top:6px" data-hwfile="${esc(s.file_path)}">📎 Open File</button>` : ""}
             <div class="row" style="margin-top:8px; align-items:flex-end">
               <div><label style="margin-top:0">अंक</label><input type="number" id="gm-${s.id}" value="${s.marks ?? ""}" style="width:90px"></div>
               <div style="flex:2"><label style="margin-top:0">टिप्पणी</label><input id="gf-${s.id}" value="${esc(s.feedback || "")}" placeholder="बढ़िया / सुधार करें…"></div>
@@ -4586,16 +4627,16 @@ async function renderHomework() {
           ${mine.feedback ? `<div class="muted" style="margin-top:4px; font-size:13px">💬 ${esc(mine.feedback)}</div>` : ""}
         </div>
         <div class="fee-acts">
-          ${mine.file_path ? `<button type="button" class="small light" data-hwfile="${esc(mine.file_path)}">📎 मेरी फ़ाइल</button>` : ""}
+          ${mine.file_path ? `<button type="button" class="small light" data-hwfile="${esc(mine.file_path)}">📎 My File</button>` : ""}
           ${mine.status === "correction_requested" ? `<span class="pill red">✏️ Correction Requested</span>` : ""}
           ${a.allow_resubmit || mine.status === "correction_requested" ? `<button type="button" class="small light" data-hwsub="${a.id}">🔁 Resubmit</button>` : ""}
         </div>`
-      : `<div class="fee-acts"><button type="button" class="gold small" data-hwsub="${a.id}">📤 होमवर्क जमा करें</button></div>`}
+      : `<div class="fee-acts"><button type="button" class="gold small" data-hwsub="${a.id}">📤 Submit Homework</button></div>`}
       ${hwSubmitId === a.id && !isStaff() ? `<div class="fee-ledger" style="margin-top:10px">
           <label style="margin-top:0">अपना उत्तर लिखें</label><textarea id="sub_body" placeholder="यहाँ अपना होमवर्क लिखें…">${mine ? esc(mine.body || "") : ""}</textarea>
           <label>फ़ोटो / फ़ाइल (वैकल्पिक)</label><input id="sub_file" type="file">
           <div class="error" id="sub_err"></div>
-          <button type="button" class="gold" id="sub_send" style="width:100%; margin-top:6px">📤 जमा करें</button></div>` : ""}
+          <button type="button" class="gold" id="sub_send" style="width:100%; margin-top:6px">📤 Submit</button></div>` : ""}
     </div>`;
   }).join("");
 
@@ -4622,8 +4663,8 @@ async function renderHomework() {
     </div>
 
     ${isStaff() ? `<div class="seg-tabs" style="margin-bottom:14px">
-      <button type="button" class="${hwViewTab === "list" ? "on" : ""}" data-hwtab="list">📋 होमवर्क लिस्ट (${cntAll})</button>
-      <button type="button" class="${hwViewTab === "create" ? "on" : ""}" data-hwtab="create">➕ नया होमवर्क दें</button>
+      <button type="button" class="${hwViewTab === "list" ? "on" : ""}" data-hwtab="list">📋 Homework List (${cntAll})</button>
+      <button type="button" class="${hwViewTab === "create" ? "on" : ""}" data-hwtab="create">➕ Give Homework</button>
     </div>` : ""}
 
     ${(!isStaff() || hwViewTab === "list") ? `
@@ -4633,10 +4674,10 @@ async function renderHomework() {
           ${myClasses.map(c => `<option value="${c.id}" ${c.id === hwClassId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
         </select></div>` : ""}
         ${!isStaff() ? `<div class="fee-filter-pills">
-          <button type="button" class="chip ${hwFilterStatus === "all" ? "on" : ""}" data-hwst="all">सभी (${cntAll})</button>
-          <button type="button" class="chip ${hwFilterStatus === "pending" ? "on" : ""}" data-hwst="pending">⏳ बाकी (${cntPend})</button>
-          <button type="button" class="chip ${hwFilterStatus === "submitted" ? "on" : ""}" data-hwst="submitted">✅ जमा (${cntSub})</button>
-          <button type="button" class="chip ${hwFilterStatus === "reviewed" ? "on" : ""}" data-hwst="reviewed">🏅 चेक (${cntRev})</button>
+          <button type="button" class="chip ${hwFilterStatus === "all" ? "on" : ""}" data-hwst="all">All (${cntAll})</button>
+          <button type="button" class="chip ${hwFilterStatus === "pending" ? "on" : ""}" data-hwst="pending">⏳ Pending (${cntPend})</button>
+          <button type="button" class="chip ${hwFilterStatus === "submitted" ? "on" : ""}" data-hwst="submitted">✅ Submitted (${cntSub})</button>
+          <button type="button" class="chip ${hwFilterStatus === "reviewed" ? "on" : ""}" data-hwst="reviewed">🏅 Checked (${cntRev})</button>
         </div>` : ""}
       </div>
       <div class="fee-list">${cards || `<div class="card"><p class="muted" style="margin:0; text-align:center">इस फ़िल्टर में कोई होमवर्क नहीं है।</p></div>`}</div>
@@ -4654,7 +4695,7 @@ async function renderHomework() {
         </div>
         <label class="checkrow"><input type="checkbox" id="hw_resubmit"><span><b>Allow Resubmit</b> — student jama karne ke baad bhi badal sakega</span></label>
         <div class="error" id="hw_err"></div>
-        <button type="button" class="gold" id="hw_add" style="width:100%; margin-top:6px">📤 होमवर्क भेजें</button>
+        <button type="button" class="gold" id="hw_add" style="width:100%; margin-top:6px">📤 Send Homework</button>
       </div>
     `}`;
 
@@ -4811,8 +4852,8 @@ async function renderAttendance() {
           <div><label style="margin-top:0">Batch / Slot</label><select id="att_slot">${[1, 2, 3, 4].map(n => `<option value="${n}" ${attSlot === n ? "selected" : ""}>Slot ${n}</option>`).join("")}</select></div>
         </div>
         <div class="row" style="margin-bottom:10px">
-          <button type="button" class="small" id="attAllP" style="background:var(--ok)">✅ सभी उपस्थित (${allStuds.length})</button>
-          <button type="button" class="light small" id="attAllA">❌ सभी अनुपस्थित</button>
+          <button type="button" class="small" id="attAllP" style="background:var(--ok)">✅ Mark All Present (${allStuds.length})</button>
+          <button type="button" class="light small" id="attAllA">❌ Mark All Absent</button>
         </div>
         ${allStuds.length > 5 ? `<input type="search" id="attSearchIn" value="${esc(attSearch)}" placeholder="🔍 छात्र का नाम खोजें…" style="margin-bottom:10px">` : ""}
         ${visStuds.map(s => `<div class="item"><div class="t" style="font-size:14.5px">${esc(s.full_name)}</div>
@@ -4821,7 +4862,7 @@ async function renderAttendance() {
               <button type="button" class="small ${attMarks[s.id] === v ? "" : "light"}" data-att="${s.id}:${v}" style="min-width:40px; ${attMarks[s.id] === v ? `background:${col}; color:#fff; border-color:${col}` : ""}">${l}</button>`).join("")}
             <button type="button" class="small light" data-attclear="${s.id}" title="Clear">✕</button>
           </div></div>`).join("") || `<p class="muted" style="margin:6px 0">इस कक्षा में कोई छात्र नहीं है।</p>`}
-        <button type="button" class="gold" id="att_save" style="width:100%; margin-top:14px">💾 उपस्थिति सेव करें • Save Attendance</button>
+        <button type="button" class="gold" id="att_save" style="width:100%; margin-top:14px">💾 Save Attendance</button>
       </div>`;
     document.getElementById("att_class").onchange = (e) => { attClassId = +e.target.value; attMarks = {}; renderAttendance(); };
     document.getElementById("att_date").onchange = (e) => {
@@ -4910,7 +4951,7 @@ async function renderAttendance() {
       const st = byDate[ds];
       cells += `<div class="cal-cell ${st === "present" ? "p" : st === "absent" ? "a" : st === "leave" ? "l" : ""}${ds === today ? " today" : ""}">${d}</div>`;
     }
-    const stPill = { present: ["उपस्थित", "green"], absent: ["अनुपस्थित", "red"], leave: ["छुट्टी", "gold"] };
+    const stPill = { present: ["Present", "green"], absent: ["Absent", "red"], leave: ["Leave", "gold"] };
     $app.innerHTML = `
       <div class="card"><h3 style="margin-top:0">✅ उपस्थिति • Attendance</h3>
         <div class="cal-head"><button class="light small" id="attPrev">‹ Prev Month</button><div class="mo">${moName}</div><button class="light small" id="attNext">Next Month ›</button></div>
@@ -4972,12 +5013,14 @@ let ttClassId = null;
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 async function renderTimetable() {
   $app.innerHTML = skeletonHTML("list");
-  if (!ttClassId && myClasses.length) ttClassId = myClasses[0].id;
-  const [{ data: entries }, { data: subjects }, { data: staffList }] = await Promise.all([
+  if (!myClasses.some(c => c.id === ttClassId)) ttClassId = myClasses.length ? myClasses[0].id : null;
+  const ttRes = await Promise.all([
     sb.from("timetable_entries").select("id,class_id,subject_id,teacher_id,weekday,starts_at,ends_at").eq("class_id", ttClassId).order("starts_at"),
     sb.from("subjects").select("id,name,class_id"),
     isStaff() ? sb.from("profiles").select("id,full_name,role").in("role", ["teacher", "admin"]) : Promise.resolve({ data: [] }),
   ]);
+  if (firstErr(...ttRes)) { showLoadError("🗓️ Timetable", renderTimetable, firstErr(...ttRes)); return; }
+  const [{ data: entries }, { data: subjects }, { data: staffList }] = ttRes;
   const subName = (id) => (subjects || []).find(s => s.id === id)?.name || "—";
   const staffName = (id) => (staffList || []).find(s => s.id === id)?.full_name || "";
   const fmt = (t) => (t || "").slice(0, 5);
@@ -4996,35 +5039,61 @@ async function renderTimetable() {
         <div><label>Teacher</label><select id="tt_teacher"><option value="">— None —</option>${(staffList || []).map(s => `<option value="${s.id}">${esc(s.full_name)}</option>`).join("")}</select></div>
       </div>
       <div class="error" id="tt_err"></div>
-      <button class="gold" id="tt_add" style="width:100%">Add Period</button></div>` : ""}
+      <button class="gold" id="tt_add" style="width:100%">Add Period</button>
+      <button class="light hidden" id="tt_cancel" style="width:100%;margin-top:8px">Cancel Edit</button></div>` : ""}
     ${WEEKDAYS.map((d, i) => {
       const dayEntries = (entries || []).filter(e => e.weekday === i);
       if (!dayEntries.length) return "";
       return `<div class="card"><h3>${d}</h3>
         ${dayEntries.map(e => `<div class="item"><div><div class="t" style="font-size:14px">${esc(subName(e.subject_id))}</div>
           <div class="s">🕐 ${fmt(e.starts_at)} – ${fmt(e.ends_at)}${e.teacher_id && staffName(e.teacher_id) ? " • 👨‍🏫 " + esc(staffName(e.teacher_id)) : ""}</div></div>
-          ${isStaff() ? `<button class="danger small" data-ttdel="${e.id}">✕</button>` : ""}</div>`).join("")}
+          ${isStaff() ? `<span style="display:flex;gap:6px"><button class="light small" data-ttedit="${e.id}">✏️ Edit</button><button class="danger small" data-ttdel="${e.id}">✕</button></span>` : ""}</div>`).join("")}
       </div>`;
     }).join("") || `<div class="card"><p class="muted">This class's timetable has not been made yet.</p></div>`}`;
 
   $app.querySelectorAll("[data-ttcls]").forEach(b => b.onclick = () => { ttClassId = +b.dataset.ttcls; renderTimetable(); });
   if (isStaff()) {
-    document.getElementById("tt_add").onclick = async () => {
+    let ttEditId = null;
+    const ttAddBtn = document.getElementById("tt_add");
+    const ttCancelBtn = document.getElementById("tt_cancel");
+    ttCancelBtn.onclick = () => renderTimetable();
+    $app.querySelectorAll("[data-ttedit]").forEach(b => b.onclick = () => {
+      const e = (entries || []).find(x => x.id === +b.dataset.ttedit); if (!e) return;
+      ttEditId = e.id;
+      document.getElementById("tt_day").value = e.weekday;
+      document.getElementById("tt_subject").value = e.subject_id || "";
+      document.getElementById("tt_from").value = fmt(e.starts_at);
+      document.getElementById("tt_to").value = fmt(e.ends_at);
+      document.getElementById("tt_teacher").value = e.teacher_id || "";
+      ttAddBtn.textContent = "💾 Save Period";
+      ttCancelBtn.classList.remove("hidden");
+      ttAddBtn.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    ttAddBtn.onclick = async () => {
       const err = document.getElementById("tt_err"); err.textContent = "";
       const from = document.getElementById("tt_from").value, to = document.getElementById("tt_to").value;
+      const day = +document.getElementById("tt_day").value;
       if (!from || !to) { err.textContent = "Choose the time"; return; }
-      const { error } = await sb.from("timetable_entries").insert({
-        class_id: ttClassId, weekday: +document.getElementById("tt_day").value,
+      if (to <= from) { err.textContent = "End time, start time ke baad hona chahiye"; return; }
+      const clash = (entries || []).find(e => e.id !== ttEditId && e.weekday === day && fmt(e.starts_at) < to && from < fmt(e.ends_at));
+      if (clash && !confirm(`Is samay par pehle se period hai: ${subName(clash.subject_id)} (${fmt(clash.starts_at)} – ${fmt(clash.ends_at)}).\n\nPhir bhi ${ttEditId ? "save" : "add"} karein?`)) return;
+      const row = {
+        class_id: ttClassId, weekday: day,
         subject_id: document.getElementById("tt_subject").value ? +document.getElementById("tt_subject").value : null,
         teacher_id: document.getElementById("tt_teacher").value || null,
-        starts_at: from, ends_at: to });
-      if (error) { err.textContent = error.message; return; }
-      toast("Period added 🗓️"); renderTimetable();
+        starts_at: from, ends_at: to };
+      const { error } = ttEditId
+        ? await sb.from("timetable_entries").update(row).eq("id", ttEditId)
+        : await sb.from("timetable_entries").insert(row);
+      if (error) { err.textContent = friendlyErr(error); return; }
+      toast(ttEditId ? "Period updated 🗓️" : "Period added 🗓️"); renderTimetable();
     };
     $app.querySelectorAll("[data-ttdel]").forEach(b => b.onclick = async () => {
+      const e = (entries || []).find(x => x.id === +b.dataset.ttdel);
+      if (!confirm(`Ye period delete karein?${e ? `\n${WEEKDAYS[e.weekday]} • ${subName(e.subject_id)} • ${fmt(e.starts_at)} – ${fmt(e.ends_at)}` : ""}`)) return;
       const { error } = await sb.from("timetable_entries").delete().eq("id", +b.dataset.ttdel);
-      if (error) return toast("Error: " + error.message);
-      renderTimetable();
+      if (error) return toast("Error: " + friendlyErr(error));
+      toast("Period deleted"); renderTimetable();
     });
   }
 }
@@ -5056,14 +5125,18 @@ async function renderStudio() {
     sb.from("subjects").select("id,name,class_id").order("sort_order"),
     sb.from("chapters").select("id,name,subject_id").order("sort_order"),
   ]);
-  if (gRes.error) {
-    $app.innerHTML = `<div class="card"><h3>🎬 Video Studio</h3><p class="muted">This feature is still being prepared. Please check again shortly.</p></div>`;
+  if (gRes.error || sRes.error || cRes.error) {
+    showLoadError("🎬 Video Studio", renderStudio, gRes.error || sRes.error || cRes.error);
     return;
   }
   const gens = gRes.data || [], subjects = sRes.data || [], chapters = cRes.data || [];
+  let studioPending = null;
+  try { studioPending = JSON.parse(localStorage.getItem("ta_studio_pending") || "null"); } catch (_) {}
+  if (studioPending && studioPending.user_id !== me.id) studioPending = null;
   const clsName = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
   const fmtD = (iso) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   $app.innerHTML = `
+    ${studioPending ? `<div class="card" style="background:#fdf3d7"><b>⚠️ Ek bana hua material save nahi ho paya tha:</b> ${esc(studioPending.video_title || "YouTube Video")}<div class="row" style="margin-top:10px"><button class="gold small" id="vs_retry_save">Retry Save</button><button class="light small" id="vs_drop_pending">Discard</button></div></div>` : ""}
     <div class="card"><h3>🎬 Video Studio — Notes & Questions from a Video</h3>
       ${isStaff()
         ? `<p class="muted" style="margin:0 0 6px">Paste a YouTube lesson link. The AI will watch the video and prepare chapter-wise notes, MCQs, short &amp; long questions and flashcards. Every MCQ answer is double-checked by a second AI pass — doubtful ones are flagged 🚩 for you to verify.</p>`
@@ -5092,13 +5165,35 @@ async function renderStudio() {
         </div>
       </div>`).join("") || `<div class="card"><p class="muted">Nothing generated yet — your study material will appear here.</p></div>`}`;
 
+  const vsRetry = document.getElementById("vs_retry_save");
+  if (vsRetry) vsRetry.onclick = async () => {
+    vsRetry.disabled = true;
+    const { data: row, error } = await sb.from("studio_generations").insert(studioPending).select().single();
+    if (error) { vsRetry.disabled = false; return toast("Save nahi hua: " + friendlyErr(error), 4500); }
+    try { localStorage.removeItem("ta_studio_pending"); } catch (_) {}
+    studioCurrent = row; studioTab = "notes";
+    toast("Study material save ho gaya 🎉");
+    renderStudioResult();
+  };
+  const vsDrop = document.getElementById("vs_drop_pending");
+  if (vsDrop) vsDrop.onclick = () => { if (!confirm("Bana hua material hamesha ke liye hata dein?")) return; try { localStorage.removeItem("ta_studio_pending"); } catch (_) {} renderStudio(); };
   const subSel = document.getElementById("vs_subject"), chSel = document.getElementById("vs_chapter");
+  const clsSel = document.getElementById("vs_class");
+  const fillSubjects = () => {
+    const cid = +clsSel.value;
+    const keep = subSel.value;
+    subSel.innerHTML = `<option value="">— None —</option>` + subjects.filter(x => x.class_id === cid).map(x => `<option value="${x.id}">${esc(x.name)} (${esc(clsName(x.class_id))})</option>`).join("");
+    if ([...subSel.options].some(o => o.value === keep)) subSel.value = keep;
+    fillChapters();
+  };
   const fillChapters = () => {
     const sid = subSel.value ? +subSel.value : null;
     const list = sid ? chapters.filter(c => c.subject_id === sid) : [];
     chSel.innerHTML = `<option value="">— None —</option>` + list.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
   };
   subSel.onchange = fillChapters;
+  clsSel.onchange = fillSubjects;
+  fillSubjects();
 
   document.getElementById("vs_gen").onclick = async () => {
     if (studioBusy) return;
@@ -5106,6 +5201,7 @@ async function renderStudio() {
     const url = document.getElementById("vs_url").value.trim();
     if (!ytIdOf(url)) { err.textContent = "Paste a valid YouTube video link"; return; }
     const class_id = +document.getElementById("vs_class").value;
+    if (!class_id || Number.isNaN(class_id)) { err.textContent = "Pehle class chunein"; return; }
     const subject_id = subSel.value ? +subSel.value : null;
     const chapter_id = chSel.value ? +chSel.value : null;
     const class_label = clsName(class_id);
@@ -5139,7 +5235,10 @@ async function renderStudio() {
         user_id: me.id, youtube_url: url, video_title: payload.video_title || "YouTube Video",
         class_label, subject, chapter, language_mode, difficulty, payload,
       }).select().single();
-      if (insErr) throw insErr;
+      if (insErr) {
+        try { localStorage.setItem("ta_studio_pending", JSON.stringify({ user_id: me.id, youtube_url: url, video_title: payload.video_title || "YouTube Video", class_label, subject, chapter, language_mode, difficulty, payload })); } catch (_) {}
+        throw new Error("Material ban gaya lekin save nahi hua (" + friendlyErr(insErr) + "). Page refresh karne par upar Retry Save milega — quota dobara nahi lagega.");
+      }
       studioCurrent = row; studioTab = "notes"; studioBusy = false;
       toast("Study material ready 🎉");
       renderStudioResult();
@@ -5183,7 +5282,7 @@ function studioPrint(kind) {
   const isKey = kind === "key";
   const secA = mcqs.length ? `<div class="pq-sec">Section A — Multiple Choice Questions (1 mark each)</div>` + mcqs.map((q, i) => `
     <div class="pq-q"><b>Q${i + 1}.</b> ${esc(q.question)}
-      <div class="pq-opts">${q.options.map(o => `<span>${o.key}) ${esc(o.text)}${isKey && o.key === q.answer ? " ✓" : ""}</span>`).join("")}</div>
+      <div class="pq-opts">${q.options.map(o => `<span>${esc(o.key)}) ${esc(o.text)}${isKey && o.key === q.answer ? " ✓" : ""}</span>`).join("")}</div>
       ${isKey ? `<div class="pq-ans"><b>Answer: ${esc(q.answer)}</b></div>${q.explanation ? `<div class="pq-expl">${esc(q.explanation)}</div>` : ""}` : ""}
     </div>`).join("") : "";
   const secB = shorts.length ? `<div class="pq-sec">Section B — Short Answer Questions (3 marks each)</div>` + shorts.map((q, i) => `
@@ -5231,7 +5330,7 @@ function renderStudioResult() {
       <div class="card">
         <div style="font-weight:700;font-size:15.5px;line-height:1.5"><b>Q${i + 1}.</b> ${esc(q.question)}
           ${q.doubtful ? `<span class="pill red">🚩 Please verify</span>` : q.verified ? `<span class="pill green">✓ Double-checked</span>` : ""}</div>
-        <div style="margin-top:8px">${q.options.map(o => `<div class="optrow ${o.key === q.answer ? "opt-right" : ""}"><b>${o.key}.</b> ${esc(o.text)}${o.key === q.answer ? " ✓" : ""}</div>`).join("")}</div>
+        <div style="margin-top:8px">${q.options.map(o => `<div class="optrow ${o.key === q.answer ? "opt-right" : ""}"><b>${esc(o.key)}.</b> ${esc(o.text)}${o.key === q.answer ? " ✓" : ""}</div>`).join("")}</div>
         ${q.doubtful && q.verify_answer ? `<p class="s" style="color:var(--bad);margin-top:6px">🚩 The double-check pass suggested option <b>${esc(q.verify_answer)}</b> instead — please confirm the correct answer from the video before using this question.</p>` : ""}
         ${q.explanation ? `<div class="expl-box" style="margin-top:8px">💡 <b>Explanation:</b> ${esc(q.explanation)}</div>` : ""}
       </div>`).join("");
@@ -5263,7 +5362,7 @@ function renderStudioResult() {
       <div class="row" style="margin-top:12px;flex-wrap:wrap">
         <button class="small" id="vs_paper">🖨️ Question Paper (PDF)</button>
         <button class="small light" id="vs_key">📄 Answer Key (PDF)</button>
-        ${personal ? "" : `<button class="small gold" id="vs_import">⬇ Import ${mcqs.length} MCQs to Question Bank</button>
+        ${personal ? "" : `<button class="small gold" id="vs_import" ${p.imported_at ? "disabled" : ""}>${p.imported_at ? "✅ MCQs Imported" : `⬇ Import ${mcqs.length - doubtful} MCQs to Question Bank${doubtful ? ` (${doubtful} doubtful chhode jayenge)` : ""}`}</button>
         <button class="small light" id="vs_savenotes">📗 Save Notes to Platform</button>`}
       </div>
       ${personal
@@ -5280,9 +5379,16 @@ function renderStudioResult() {
   const vsImportBtn = document.getElementById("vs_import");
   if (vsImportBtn) vsImportBtn.onclick = async () => {
     if (!p.class_id) return toast("No class was selected for this video — generate again with a class");
-    if (!mcqs.length) return toast("No MCQs to import");
-    if (!confirm(`Import ${mcqs.length} MCQs into the Question Bank (${g.class_label}${g.subject ? " • " + g.subject : ""})? They will be published for test-building.`)) return;
-    const rows = mcqs.map(q => ({
+    const importable = mcqs.filter(q => !q.doubtful);
+    if (!importable.length) return toast("Import layak MCQ nahi hai — saare doubtful hain, pehle video se verify karein");
+    if (p.imported_at) return toast("Ye MCQs pehle hi import ho chuke hain");
+    if (!confirm(`Import ${importable.length} MCQs into the Question Bank (${g.class_label}${g.subject ? " • " + g.subject : ""})?${doubtful ? `\n\n🚩 ${doubtful} doubtful MCQ import NAHI honge.` : ""}\nThey will be published for test-building.`)) return;
+    vsImportBtn.disabled = true;
+    const { data: existing } = await sb.from("questions").select("question_text").eq("class_id", p.class_id);
+    const existingTexts = new Set((existing || []).map(x => String(x.question_text || "").trim().toLowerCase()));
+    const fresh = importable.filter(q => !existingTexts.has(String(q.question || "").trim().toLowerCase()));
+    if (!fresh.length) { vsImportBtn.disabled = false; return toast("Saare MCQ pehle se Question Bank me hain — duplicate nahi banaya"); }
+    const rows = fresh.map(q => ({
       teacher_id: me.id, class_id: p.class_id, subject_id: p.subject_id || null, chapter_id: p.chapter_id || null,
       qtype: "mcq_single", question_text: q.question,
       options: q.options.map(o => ({ key: o.key, text: o.text })),
@@ -5292,8 +5398,11 @@ function renderStudioResult() {
       status: "published",
     }));
     const { error } = await sb.from("questions").insert(rows);
-    if (error) return toast("Error: " + error.message);
-    toast(`✅ ${rows.length} MCQs added to the Question Bank`);
+    if (error) { vsImportBtn.disabled = false; return toast("Error: " + friendlyErr(error)); }
+    p.imported_at = new Date().toISOString();
+    await sb.from("studio_generations").update({ payload: p }).eq("id", g.id);
+    toast(`✅ ${rows.length} MCQs added to the Question Bank${importable.length > rows.length ? ` (${importable.length - rows.length} duplicate chhode)` : ""}`);
+    renderStudioResult();
   };
   const vsSaveBtn = document.getElementById("vs_savenotes");
   if (vsSaveBtn) vsSaveBtn.onclick = async () => {
