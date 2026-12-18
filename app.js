@@ -2179,7 +2179,7 @@ async function renderTests() {
           <button type="button" class="light small" style="color:var(--bad)" data-tdel="${t.id}" title="Delete">🗑</button>
         ` : t.status === "published" ? (
           live
-            ? `<button type="button" class="gold small" data-tstart="${t.id}">▶ Continue Test</button>${latest ? `<button type="button" class="light small" data-tresult="${latest.id}:${t.id}">📊 View Result</button>` : ""}`
+            ? `<button type="button" class="gold small" data-tstart="${t.id}">▶ Continue Test</button><button type="button" class="light small" data-tsubmitlive="${live.id}:${t.id}">✅ Submit Saved Answers</button>${latest ? `<button type="button" class="light small" data-tresult="${latest.id}:${t.id}">📊 View Result</button>` : ""}`
             : `${(inWindow && (!t.max_attempts || submitted.length < t.max_attempts)) ? `<button type="button" class="gold small" data-tstart="${t.id}">${latest ? (t.max_attempts ? `🔁 Retake (${submitted.length}/${t.max_attempts})` : "🔁 Retake") : "▶ Start Test"}</button>` : (!inWindow ? `<span class="muted" style="font-size:12px">${sc.state === "upcoming" ? "⏳ " + sc.text : "⛔ टेस्ट समाप्त हो गया"}</span>` : "")}${latest ? `<button type="button" class="light small" data-tresult="${latest.id}:${t.id}">📊 View Result</button>` : ""}`
         ) : ""}
       </div>
@@ -2406,6 +2406,18 @@ async function renderTests() {
   });
   $app.querySelectorAll("[data-tresult]").forEach(b => b.onclick = () => {
     const [aid, tid] = b.dataset.tresult.split(":");
+    showResult(+aid, allTests.find(x => x.id === +tid));
+  });
+  $app.querySelectorAll("[data-tsubmitlive]").forEach(b => b.onclick = async () => {
+    const [aid, tid] = b.dataset.tsubmitlive.split(":");
+    if (!confirm("Saved answers submit kar dein?\n\nIske baad ye attempt band ho jayega aur result/explanation dikhega. Naya attempt phir shuru kar sakte hain.")) return;
+    b.disabled = true; b.textContent = "⏳ Submitting…";
+    const { error } = await sb.rpc("submit_attempt", { p_attempt_id: +aid });
+    if (error && !/already submitted/i.test(error.message || "")) {
+      b.disabled = false; b.textContent = "✅ Submit Saved Answers";
+      return toast("Submit nahi hua: " + error.message, 4500);
+    }
+    taQueueClear(+aid);
     showResult(+aid, allTests.find(x => x.id === +tid));
   });
 }
@@ -2685,6 +2697,17 @@ function confirmStartTest(test, myAttempts) {
     startTest(test, myAttempts);
   };
 }
+/* v88: reveal ek-ek karke, retry ke saath. Parallel reveal DB ke
+   try-lock se takra kar chup-chaap fail ho jata tha — explanation gayab
+   aur jawab lock lagta tha. */
+async function revealWithRetry(attemptId, qid) {
+  for (let i = 0; i < 3; i++) {
+    if (i > 0) await sleep(500 * i);
+    const { data, error } = await sb.rpc("reveal_answer", { p_attempt_id: attemptId, p_question_id: qid });
+    if (!error && data && data[0]) return data[0];
+  }
+  return null;
+}
 let startingTest = false;
 async function startTest(test, myAttempts) {
   // Guard against double-taps creating duplicate in_progress attempts
@@ -2744,10 +2767,10 @@ async function startTest(test, myAttempts) {
   taSyncPending();
   if (test.instant_feedback) {
     const answeredMcq = run.qs.filter(x => (x.qtype === "mcq_single" || x.qtype === "true_false") && run.answers.has(x.question_id) && run.answers.get(x.question_id) !== null);
-    await Promise.all(answeredMcq.map(async x => {
-      const { data } = await sb.rpc("reveal_answer", { p_attempt_id: attempt.id, p_question_id: x.question_id });
-      if (data && data[0]) run.feedback.set(x.question_id, data[0]);
-    }));
+    for (const x of answeredMcq) {
+      const fb = await revealWithRetry(attempt.id, x.question_id);
+      if (fb) run.feedback.set(x.question_id, fb);
+    }
   }
   curView = "run"; hidePageHead();
   try { history.pushState({ view: "run" }, ""); } catch (e) {}
@@ -2988,9 +3011,10 @@ async function onPickOption(qid, key) {
     // tap par ab network ka wait nahi.
     refreshQBlock(q);
     updateRunMeta();
-    await saveAnswer(qid);
-    const { data } = await sb.rpc("reveal_answer", { p_attempt_id: run.attempt.id, p_question_id: qid });
-    if (data && data[0]) run.feedback.set(qid, data[0]);
+    await saveAnswer(qid, true);
+    const fb = await revealWithRetry(run.attempt.id, qid);
+    if (fb) run.feedback.set(qid, fb);
+    else toast("Explanation load nahi hua — jawab save hai, option dobara tap karke try karein", 4000);
     refreshQBlock(q);
     updateRunMeta();
     return;
