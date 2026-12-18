@@ -264,6 +264,16 @@ async function boot() {
     sb.from("enrollments").select("class_id").eq("user_id", me.id),
   ]);
   if (error || !prof) {
+    // v89: suspended user ki profile restrictive policy se padhi nahi jaati,
+    // isliye pehle chhote RPC se pakka karo ki khata band hai ya profile gayab.
+    const { data: acctActive } = await sb.rpc("ta_my_account_active");
+    if (acctActive === false) {
+      $logout.classList.remove("hidden");
+      $app.innerHTML = `<div class="card"><h3>खाता बंद है • Account suspended</h3><p class="muted">यह खाता अभी बंद है। कृपया Academy से संपर्क करें।</p><button class="gold" id="suspLogout" style="margin-top:8px">🚪 Logout</button></div>`;
+      const sb2 = document.getElementById("suspLogout");
+      if (sb2) sb2.onclick = async () => { await sb.auth.signOut(); location.reload(); };
+      return;
+    }
     $logout.classList.remove("hidden");
     $app.innerHTML = `<div class="card"><h3>Profile not found</h3><p class="muted">इस खाते की प्रोफ़ाइल नहीं मिली। कृपया Academy से संपर्क करें या दूसरे खाते से लॉगिन करें।</p><button class="gold" id="pnfLogout" style="margin-top:8px">🚪 Logout / फिर से लॉगिन करें</button></div>`;
     const b = document.getElementById("pnfLogout");
@@ -731,10 +741,12 @@ async function renderHome() {
 /* ---------------- Manage: academic structure (staff) ---------------- */
 async function renderManage() {
   $app.innerHTML = skeletonHTML("list");
-  const [{ data: classes }, { data: subjects }, { data: chapters }] = await Promise.all([
+  const [{ data: classes }, { data: subjects }, { data: chapters }, { data: archClasses }, { data: archTests }] = await Promise.all([
     sb.from("classes").select("id,name,sort_order").is("archived_at", null).order("sort_order"),
     sb.from("subjects").select("id,name,name_hi,class_id,sort_order").order("sort_order"),
     sb.from("chapters").select("id,name,subject_id,sort_order").order("sort_order"),
+    sb.from("classes").select("id,name,archived_at").not("archived_at", "is", null).order("archived_at", { ascending: false }),
+    sb.from("tests").select("id,title,class_id").eq("status", "archived").order("created_at", { ascending: false }).limit(50),
   ]);
   const subsOf = (cid) => (subjects || []).filter(s => s.class_id === cid);
   const chapsOf = (sid) => (chapters || []).filter(c => c.subject_id === sid);
@@ -772,6 +784,11 @@ async function renderManage() {
       <div class="row"><input id="newClass" placeholder="e.g. Class 10"><button class="gold" id="addClassBtn">Add</button></div>
     </div>
     <div class="card pol-sec"><h3>💰 Fees</h3><p class="muted" style="margin:0 0 10px">Fees now has its own section — open it from the Fees tab below.</p><button class="gold" id="goFees" style="width:100%">💰 Open Fees Section</button></div>
+    ${((archClasses || []).length || (archTests || []).length) ? `<div class="card pol-sec"><h3>🗄 Archived • Restore</h3>
+      <p class="muted" style="margin:0 0 8px">Archive ki hui class/test yahan se wapas la sakte hain. Test restore hone par Draft me aayega — Publish aapko karna hoga.</p>
+      ${(archClasses || []).map(c => `<div class="item"><div style="flex:1"><div class="t">🏫 ${esc(c.name)}</div><div class="s">Archived class</div></div><button class="light small" data-restoreclass="${c.id}">↩ Restore</button></div>`).join("")}
+      ${(archTests || []).map(t => `<div class="item"><div style="flex:1"><div class="t">📝 ${esc(t.title)}</div><div class="s">Archived test</div></div><button class="light small" data-restoretest="${t.id}">↩ Restore</button></div>`).join("")}
+    </div>` : ""}
     <div id="qbank"></div>
     <div class="card pol-sec">
       <h3>📢 Post a Notice</h3>
@@ -819,14 +836,9 @@ async function renderManage() {
     if (testsN) parts.push(testsN + " tests (students ke saare attempts ke saath)");
     if (plans) parts.push(plans + " fee plans");
     const warn = parts.length
-      ? `"${c.name}" delete karne se ye sab BHI hamesha ke liye mit jayega:\n• ` + parts.join("\n• ") + `\n\nFees ke payment records nahi mitege — sirf unka class wala link katega. Students ke account bhi nahi mitege.`
-      : `"${c.name}" abhi khali hai — isme kuch nahi hai.`;
-    if (!confirm(warn + `\n\nPakka delete karein? Ye wapas nahi aayega.`)) return;
-    if (parts.length) {
-      const typed = prompt(`Aakhri suraksha-jaanch:\nPakka karne ke liye class ka naam bilkul waisa hi likho —\n${c.name}`);
-      if (typed === null) return;
-      if (typed.trim() !== c.name) return toast("Naam match nahi hua — delete rok diya");
-    }
+      ? `"${c.name}" archive karne se ye sab app me dikhna band ho jayega:\n• ` + parts.join("\n• ") + `\n\nKuch bhi mitega nahi — purane results aur fees safe rahenge. Students is class ke tests/notes nahi khol payenge. Manage section me "Archived" se kabhi bhi Restore kar sakte hain.`
+      : `"${c.name}" abhi khali hai — archive karne se ye class list se hat jayegi. Manage section se Restore ho sakti hai.`;
+    if (!confirm(warn + `\n\nPakka archive karein?`)) return;
     // v86 (H6): classes are archived, never deleted, so past results survive.
     const { data: gone, error } = await sb.from("classes").update({ archived_at: new Date().toISOString() }).eq("id", c.id).select("id");
     if (error) return toast("Error: " + error.message);
@@ -845,6 +857,16 @@ async function renderManage() {
     const { error } = await sb.from("chapters").insert({ subject_id: +b.dataset.addchap, name });
     if (error) return toast("Error: " + error.message);
     toast("Chapter added ✅"); renderManage();
+  });
+  $app.querySelectorAll("[data-restoreclass]").forEach(b => b.onclick = async () => {
+    const { error } = await sb.from("classes").update({ archived_at: null }).eq("id", +b.dataset.restoreclass);
+    if (error) return toast("Error: " + error.message);
+    toast("Class restore ho gayi ↩"); renderManage();
+  });
+  $app.querySelectorAll("[data-restoretest]").forEach(b => b.onclick = async () => {
+    const { error } = await sb.from("tests").update({ status: "draft" }).eq("id", +b.dataset.restoretest);
+    if (error) return toast("Error: " + error.message);
+    toast("Test Draft me restore ho gaya ↩ — Tests list se Publish karein"); renderManage();
   });
   document.getElementById("annBtn").onclick = async () => {
     const title = document.getElementById("annTitle").value.trim();
@@ -1252,14 +1274,20 @@ async function renderFees() {
 }
 
 /* ---------------- Question Bank (staff only) ---------------- */
+let qBankSearch = "";
+let qEditId = null;
 async function renderQBank(subjects, chapters) {
   const host = document.getElementById("qbank");
   if (!host) return;
-  const { data: qs } = await sb.from("questions").select("id,subject_id,question_text,qtype,marks,correct_answer").order("created_at", { ascending: false }).limit(30);
+  let qQuery = sb.from("questions").select("id,class_id,subject_id,chapter_id,question_text,qtype,options,marks,correct_answer,explanation,difficulty").order("created_at", { ascending: false }).limit(50);
+  if (qBankSearch.trim()) qQuery = qQuery.ilike("question_text", "%" + qBankSearch.trim().replace(/[%_]/g, "") + "%");
+  const { data: qs } = await qQuery;
   const subName = (id) => (subjects.find(s => s.id === id) || {}).name || "";
   host.innerHTML = `
-    <div class="card pol-sec"><h3>❓ Question Bank (${qs ? qs.length : 0} recent)</h3>
-      <p>Questions from here will be used in tests. Only staff can see the correct answers — students never see them.</p>
+    <div class="card pol-sec"><h3>❓ Question Bank (${qs ? qs.length : 0} ${qBankSearch.trim() ? "mile" : "recent"})</h3>
+      <p>Questions from here will be used in tests. Only staff can see the correct answers — students never see them. Galat question/key mile to ✏️ Edit se yahin theek karein.</p>
+      <div class="row" style="margin-bottom:10px"><input type="search" id="q_search" value="${esc(qBankSearch)}" placeholder="🔍 Question search karein…" style="flex:2"><button class="light" id="q_search_btn">Search</button>${qBankSearch ? `<button class="light" id="q_search_clear">Clear</button>` : ""}</div>
+      <div id="q_edit_banner" class="hidden" style="background:#fdf3d7;border-radius:10px;padding:8px 12px;margin-bottom:10px"></div>
       <label>Type</label>
       <select id="q_type">
         <option value="mcq_single">MCQ (one correct answer)</option>
@@ -1290,10 +1318,11 @@ async function renderQBank(subjects, chapters) {
       </div>
       <div class="error" id="q_err"></div>
       <button class="gold" id="q_add" style="width:100%">Add Question</button>
+      <button class="light hidden" id="q_cancel_edit" style="width:100%;margin-top:8px">Cancel Edit</button>
       <div class="v45rows" style="margin-top:10px">
       ${(qs || []).map(q => `<div class="item"><div><div class="t" style="font-size:14px">${esc(q.question_text.slice(0, 90))}${q.question_text.length > 90 ? "…" : ""}</div>
         <div class="s">${esc(q.qtype)} • ${esc(subName(q.subject_id))} • ${q.marks} marks • Correct: ${esc(JSON.stringify(q.correct_answer))}</div></div>
-        <button class="danger small" data-qdel="${q.id}">✕</button></div>`).join("")}
+        <span style="display:flex;gap:6px"><button class="light small" data-qedit="${q.id}">✏️ Edit</button><button class="danger small" data-qdel="${q.id}">✕</button></span></div>`).join("") || `<p class="muted">Koi question nahi mila.</p>`}
       </div>
     </div>`;
   const typeSel = document.getElementById("q_type");
@@ -1307,6 +1336,36 @@ async function renderQBank(subjects, chapters) {
   host.querySelectorAll("[data-qdel]").forEach(b => b.onclick = () => {
     toast("Question delete nahi hota \u2014 purane results bache rahein. Question ko test se hata dein.", 4200);
   });
+  const doQSearch = () => { qEditId = null; qBankSearch = document.getElementById("q_search").value; renderManage(); };
+  document.getElementById("q_search_btn").onclick = doQSearch;
+  document.getElementById("q_search").onkeydown = (e) => { if (e.key === "Enter") doQSearch(); };
+  const qClear = document.getElementById("q_search_clear");
+  if (qClear) qClear.onclick = () => { qEditId = null; qBankSearch = ""; renderManage(); };
+  host.querySelectorAll("[data-qedit]").forEach(b => b.onclick = () => {
+    const q = (qs || []).find(x => x.id === +b.dataset.qedit); if (!q) return;
+    qEditId = q.id;
+    typeSel.value = ["mcq_single","true_false","fill_blank","short","descriptive"].includes(q.qtype) ? q.qtype : "mcq_single";
+    syncQ();
+    document.getElementById("q_class").value = q.class_id || "";
+    document.getElementById("q_subject").value = q.subject_id || "";
+    document.getElementById("q_chapter").value = q.chapter_id || "";
+    document.getElementById("q_text").value = q.question_text || "";
+    const opts = Array.isArray(q.options) ? q.options : [];
+    ["A","B","C","D"].forEach((k, i) => { const el = document.getElementById("q_o" + k); if (el) el.value = (opts.find(o => String(o.key) === k) || opts[i] || {}).text || ""; });
+    const corr = Array.isArray(q.correct_answer) ? String(q.correct_answer[0] ?? "") : "";
+    if (q.qtype === "fill_blank") document.getElementById("q_correct_text").value = corr;
+    else document.getElementById("q_correct_sel").value = corr || "A";
+    document.getElementById("q_expl").value = q.explanation || "";
+    document.getElementById("q_marks").value = q.marks ?? 1;
+    document.getElementById("q_diff").value = q.difficulty || "medium";
+    document.getElementById("q_add").textContent = "💾 Save Changes";
+    document.getElementById("q_cancel_edit").classList.remove("hidden");
+    const banner = document.getElementById("q_edit_banner");
+    banner.classList.remove("hidden");
+    banner.innerHTML = "✏️ <b>Edit ho raha hai:</b> " + esc((q.question_text || "").slice(0, 80)) + " — badlav save karne par aage ke tests me sahi key lagegi.";
+    host.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  document.getElementById("q_cancel_edit").onclick = () => { qEditId = null; renderManage(); };
   document.getElementById("q_add").onclick = async () => {
     const err = document.getElementById("q_err"); err.textContent = "";
     const t = typeSel.value;
@@ -1326,7 +1385,7 @@ async function renderQBank(subjects, chapters) {
       if (!text.includes("_____")) { err.textContent = "Fill-blank question must contain _____ in the question text"; return; }
       correct = [v];
     }
-    const { error } = await sb.from("questions").insert({
+    const qRow = {
       teacher_id: me.id,
       class_id: +document.getElementById("q_class").value,
       subject_id: document.getElementById("q_subject").value ? +document.getElementById("q_subject").value : null,
@@ -1336,9 +1395,14 @@ async function renderQBank(subjects, chapters) {
       marks: +document.getElementById("q_marks").value || 1,
       difficulty: document.getElementById("q_diff").value,
       status: "published",
-    });
+    };
+    const { error } = qEditId
+      ? await sb.from("questions").update(qRow).eq("id", qEditId)
+      : await sb.from("questions").insert(qRow);
     if (error) { err.textContent = error.message; return; }
-    toast("Question added ❓"); renderManage();
+    toast(qEditId ? "Question theek ho gaya ✅" : "Question added ❓");
+    qEditId = null;
+    renderManage();
   };
 }
 
@@ -1414,7 +1478,7 @@ async function renderUsers() {
           </div>
         </div>
         <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-end">
-          <select data-role="${u.id}" style="width:auto; padding:7px">
+          <select data-role="${u.id}" ${u.id === me.id ? "disabled title=\"Apna role khud nahi badal sakte\"" : ""} style="width:auto; padding:7px">
             ${["student","teacher","parent","admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}
           </select>
           ${u.role === "student" ? `<select data-enroll="${u.id}" style="width:auto; padding:7px">
@@ -1422,7 +1486,7 @@ async function renderUsers() {
             ${myClasses.filter(c => !enrOf(u.id).includes(c.id)).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}
           </select>` : ""}
           ${u.is_active === false ? `<span class="pill red">Suspended</span>` : ""}
-          <button class="light small" data-suspend="${u.id}" data-suspend-to="${u.is_active === false ? "1" : "0"}">${u.is_active === false ? "\u25b6 Resume" : "\u23f8 Suspend"}</button>
+          ${u.id !== me.id ? `<button class="light small" data-suspend="${u.id}" data-suspend-to="${u.is_active === false ? "1" : "0"}">${u.is_active === false ? "\u25b6 Resume" : "\u23f8 Suspend"}</button>` : ""}
           <button class="light small" data-edit="${u.id}">✏️ Edit</button>
           ${u.id !== me.id ? `<button class="danger small" data-deluser="${u.id}" data-delname="${esc(u.full_name)}">🗑 Delete</button>` : ""}
         </div>
@@ -1430,6 +1494,7 @@ async function renderUsers() {
   </div>`;
 
   $app.querySelectorAll("[data-role]").forEach(sel => sel.onchange = async () => {
+    if (sel.dataset.role === me.id) { toast("Apna role khud nahi badal sakte"); renderUsers(); return; }
     const { error } = await sb.from("profiles").update({ role: sel.value }).eq("id", sel.dataset.role);
     if (error) return toast("Error: " + error.message);
     toast("Role changed ✅"); renderUsers();
@@ -1454,6 +1519,8 @@ async function renderUsers() {
   });
   $app.querySelectorAll("[data-suspend]").forEach(b => b.onclick = async () => {
     const toActive = b.dataset.suspendTo === "1";
+    if (b.dataset.suspend === me.id) return toast("Apna khata khud suspend nahi kar sakte");
+    if (!toActive && !confirm("Is khate ko suspend karein? User login ke baad app nahi khol payega, jab tak Resume na karein.")) return;
     const { error } = await sb.from("profiles").update({ is_active: toActive }).eq("id", b.dataset.suspend);
     if (error) return toast("Error: " + error.message);
     toast(toActive ? "Account resumed \u2705" : "Account suspended \u23f8"); renderUsers();
@@ -2058,6 +2125,16 @@ let testFilterStatus = "all"; // student: all|pending|done ; staff: all|publishe
 let testFilterSubj = "";
 let testSearch = "";
 
+async function fetchAllQuestionsForPicker() {
+  const all = [];
+  for (let off = 0; off < 20000; off += 1000) {
+    const { data, error } = await sb.from("questions").select("id,class_id,subject_id,chapter_id,question_text,qtype,marks").order("created_at", { ascending: false }).range(off, off + 999);
+    if (error || !data || !data.length) break;
+    all.push(...data);
+    if (data.length < 1000) break;
+  }
+  return { data: all };
+}
 async function renderTests() {
   if (run) { renderRun(); return; }
   $app.innerHTML = skeletonHTML("dashboard");
@@ -2069,7 +2146,7 @@ async function renderTests() {
   const [{ data: tests }, { data: myAttempts }, { data: allQ }, { data: subjects }, { data: chapters }] = await Promise.all([
     testsQ,
     sb.from("test_attempts").select("id,test_id,status,score,max_score,percent,passed,submitted_at,started_at").eq("student_id", me.id).order("started_at", { ascending: false }),
-    isStaff() ? sb.from("questions").select("id,class_id,subject_id,chapter_id,question_text,qtype,marks").order("created_at", { ascending: false }) : Promise.resolve({ data: [] }),
+    isStaff() ? fetchAllQuestionsForPicker() : Promise.resolve({ data: [] }),
     sb.from("subjects").select("id,name,name_hi,class_id").order("sort_order"),
     sb.from("chapters").select("id,sort_order").order("sort_order"),
   ]);
@@ -2747,6 +2824,7 @@ async function startTest(test, myAttempts) {
     answers: new Map((saved || []).map(r => [r.question_id, r.answer])),
     review: new Set((saved || []).filter(r => r.marked_for_review).map(r => r.question_id)),
     synced: new Set((saved || []).map(r => r.question_id)),
+    cleared: new Set(),
     feedback: new Map(),
     endsAt: (() => {
       const durEnd = isUnlimitedTime(test.duration_minutes) ? null : new Date(attempt.started_at).getTime() + test.duration_minutes * 60000;
@@ -2760,7 +2838,7 @@ async function startTest(test, myAttempts) {
   const localQ = taQueueLoad(attempt.id);
   Object.keys(localQ).forEach(qid => {
     const row = localQ[qid]; if (!row) return;
-    if (row.answer === null || row.answer === undefined) run.answers.delete(+qid); else run.answers.set(+qid, row.answer);
+    if (row.answer === null || row.answer === undefined) { run.answers.delete(+qid); run.cleared.add(+qid); } else run.answers.set(+qid, row.answer);
     if (row.review) run.review.add(+qid); else run.review.delete(+qid);
     if (row.pending) run.synced.delete(+qid);
   });
@@ -2811,7 +2889,7 @@ async function saveAnswer(qid, quiet) {
         marked_for_review: run.review.has(qid),
         answered_at: new Date().toISOString(),
       }, { onConflict: "attempt_id,question_id" });
-      if (!error) { run.synced.add(qid); taQueueStore(run.attempt.id, qid); return null; }
+      if (!error) { run.synced.add(qid); if (run.cleared) run.cleared.delete(qid); taQueueStore(run.attempt.id, qid); return null; }
       lastErr = error;
       if (/locked after feedback/i.test(error.message || "")) break; // v87: migration pending — retry bekaar hai
     } catch (e) { lastErr = e; }
@@ -2829,8 +2907,9 @@ async function flushAllAnswers() {
   // 64 round trips me se ek bhi fail hota to submit ruk jata tha.
   // Ab 6-6 parallel save hote hain (har ek me retry bhi hai), isliye
   // submit bahut tez aur bahut kam fail hoga.
-  const qids = [...run.answers.keys()].filter(qid => {
+  const qids = [...new Set([...run.answers.keys(), ...(run.cleared || [])])].filter(qid => {
     if (run.synced && run.synced.has(qid)) return false; // pehle se server par hai — deadline par dobara save hi atakata tha
+    if (run.cleared && run.cleared.has(qid) && !run.answers.has(qid)) return true; // hataya gaya jawab DB se bhi hatana hai
     const a = run.answers.get(qid);
     return a !== undefined && a !== null && a[0] !== undefined && a[0] !== null && String(a[0]).trim() !== "";
   });
@@ -2998,6 +3077,7 @@ async function onPickOption(qid, key) {
     if (key === null) return;
     // v87: practice me jawab badal sakte hain — pehla tap lock nahi hai.
     run.answers.set(qid, [key]);
+    run.cleared.delete(qid);
     run.synced.delete(qid);
     const prevFb = run.feedback.get(qid);
     if (prevFb && Array.isArray(prevFb.correct_answer)) {
@@ -3019,8 +3099,8 @@ async function onPickOption(qid, key) {
     updateRunMeta();
     return;
   }
-  if (key === null || String((run.answers.get(qid) || [])[0]) === String(key)) run.answers.delete(qid);
-  else run.answers.set(qid, [key]);
+  if (key === null || String((run.answers.get(qid) || [])[0]) === String(key)) { run.answers.delete(qid); run.cleared.add(qid); }
+  else { run.answers.set(qid, [key]); run.cleared.delete(qid); }
   run.synced.delete(qid); taQueueStore(run.attempt.id, qid);
   // v66: normal test me option dabate hi UI turant badlo — save background
   // me hota rahega (flush at submit dobara save karta hai, isliye kuch
@@ -3033,7 +3113,7 @@ async function onPickOption(qid, key) {
 async function onTextAnswer(qid, value) {
   if (!run) return;
   const v = value ?? "";
-  if (String(v).trim() === "") run.answers.delete(qid); else run.answers.set(qid, [v]);
+  if (String(v).trim() === "") { run.answers.delete(qid); run.cleared.add(qid); } else { run.answers.set(qid, [v]); run.cleared.delete(qid); }
   run.synced.delete(qid); taQueueStore(run.attempt.id, qid);
   saveAnswer(qid, true); // v66: background save — jawab local me safe hai, submit par flush dobara save karega
   updateRunMeta();
