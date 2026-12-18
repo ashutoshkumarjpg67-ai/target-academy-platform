@@ -2912,7 +2912,9 @@ async function taSyncPending() {
   if (!run || !navigator.onLine) return;
   const q = taQueueLoad(run.attempt.id);
   const pending = Object.keys(q).filter(qid => q[qid] && q[qid].pending);
-  for (const qid of pending) { await saveAnswer(+qid); }
+  for (let i = 0; i < pending.length; i += 6) {
+    await Promise.all(pending.slice(i, i + 6).map(qid => saveAnswer(+qid, true)));
+  }
 }
 window.addEventListener("online", () => { taSyncPending(); });
 function taAttemptEndsAt(test, attempt) {
@@ -3066,13 +3068,20 @@ function tickTimer() {
   }
   if (left <= 0) finishTest(true);
 }
-let saveChain = Promise.resolve();
+const saveChains = new Map();
 function saveAnswer(qid, quiet) {
-  // v90 (M20): ek-ek karke save — purana jawab naye ko overwrite nahi karega.
+  // v92: sirf SAME question ke save ek-ek karke (purana jawab naye ko
+  // overwrite na kare); alag questions parallel save hote hain. v90 ki
+  // ek global chain se kamzor net par saare jawab line me atak jate the
+  // aur Submit 10-15 minute tak latka rehta tha.
+  const prev = saveChains.get(qid) || Promise.resolve();
   const job = () => saveAnswerNow(qid, quiet);
-  const p = saveChain.then(job, job);
-  saveChain = p.catch(() => {});
+  const p = prev.then(job, job);
+  saveChains.set(qid, p.catch(() => {}));
   return p;
+}
+function taTimeout(ms) {
+  try { return AbortSignal.timeout(ms); } catch (e) { return undefined; }
 }
 async function saveAnswerNow(qid, quiet) {
   if (!run) return null;
@@ -3088,7 +3097,7 @@ async function saveAnswerNow(qid, quiet) {
         answer: run.answers.get(qid) ?? null,
         marked_for_review: run.review.has(qid),
         answered_at: new Date().toISOString(),
-      }, { onConflict: "attempt_id,question_id" });
+      }, { onConflict: "attempt_id,question_id" }).abortSignal(taTimeout(20000));
       if (!error) { run.synced.add(qid); if (run.cleared) run.cleared.delete(qid); taQueueStore(run.attempt.id, qid); return null; }
       lastErr = error;
       if (/locked after feedback/i.test(error.message || "")) break; // v87: migration pending — retry bekaar hai
@@ -3113,9 +3122,39 @@ async function flushAllAnswers() {
     const a = run.answers.get(qid);
     return a !== undefined && a !== null && a[0] !== undefined && a[0] !== null && String(a[0]).trim() !== "";
   });
-  let firstErr = null;
-  for (const qid of qids) { const e = await saveAnswer(qid, true); if (e && !firstErr) firstErr = e; }
-  return firstErr;
+  if (!qids.length) return null;
+  // v92: saare bache jawab EK bulk upsert me — pehle har jawab alag
+  // request tha, kamzor net par 50-100 request = 10-15 minute.
+  const rows = qids.map(qid => ({
+    attempt_id: run.attempt.id, question_id: qid,
+    answer: run.answers.get(qid) ?? null,
+    marked_for_review: run.review.has(qid),
+    answered_at: new Date().toISOString(),
+  }));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleep(700 * attempt);
+    try {
+      const { error } = await sb.from("attempt_responses")
+        .upsert(rows, { onConflict: "attempt_id,question_id" })
+        .abortSignal(taTimeout(30000));
+      if (!error) {
+        qids.forEach(qid => { run.synced.add(qid); if (run.cleared) run.cleared.delete(qid); taQueueStore(run.attempt.id, qid); });
+        return null;
+      }
+      if (attempt === 2) {
+        // bulk fail — ek-ek karke 6 parallel try karo, taaki ek kharab
+        // row baaki jawabon ko na roke
+        let firstErr = null;
+        for (let i = 0; i < qids.length; i += 6) {
+          const errs = await Promise.all(qids.slice(i, i + 6).map(qid => saveAnswer(qid, true)));
+          const e = errs.find(Boolean);
+          if (e && !firstErr) firstErr = e;
+        }
+        return firstErr;
+      }
+    } catch (e) { if (attempt === 2) return e; }
+  }
+  return null;
 }
 function runAnsweredCount() {
   if (!run) return 0;
@@ -3461,7 +3500,7 @@ async function finishTest(auto) {
   let data = null, error = null;
   for (let i = 0; i < 3; i++) {
     if (i > 0) await sleep(800 * i);
-    const res = await sb.rpc("submit_attempt", { p_attempt_id: attempt.id });
+    const res = await sb.rpc("submit_attempt", { p_attempt_id: attempt.id }).abortSignal(taTimeout(30000));
     data = res.data; error = res.error;
     if (!error) break;
     const chk = await sb.from("test_attempts").select("id,status").eq("id", attempt.id).single();
