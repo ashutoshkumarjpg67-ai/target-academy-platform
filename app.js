@@ -2064,8 +2064,8 @@ async function renderTests() {
   const testClassIds = myClasses.map(c => c.id);
   const testClsQ = (qb) => testClassIds.length ? qb.in("class_id", testClassIds) : qb.eq("class_id", -1);
   const testsQ = isStaff()
-    ? sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at").neq("status", "archived").order("created_at", { ascending: false })
-    : testClsQ(sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at").eq("status", "published").order("created_at", { ascending: false }));
+    ? sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at,passing_percent").neq("status", "archived").order("created_at", { ascending: false })
+    : testClsQ(sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at,passing_percent").eq("status", "published").order("created_at", { ascending: false }));
   const [{ data: tests }, { data: myAttempts }, { data: allQ }, { data: subjects }, { data: chapters }] = await Promise.all([
     testsQ,
     sb.from("test_attempts").select("id,test_id,status,score,max_score,percent,passed,submitted_at,started_at").eq("student_id", me.id).order("started_at", { ascending: false }),
@@ -2141,6 +2141,7 @@ async function renderTests() {
     const inWindow = !sc || sc.state === "live";
     const latest = submitted[0] || null;
     const pct = latest ? Math.min(100, Math.round(+latest.percent || 0)) : 0;
+    const best = submitted.length ? submitted.reduce((b, a) => (+a.percent || 0) > (+b.percent || 0) ? a : b) : null;
     return `<div class="test-card">
       <div class="fee-top">
         <div style="min-width:0; flex:1">
@@ -2165,6 +2166,9 @@ async function renderTests() {
           <span class="pill ${latest.passed ? "green" : "red"}">${latest.passed ? "Pass ✅" : "Retry 💪"}</span>
         </div>
         <div class="prog fee-bar"><div style="width:${pct}%; background:${latest.passed ? "var(--ok)" : "var(--bad)"}"></div></div>
+        ${submitted.length > 1 ? `<div class="fee-meta" style="margin-top:6px">🏆 सबसे अच्छा स्कोर: <b>${best.score}/${best.max_score} (${Math.round(+best.percent || 0)}%)</b> • कुल ${submitted.length} attempts</div>
+        <details style="margin-top:4px"><summary class="muted" style="cursor:pointer; font-size:12.5px">📜 पुराने attempts देखें</summary>
+        ${submitted.map((a, i) => `<div class="fee-meta" style="display:flex; justify-content:space-between; gap:8px; padding:4px 0"><span>${i === 0 ? "Latest" : "Attempt " + (submitted.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span><b>${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)</b> <button type="button" class="light small" data-tresult="${a.id}:${t.id}">Result</button></span></div>`).join("")}</details>` : ""}
       </div>` : ""}
       <div class="fee-acts">
         ${isStaff() ? `
@@ -2398,7 +2402,7 @@ async function renderTests() {
   }
   $app.querySelectorAll("[data-tstart]").forEach(b => b.onclick = () => {
     const t = allTests.find(x => x.id === +b.dataset.tstart);
-    startTest(t, attemptsOf(t.id));
+    confirmStartTest(t, attemptsOf(t.id));
   });
   $app.querySelectorAll("[data-tresult]").forEach(b => b.onclick = () => {
     const [aid, tid] = b.dataset.tresult.split(":");
@@ -2607,6 +2611,80 @@ function shuffleForAttempt(qs, attemptId) {
 // also survive it (their timer would run ~69 days instead of expiring
 // instantly, which is what duration 0 did in old code: started_at + 0).
 function isUnlimitedTime(d) { return !d || d >= 10000; }
+
+/* v87 Phase 1: offline answer queue (localStorage). Har jawab pehle phone
+   me save hota hai, server sync background me; net wapas aate hi pending
+   jawab apne aap sync ho jate hain. Reload par local jawab restore hote hain. */
+function taQueueKey(attemptId) { return "ta_ans_" + attemptId; }
+function taQueueLoad(attemptId) {
+  try { return JSON.parse(localStorage.getItem(taQueueKey(attemptId)) || "{}") || {}; } catch (e) { return {}; }
+}
+function taQueueStore(attemptId, qid) {
+  if (!run) return;
+  try {
+    const q = taQueueLoad(attemptId);
+    q[qid] = { answer: run.answers.get(qid) ?? null, review: run.review.has(qid), pending: !(run.synced && run.synced.has(qid)), ts: Date.now() };
+    localStorage.setItem(taQueueKey(attemptId), JSON.stringify(q));
+  } catch (e) {}
+}
+function taQueueClear(attemptId) { try { localStorage.removeItem(taQueueKey(attemptId)); } catch (e) {} }
+async function taSyncPending() {
+  if (!run || !navigator.onLine) return;
+  const q = taQueueLoad(run.attempt.id);
+  const pending = Object.keys(q).filter(qid => q[qid] && q[qid].pending);
+  for (const qid of pending) { await saveAnswer(+qid); }
+}
+window.addEventListener("online", () => { taSyncPending(); });
+function taAttemptEndsAt(test, attempt) {
+  const durEnd = isUnlimitedTime(test.duration_minutes) ? null : new Date(attempt.started_at).getTime() + test.duration_minutes * 60000;
+  const schedEnd = test.ends_at ? new Date(test.ends_at).getTime() : null;
+  if (durEnd && schedEnd) return Math.min(durEnd, schedEnd);
+  return durEnd || schedEnd;
+}
+/* v87: start confirm screen — attempt/timer confirm ke BAAD hi shuru hota hai */
+function confirmStartTest(test, myAttempts) {
+  const submitted = (myAttempts || []).filter(a => a.status !== "in_progress");
+  const live = (myAttempts || []).find(a => a.status === "in_progress");
+  const expired = live && taAttemptEndsAt(test, live) && taAttemptEndsAt(test, live) <= Date.now();
+  const left = test.max_attempts ? Math.max(0, test.max_attempts - submitted.length) : null;
+  const ov = document.createElement("div");
+  ov.className = "pal-overlay";
+  ov.innerHTML = `<div class="pal-sheet">
+    <div class="pal-head"><b>📝 ${esc(test.title)}</b><button class="light small" id="csClose">✕</button></div>
+    <div class="drow"><span class="dl">Mode</span><span class="dv">${test.instant_feedback ? "⚡ Practice — उत्तर चुनते ही सही/गलत + व्याख्या, उत्तर बदल भी सकते हैं" : "🎓 Exam — सही उत्तर Submit के बाद दिखेंगे"}</span></div>
+    <div class="drow"><span class="dl">प्रश्न</span><span class="dv" id="csQCount">…</span></div>
+    <div class="drow"><span class="dl">कुल अंक</span><span class="dv">${test.total_marks}</span></div>
+    <div class="drow"><span class="dl">समय</span><span class="dv">${isUnlimitedTime(test.duration_minutes) ? "Unlimited" : test.duration_minutes + " मिनट"}</span></div>
+    <div class="drow"><span class="dl">Attempts</span><span class="dv">${test.max_attempts ? `${submitted.length}/${test.max_attempts} उपयोग हुए • ${left} बचे` : "Unlimited"}</span></div>
+    ${test.passing_percent != null ? `<div class="drow"><span class="dl">Pass</span><span class="dv">${test.passing_percent}%</span></div>` : ""}
+    ${+test.negative_marking ? `<div class="drow"><span class="dl">Negative marking</span><span class="dv">−${test.negative_marking} हर गलत उत्तर पर</span></div>` : ""}
+    ${expired ? `<p class="muted">⏰ आपका पिछला attempt समय खत्म होने से रुका था — शुरू करने पर वह पहले जमा (submit) हो जाएगा, फिर नया attempt मिलेगा।</p>`
+      : live ? `<p class="muted">▶ आपका attempt पहले से चल रहा है — वहीं से आगे बढ़ेंगे, timer वही रहेगा।</p>`
+      : `<p class="muted">Timer <b>शुरू करें</b> दबाने के बाद ही चलेगा। प्रश्न skip कर सकते हैं, review के लिए mark कर सकते हैं, और उत्तर बाद में बदल सकते हैं।</p>`}
+    <button class="gold" id="csGo" style="width:100%; margin-top:10px">${expired ? "पिछला जमा करके नया शुरू करें" : live ? "▶ Continue करें" : submitted.length ? "🔁 Retake शुरू करें" : "▶ शुरू करें"}</button>
+    <button class="light" id="csCancel" style="width:100%; margin-top:8px">रद्द करें</button>
+  </div>`;
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  ov.querySelector("#csClose").onclick = close;
+  ov.querySelector("#csCancel").onclick = close;
+  ov.onclick = (e) => { if (e.target === ov) close(); };
+  sb.from("test_questions").select("question_id", { count: "exact", head: true }).eq("test_id", test.id)
+    .then(({ count }) => { const el = ov.querySelector("#csQCount"); if (el) el.textContent = count != null ? count + " प्रश्न" : "—"; })
+    .catch(() => {});
+  ov.querySelector("#csGo").onclick = async () => {
+    close();
+    if (expired) {
+      toast("⏰ पिछला attempt जमा हो रहा है…");
+      const { error } = await sb.rpc("submit_attempt", { p_attempt_id: live.id });
+      if (error && !/already submitted/i.test(error.message || "")) { toast("पिछला attempt जमा नहीं हुआ: " + error.message, 4500); return; }
+      taQueueClear(live.id);
+      showResult(live.id, test);
+      return;
+    }
+    startTest(test, myAttempts);
+  };
+}
 let startingTest = false;
 async function startTest(test, myAttempts) {
   // Guard against double-taps creating duplicate in_progress attempts
@@ -2617,6 +2695,15 @@ async function startTest(test, myAttempts) {
   if (test.starts_at && Date.now() < new Date(test.starts_at).getTime()) { toast("⏳ Ye test " + new Date(test.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + " se shuru hoga"); return; }
   if (test.ends_at && Date.now() > new Date(test.ends_at).getTime()) { toast("⛔ Is test ka time khatm ho gaya"); return; }
   let attempt = (myAttempts || []).find(a => a.status === "in_progress");
+  if (attempt && taAttemptEndsAt(test, attempt) && taAttemptEndsAt(test, attempt) <= Date.now()) {
+    // v87: expired attempt student ko lock nahi karega — pehle use server
+    // par finalize karo (saved jawabon se), phir result dikhao.
+    const { error: exErr } = await sb.rpc("submit_attempt", { p_attempt_id: attempt.id });
+    if (exErr && !/already submitted/i.test(exErr.message || "")) return toast("पिछला attempt जमा नहीं हुआ: " + exErr.message, 4500);
+    taQueueClear(attempt.id);
+    showResult(attempt.id, test);
+    return;
+  }
   if (!attempt) {
     const doneCount = (myAttempts || []).filter(a => a.status !== "in_progress").length;
     if (test.max_attempts && doneCount >= test.max_attempts) return toast("All attempts for this test are used up");
@@ -2636,6 +2723,7 @@ async function startTest(test, myAttempts) {
     test, attempt, qs: shuffleForAttempt(qs || [], attempt.id), idx: 0, screen: "run", subjName,
     answers: new Map((saved || []).map(r => [r.question_id, r.answer])),
     review: new Set((saved || []).filter(r => r.marked_for_review).map(r => r.question_id)),
+    synced: new Set((saved || []).map(r => r.question_id)),
     feedback: new Map(),
     endsAt: (() => {
       const durEnd = isUnlimitedTime(test.duration_minutes) ? null : new Date(attempt.started_at).getTime() + test.duration_minutes * 60000;
@@ -2645,6 +2733,15 @@ async function startTest(test, myAttempts) {
     })(),
     timer: null,
   };
+  // v87: phone me save (offline) jawab restore karo — local copy server se nayi hai
+  const localQ = taQueueLoad(attempt.id);
+  Object.keys(localQ).forEach(qid => {
+    const row = localQ[qid]; if (!row) return;
+    if (row.answer === null || row.answer === undefined) run.answers.delete(+qid); else run.answers.set(+qid, row.answer);
+    if (row.review) run.review.add(+qid); else run.review.delete(+qid);
+    if (row.pending) run.synced.delete(+qid);
+  });
+  taSyncPending();
   if (test.instant_feedback) {
     const answeredMcq = run.qs.filter(x => (x.qtype === "mcq_single" || x.qtype === "true_false") && run.answers.has(x.question_id) && run.answers.get(x.question_id) !== null);
     await Promise.all(answeredMcq.map(async x => {
@@ -2676,8 +2773,9 @@ function tickTimer() {
   }
   if (left <= 0) finishTest(true);
 }
-async function saveAnswer(qid) {
+async function saveAnswer(qid, quiet) {
   if (!run) return null;
+  taQueueStore(run.attempt.id, qid);
   // v66: kamzor network par ek hi blip se save fail na ho — 3 baar retry
   // (backoff ke saath). Sirf teeno fail hone par hi error wapas do.
   let lastErr = null;
@@ -2690,11 +2788,13 @@ async function saveAnswer(qid) {
         marked_for_review: run.review.has(qid),
         answered_at: new Date().toISOString(),
       }, { onConflict: "attempt_id,question_id" });
-      if (!error) return null;
+      if (!error) { run.synced.add(qid); taQueueStore(run.attempt.id, qid); return null; }
       lastErr = error;
+      if (/locked after feedback/i.test(error.message || "")) break; // v87: migration pending — retry bekaar hai
     } catch (e) { lastErr = e; }
   }
-  toast("उत्तर save नहीं हुआ: " + (lastErr && lastErr.message ? lastErr.message : "network problem"));
+  if (!quiet && !/locked after feedback/i.test((lastErr && lastErr.message) || ""))
+    toast("उत्तर phone में save है, network आते ही sync होगा 📴");
   return lastErr;
 }
 // Submit se pehle local me maujood saare jawab dobara DB me save karo.
@@ -2707,12 +2807,13 @@ async function flushAllAnswers() {
   // Ab 6-6 parallel save hote hain (har ek me retry bhi hai), isliye
   // submit bahut tez aur bahut kam fail hoga.
   const qids = [...run.answers.keys()].filter(qid => {
+    if (run.synced && run.synced.has(qid)) return false; // pehle se server par hai — deadline par dobara save hi atakata tha
     const a = run.answers.get(qid);
     return a !== undefined && a !== null && a[0] !== undefined && a[0] !== null && String(a[0]).trim() !== "";
   });
   let firstErr = null;
   for (let i = 0; i < qids.length; i += 6) {
-    const results = await Promise.all(qids.slice(i, i + 6).map(qid => saveAnswer(qid)));
+    const results = await Promise.all(qids.slice(i, i + 6).map(qid => saveAnswer(qid, true)));
     for (const e of results) if (e && !firstErr) firstErr = e;
   }
   return firstErr;
@@ -2744,7 +2845,8 @@ function palGridHTML() {
     return `<button class="${cls}" data-pal="${i}">${i + 1}${run.review.has(q.question_id) ? `<span class="pal-dot"></span>` : ""}</button>`;
   }).join("")}</div>
   <div class="pal-legend">
-    <span><i class="lg ans"></i>उत्तर दिया</span>
+    <span><i class="lg ans"></i>उत्तर दिया (${run.qs.filter(qAnswered).length})</span>
+    <span><i class="lg"></i>छोड़े/बाकी (${run.qs.length - run.qs.filter(qAnswered).length})</span>
     <span><i class="lg mk"></i>चिह्नित</span>
     <span><i class="lg cur"></i>वर्तमान प्रश्न</span>
     <span><i class="lg"></i>बाकी</span>
@@ -2785,7 +2887,8 @@ async function confirmSubmit() {
   if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving & Submitting…"; }
   try {
     const saveErr = await flushAllAnswers();
-    if (saveErr) {
+    const pastDeadline = run.endsAt && Date.now() >= run.endsAt;
+    if (saveErr && !pastDeadline && !/locked after feedback/i.test(saveErr.message || "")) {
       toast("Submit roka gaya — jawab save nahi ho pa rahe: " + saveErr.message + ". Network check karke dobara Submit dabayein.", 4500);
       if (btn) { btn.disabled = false; btn.textContent = "Submit Test ✓"; }
       return;
@@ -2817,7 +2920,7 @@ function qBlockHTML(q, n) {
     let body;
     if (fb) {
       const rightKey = Array.isArray(fb.correct_answer) ? String(fb.correct_answer[0]) : null;
-      body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${String(o.key) === rightKey ? "right" : String(cur) === String(o.key) ? "wrong" : ""}" disabled><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>` + explHTML(fb);
+      body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${String(o.key) === rightKey ? "right" : String(cur) === String(o.key) ? "wrong" : ""}" data-optq="${q.question_id}" data-opt="${esc(o.key)}"><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>` + explHTML(fb);
     } else {
       body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${String(cur) === String(o.key) ? "sel" : ""}" data-optq="${q.question_id}" data-opt="${esc(o.key)}"><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>`;
     }
@@ -2840,7 +2943,7 @@ function matchRowHTML(q, n) {
   const opts = Array.isArray(q.options) ? q.options : [];
   return `<div class="qblock mrow" id="qq-${q.question_id}" data-n="${n}">
     <div class="mlabel"><span class="qno">${n}.</span> ${esc(matchLabel(q))}</div>
-    <select data-matchq="${q.question_id}" class="${fb ? (fb.is_correct ? "mok" : "mbad") : ""}" ${fb ? "disabled" : ""}>
+    <select data-matchq="${q.question_id}" class="${fb ? (fb.is_correct ? "mok" : "mbad") : ""}">
       <option value="">Choose</option>
       ${opts.map((o, oi) => `<option value="${esc(o.key)}" ${String(cur) === String(o.key) ? "selected" : ""}>(${"abcdefgh"[oi] || esc(String(o.key).toLowerCase())}) ${esc(o.text)}</option>`).join("")}
     </select>
@@ -2850,8 +2953,8 @@ function matchRowHTML(q, n) {
 function bindBlockEl(el, q) {
   if (!el) return;
   el.querySelectorAll("[data-optq]").forEach(b => b.onclick = () => onPickOption(q.question_id, b.dataset.opt));
-  el.querySelectorAll("[data-fillq]").forEach(inp => inp.onchange = () => onTextAnswer(q.question_id, inp.value));
-  el.querySelectorAll("[data-textq]").forEach(inp => inp.onchange = () => onTextAnswer(q.question_id, inp.value));
+  el.querySelectorAll("[data-fillq]").forEach(inp => { inp.onchange = () => onTextAnswer(q.question_id, inp.value); inp.oninput = () => { run.answers.set(q.question_id, [inp.value]); run.synced.delete(q.question_id); taQueueStore(run.attempt.id, q.question_id); }; });
+  el.querySelectorAll("[data-textq]").forEach(inp => { inp.onchange = () => onTextAnswer(q.question_id, inp.value); inp.oninput = () => { run.answers.set(q.question_id, [inp.value]); run.synced.delete(q.question_id); taQueueStore(run.attempt.id, q.question_id); }; });
   el.querySelectorAll("[data-matchq]").forEach(sel => sel.onchange = () => onPickOption(q.question_id, sel.value || null));
 }
 function refreshQBlock(q) {
@@ -2870,8 +2973,17 @@ async function onPickOption(qid, key) {
   if (!q) return;
   if (run.test.instant_feedback) {
     if (key === null) return;
-    if (run.answers.has(qid) && run.answers.get(qid) !== null) return; // first answer locks
+    // v87: practice me jawab badal sakte hain — pehla tap lock nahi hai.
     run.answers.set(qid, [key]);
+    run.synced.delete(qid);
+    const prevFb = run.feedback.get(qid);
+    if (prevFb && Array.isArray(prevFb.correct_answer)) {
+      prevFb.is_correct = String(prevFb.correct_answer[0]) === String(key);
+      taQueueStore(run.attempt.id, qid);
+      saveAnswer(qid, true);
+      refreshQBlock(q); updateRunMeta();
+      return;
+    }
     // v67: pehle turant selected dikhao, phir server se sahi/galat lao —
     // tap par ab network ka wait nahi.
     refreshQBlock(q);
@@ -2885,6 +2997,7 @@ async function onPickOption(qid, key) {
   }
   if (key === null || String((run.answers.get(qid) || [])[0]) === String(key)) run.answers.delete(qid);
   else run.answers.set(qid, [key]);
+  run.synced.delete(qid); taQueueStore(run.attempt.id, qid);
   // v66: normal test me option dabate hi UI turant badlo — save background
   // me hota rahega (flush at submit dobara save karta hai, isliye kuch
   // kho nahi sakta). Practice Mode me await rehta hai kyunki wahan
@@ -2897,7 +3010,8 @@ async function onTextAnswer(qid, value) {
   if (!run) return;
   const v = value ?? "";
   if (String(v).trim() === "") run.answers.delete(qid); else run.answers.set(qid, [v]);
-  saveAnswer(qid); // v66: background save — jawab local me safe hai, submit par flush dobara save karega
+  run.synced.delete(qid); taQueueStore(run.attempt.id, qid);
+  saveAnswer(qid, true); // v66: background save — jawab local me safe hai, submit par flush dobara save karega
   updateRunMeta();
 }
 function runHeadHTML() {
@@ -2926,7 +3040,7 @@ function renderRun() {
     ${runHeadHTML()}
     <div class="card qcard">
       <p class="muted run-hint">${test.instant_feedback
-        ? "⚡ <b>Practice Mode:</b> उत्तर चुनते ही ✅ सही / ❌ गलत + व्याख्या यहीं दिखेगी और वह उत्तर lock हो जाएगा। Fill-in और लिखित उत्तर लिखते ही save हो जाते हैं।"
+        ? "⚡ <b>Practice Mode:</b> उत्तर चुनते ही ✅ सही / ❌ गलत + व्याख्या यहीं दिखेगी — उत्तर बदल भी सकते हैं। Fill-in और लिखित उत्तर लिखते ही save हो जाते हैं।"
         : "उत्तर अपने आप save होते रहते हैं। ✅ सही / ❌ गलत और 💡 व्याख्या Submit करने के बाद परिणाम में दिखेगी।"}</p>
       ${block}
       <label class="checkrow markrow"><input type="checkbox" id="markRev" ${run.review.has(q.question_id) ? "checked" : ""}><span>Mark for Review</span></label>
@@ -2934,6 +3048,7 @@ function renderRun() {
     <div class="run-nav">
       <button class="light" id="qPrev" ${run.idx === 0 ? "disabled" : ""}>← Back</button>
       <button class="light" id="qPal">🔢 Question List</button>
+      ${last ? "" : `<button class="light" id="qSkip">⏭ Skip</button>`}
       ${last ? `<button class="gold" id="qReview">Review →</button>` : `<button class="gold" id="qNext">Next →</button>`}
     </div>
     <div class="pal-overlay hidden" id="palOverlay">
@@ -2946,12 +3061,15 @@ function renderRun() {
   bindBlockEl(document.getElementById("qq-" + q.question_id), q);
   document.getElementById("markRev").onchange = (e) => {
     if (e.target.checked) run.review.add(q.question_id); else run.review.delete(q.question_id);
-    saveAnswer(q.question_id); // v67: background save — tick turant lage
+    run.synced.delete(q.question_id); taQueueStore(run.attempt.id, q.question_id);
+    saveAnswer(q.question_id, true); // v67: background save — tick turant lage
   };
   const prev = document.getElementById("qPrev");
   if (prev) prev.onclick = () => goQ(run.idx - 1);
   const next = document.getElementById("qNext");
   if (next) next.onclick = () => goQ(run.idx + 1);
+  const skip = document.getElementById("qSkip");
+  if (skip) skip.onclick = () => goQ(run.idx + 1);
   const rev = document.getElementById("qReview");
   if (rev) rev.onclick = () => { flushCurrentInput(); run.screen = "review"; renderRun(); window.scrollTo({ top: 0 }); };
   const ov = document.getElementById("palOverlay");
@@ -2999,12 +3117,9 @@ async function finishTest(auto) {
   const { attempt, test } = run;
   clearInterval(run.timer);
   if (auto) {
-    const saveErr = await flushAllAnswers();
-    if (saveErr) {
-      toast("Submit roka gaya — jawab save nahi ho pa rahe: " + saveErr.message);
-      run.screen = "review"; renderRun();
-      return;
-    }
+    // v87: time khatm — re-save fail ho to bhi server par pehle se saved
+    // jawabon se finalize karo, submit kabhi atke nahi.
+    await flushAllAnswers();
   }
   // v66: submit RPC 3 baar retry karo. Kamzor network par pehli call
   // server par submit hone KE BAAD bhi timeout ho sakti hai — isliye
@@ -3031,6 +3146,7 @@ async function finishTest(auto) {
     return;
   }
   const attemptId = data.id;
+  taQueueClear(attempt.id);
   run = null;
   if (auto) toast("⏰ Time's up — the test was submitted automatically");
   showResult(attemptId, test);
@@ -3092,7 +3208,7 @@ async function showResult(attemptId, test) {
   const [attRes, revRes, attsRes, sjRes] = await Promise.all([
     sb.from("test_attempts").select("id,status,score,max_score,percent,passed,submitted_at,time_taken_seconds").eq("id", attemptId).single(),
     sb.rpc("get_attempt_review", { p_attempt_id: attemptId }),
-    (test && !isStaff()) ? sb.from("test_attempts").select("status").eq("test_id", test.id).eq("student_id", me.id).order("started_at", { ascending: false }) : Promise.resolve({ data: [] }),
+    (test && !isStaff()) ? sb.from("test_attempts").select("id,status,score,max_score,percent,passed,submitted_at,started_at").eq("test_id", test.id).eq("student_id", me.id).order("started_at", { ascending: false }) : Promise.resolve({ data: [] }),
     (test && test.subject_id) ? sb.from("subjects").select("name, name_hi").eq("id", test.subject_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const attempt = attRes.data;
@@ -3162,6 +3278,7 @@ async function showResult(attemptId, test) {
       <button type="button" class="wa-btn" id="resWaShare">📲 WhatsApp Report</button>
       ${canRestart ? `<button class="gold" id="resRestart">🔁 Retake (${test.max_attempts ? `${submittedCount}/${test.max_attempts} attempts used` : "Unlimited attempts"})</button>` : ""}
     </div>
+    ${(() => { const subs = myTestAttempts.filter(a => a.status !== "in_progress"); if (subs.length < 2) return ""; const bestA = subs.reduce((b, a) => (+a.percent || 0) > (+b.percent || 0) ? a : b); return `<div class="card"><h3 style="margin-top:0">🏆 सबसे अच्छा स्कोर: ${bestA.score}/${bestA.max_score} (${Math.round(+bestA.percent || 0)}%)</h3>${subs.map((a, i) => `<div class="drow"><span class="dl">${a.id === attemptId ? "यह attempt" : "Attempt " + (subs.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span class="dv">${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)${a.id === attemptId ? "" : ` <button type="button" class="light small" data-hist="${a.id}">Result</button>`}</span></div>`).join("")}</div>`; })()}
     ${error ? `<div class="card"><p>${/not released|still running/i.test(error.message || "") ? "\u0928\u0924\u0940\u091c\u093e \u0905\u092d\u0940 \u091c\u093e\u0930\u0940 \u0928\u0939\u0940\u0902 \u0939\u0941\u0906 \u2014 \u0925\u094b\u0921\u093c\u0940 \u0926\u0947\u0930 \u092c\u093e\u0926 \u0926\u0947\u0916\u0947\u0902\u0964" : "A detailed review is not available right now."} <span class="muted" style="font-size:12px">(${esc(error.message)})</span></p></div>`
     : `<div id="revBox"></div>`}
     <button class="light" id="resBack2" style="width:100%">← Back to Test List</button>`;
@@ -3190,7 +3307,8 @@ async function showResult(attemptId, test) {
     window._pendingTutorPrompt = `मेरे टेस्ट "${test ? test.title : "Test"}" (${resSubj || "General"}) में ये सवाल गलत हुए या छूट गए:\n${list}\n\nकृपया इन टॉपिक्स को आसान हिंदी में समझाओ, सही कॉन्सेप्ट बताओ और याद रखने की 1 आसान ट्रिक दो।`;
     tab = "tutor"; renderShell();
   };
-  if (canRestart) document.getElementById("resRestart").onclick = () => startTest(test, myTestAttempts);
+  $app.querySelectorAll("[data-hist]").forEach(b => b.onclick = () => showResult(+b.dataset.hist, test));
+  if (canRestart) document.getElementById("resRestart").onclick = () => confirmStartTest(test, myTestAttempts);
   if (!error) drawReview();
   window.scrollTo({ top: 0 });
 }
