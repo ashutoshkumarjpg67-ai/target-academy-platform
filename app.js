@@ -5198,6 +5198,8 @@ async function renderTutor() {
     ? `<div class="chatrow me"><div class="bubble me">${m.img ? `<img src="${m.img}" alt="Question photo" class="tut-msg-img">` : ""}<div class="tut-me-txt">${esc(m.text)}</div></div></div>`
     : `<div class="chatrow ai-row"><div class="tut-av">✨</div><div class="bubble ai"><div class="tut-bhead"><span>Target AI Tutor</span></div><div class="tut-body">${aiHTML(m.text)}</div><div class="tut-bfoot"><button type="button" class="tut-act" data-sayidx="${i}">🔊 Listen</button><button type="button" class="tut-act" data-copyidx="${i}">📋 Copy</button></div></div></div>`;
   $app.innerHTML = `
+  <div class="tut-wrap">
+    <div class="tut-scroll">
     <div class="card tut-hero">
       <div class="tut-top">
         <div class="tut-av-lg">✨</div>
@@ -5222,6 +5224,7 @@ async function renderTutor() {
       </div>
     </div>
     <div id="tutorMsgs" class="tut-msgs">${tutorChat.map((m, i) => bubble(m, i)).join("")}${tutorBusy ? `<div class="chatrow ai-row"><div class="tut-av">✨</div><div class="bubble ai tut-typing"><span class="tdot"></span><span class="tdot"></span><span class="tdot"></span></div></div>` : ""}</div>
+    </div>
     <form id="tutorForm" class="tut-composer">
       ${tutorPhoto ? `<div class="tut-photo"><img src="${tutorPhoto.url}" alt="Question photo"><span class="muted" style="flex:1">Photo attached — tap Ask, or write a line with it.</span><button type="button" class="light small" id="tutorPhotoX">✕ Remove</button></div>` : ""}
       <div class="tut-bar">
@@ -5231,8 +5234,9 @@ async function renderTutor() {
         <button type="submit" class="tut-send" ${tutorBusy ? "disabled" : ""}>➤</button>
       </div>
       <input type="file" id="tutorPhotoFile" accept="image/*" style="display:none">
-    </form>`;
-  if (tutorChat.length) requestAnimationFrame(() => { const rows = document.querySelectorAll("#tutorMsgs .chatrow"); const last = rows[rows.length - 1]; if (last) last.scrollIntoView({ behavior: "smooth", block: "end" }); });
+    </form>
+  </div>`;
+  if (tutorChat.length) requestAnimationFrame(() => { const sc = $app.querySelector(".tut-scroll"); if (sc) sc.scrollTop = sc.scrollHeight; });
   const send = async (text) => {
     const q = (text || "").trim();
     const photo = tutorPhoto;
@@ -5287,7 +5291,6 @@ async function renderTutor() {
     send(p);
     return;
   }
-  window.scrollTo(0, document.body.scrollHeight);
 }
 
 /* ---------------- Doubts ---------------- */

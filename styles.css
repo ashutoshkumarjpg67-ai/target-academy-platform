@@ -1006,6 +1006,11 @@ input[type="checkbox"],input[type="radio"]{
 .fee-plan-name{font-size:15px; font-weight:800; margin-bottom:6px}
 
 /* ---------- AI Tutor Chat UI (v73) ---------- */
+/* v105: proper chat column — hero+messages scroll inside .tut-scroll,
+   composer is a static flex child below it, so it can never overlap a message. */
+.tut-wrap{display:flex; flex-direction:column; height:calc(100dvh - 210px); min-height:420px}
+@media (min-width:900px){ .tut-wrap{height:calc(100dvh - 150px)} }
+.tut-scroll{flex:1; min-height:0; overflow-y:auto; padding-bottom:16px}
 .tut-hero{padding:18px}
 .tut-top{display:flex; align-items:center; gap:12px; margin-bottom:14px}
 .tut-av-lg{
@@ -1036,9 +1041,7 @@ input[type="checkbox"],input[type="radio"]{
   font-size:12.5px; font-weight:700; box-shadow:none;
 }
 .tut-pill:hover{background:var(--accent-soft); border-color:var(--accent); color:var(--accent)}
-.tut-msgs{display:flex; flex-direction:column; gap:12px; margin:4px 0 0; padding-bottom:calc(200px + env(safe-area-inset-bottom))} /* v104: composer is position:fixed above tabbar — reserve space so last message never hides behind it */
-.tut-msgs .chatrow:last-child{scroll-margin-bottom:calc(200px + env(safe-area-inset-bottom))}
-@media (min-width:900px){ .tut-msgs{padding-bottom:110px} .tut-msgs .chatrow:last-child{scroll-margin-bottom:110px} }
+.tut-msgs{display:flex; flex-direction:column; gap:12px; margin:4px 0 0; padding-bottom:16px}
 .chatrow{display:flex; align-items:flex-end; gap:9px}
 .chatrow.me{justify-content:flex-end}
 .tut-av{
@@ -1088,13 +1091,10 @@ input[type="checkbox"],input[type="radio"]{
 .tut-photo{display:flex; align-items:center; gap:10px; margin-bottom:9px; background:var(--goldsoft); border:1.5px dashed var(--gold); border-radius:12px; padding:8px}
 .tut-photo img{width:50px; height:50px; object-fit:cover; border-radius:9px}
 .tut-composer{
-  position:fixed; left:50%; transform:translateX(-50%);
-  width:min(960px, calc(100% - 28px));
-  bottom:calc(74px + env(safe-area-inset-bottom)); z-index:55; /* below tabbar (60) */
+  position:static; transform:none; width:auto; margin-top:10px; flex:0 0 auto;
   background:var(--card); border:1.5px solid var(--line-strong);
   border-radius:18px; padding:7px; box-shadow:var(--shadow);
 }
-@media (min-width:900px){ .tut-composer{bottom:16px} }
 .tut-bar{display:flex; align-items:center; gap:6px}
 .tut-bar input{flex:1; min-width:0; border:0; background:transparent; padding:8px; box-shadow:none}
 .tut-bar input:focus{box-shadow:none}
