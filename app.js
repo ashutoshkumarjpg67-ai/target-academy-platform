@@ -365,7 +365,7 @@ async function enablePush() {
   if (tab === "notif") renderNotifs();
 }
 /* ---------------- Splash (Phase 1, design photo 1) ---------------- */
-const hideSplash = () => { const s = document.getElementById("splash"); if (!s || s.classList.contains("gone")) return; s.classList.add("gone"); setTimeout(() => s.remove(), 550); };
+const hideSplash = () => { try { sessionStorage.setItem("ta_splashed", "1"); } catch (_) {} const s = document.getElementById("splash"); if (!s || s.classList.contains("gone")) return; s.classList.add("gone"); setTimeout(() => s.remove(), 550); };
 window.addEventListener("load", () => setTimeout(hideSplash, 500)); // v81: 1200 → 500, splash kam der dikhe
 setTimeout(hideSplash, 3400);
 
@@ -2163,7 +2163,7 @@ async function renderUsers() {
         `Your account has been created${clsN?.name ? ` and you have got admission in ${clsN.name}` : ""}. Here you will find Notes, Tests, Homework and Fees — everything in one place. Best wishes for your studies! 📚`);
       // v99: password card tab tak rahe jab tak admin khud band na kare —
       // pehle 4 second me gayab ho jata tha aur password kho jata tha.
-      done.innerHTML = `<div class="card" style="background:#e2f4ec; border-color:#bfe6d2; margin:10px 0">
+      done.innerHTML = `<div class="card card-ok" style="margin:10px 0">
         <b>✅ Student created!</b><br>Give these details to the student —<br>
         📧 Email: <b>${esc(email)}</b><br>🔑 Password: <b>${esc(pass)}</b><br>
         🔗 Link: ashutoshkumarjpg67-ai.github.io/target-academy-platform
@@ -3651,7 +3651,7 @@ async function previewTest(test) {
         <div class="t">Question ${i + 1}. Match the following — ${esc(matchLabel(q))}</div>
         <div class="s">${esc(q.qtype)} • ${q.marks} marks • Match layout</div>
         ${questionImageHTML(q.image_path)}
-        ${opts.map((o, oi) => `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; border:1.5px solid ${corr.includes(String(o.key)) ? "var(--green, #1a9e54)" : "#e3e8f2"}; background:${corr.includes(String(o.key)) ? "#e9f9f0" : "#fff"}"><b>(${"abcdefgh"[oi] || esc(String(o.key).toLowerCase())})</b> ${esc(o.text)} ${corr.includes(String(o.key)) ? "✅" : ""}</div>`).join("")}
+        ${opts.map((o, oi) => `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; border:1.5px solid ${corr.includes(String(o.key)) ? "var(--ok)" : "var(--line)"}; background:${corr.includes(String(o.key)) ? "var(--ok-soft)" : "var(--card)"}"><b>(${"abcdefgh"[oi] || esc(String(o.key).toLowerCase())})</b> ${esc(o.text)} ${corr.includes(String(o.key)) ? "✅" : ""}</div>`).join("")}
         ${q.explanation ? `<p class="muted" style="margin-top:8px">💡 ${esc(q.explanation)}</p>` : ""}
       </div>`;
       }
@@ -3659,8 +3659,8 @@ async function previewTest(test) {
         <div class="t">Question ${i + 1}. ${esc(q.question_text)}</div>
         <div class="s">${esc(q.qtype)} • ${q.marks} marks</div>
         ${questionImageHTML(q.image_path)}
-        ${opts.length ? opts.map(o => `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; border:1.5px solid ${corr.includes(String(o.key)) ? "var(--green, #1a9e54)" : "#e3e8f2"}; background:${corr.includes(String(o.key)) ? "#e9f9f0" : "#fff"}"><b>${esc(o.key)}.</b> ${esc(o.text)} ${corr.includes(String(o.key)) ? "✅" : ""}</div>`).join("")
-          : (corr.length ? `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:#e9f9f0; border:1.5px solid var(--green, #1a9e54)"><b>Answer:</b> ${esc(corr.join(", "))}</div>` : "")}
+        ${opts.length ? opts.map(o => `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; border:1.5px solid ${corr.includes(String(o.key)) ? "var(--ok)" : "var(--line)"}; background:${corr.includes(String(o.key)) ? "var(--ok-soft)" : "var(--card)"}"><b>${esc(o.key)}.</b> ${esc(o.text)} ${corr.includes(String(o.key)) ? "✅" : ""}</div>`).join("")
+          : (corr.length ? `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:var(--ok-soft); border:1.5px solid var(--ok)"><b>Answer:</b> ${esc(corr.join(", "))}</div>` : "")}
         ${q.explanation ? `<p class="muted" style="margin-top:8px">💡 ${esc(q.explanation)}</p>` : ""}
       </div>`;
     }).join("")}
@@ -6423,7 +6423,7 @@ async function renderStudio() {
   const clsName = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
   const fmtD = (iso) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   $app.innerHTML = `
-    ${studioPending ? `<div class="card" style="background:#fdf3d7"><b>⚠️ Ek bana hua material save nahi ho paya tha:</b> ${esc(studioPending.video_title || "YouTube Video")}<div class="row" style="margin-top:10px"><button class="gold small" id="vs_retry_save">Retry Save</button><button class="light small" id="vs_drop_pending">Discard</button></div></div>` : ""}
+    ${studioPending ? `<div class="card card-warn"><b>⚠️ Ek bana hua material save nahi ho paya tha:</b> ${esc(studioPending.video_title || "YouTube Video")}<div class="row" style="margin-top:10px"><button class="gold small" id="vs_retry_save">Retry Save</button><button class="light small" id="vs_drop_pending">Discard</button></div></div>` : ""}
     <div class="card"><h3>🎬 Video Studio — Notes & Questions from a Video</h3>
       ${isStaff()
         ? `<p class="muted" style="margin:0 0 6px">Paste a YouTube lesson link. The AI will watch the video and prepare chapter-wise notes, MCQs, short &amp; long questions and flashcards. Every MCQ answer is double-checked by a second AI pass — doubtful ones are flagged 🚩 for you to verify.</p>`

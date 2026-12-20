@@ -198,22 +198,30 @@ button{cursor:pointer}
 
 @media (max-width:699px){
   #topbar{
-    flex-direction:column; align-items:stretch;
-    padding:10px 14px; gap:0;
+    flex-direction:row; flex-wrap:nowrap; align-items:center;
+    padding:8px 12px; gap:8px;
   }
-  #topbar .brand{width:100%; padding-bottom:9px}
+  #topbar .brand{flex:1 1 auto; min-width:0; gap:9px}
+  #topbar .logo{width:36px; height:36px; border-radius:10px}
+  #topbar .brand-name{font-size:15px}
+  #topbar .brand-sub{font-size:11px}
   #topbar .top-actions{
-    width:100%; margin-left:0; padding-top:8px;
-    border-top:1px solid var(--line);
-    justify-content:flex-end; gap:8px;
+    width:auto; margin-left:auto; flex-shrink:0; gap:6px;
   }
   #topbar .top-actions button.util-pill{
-    flex:1 1 0; min-height:36px; padding:6px 8px; font-size:12px;
-  }
-  body.auth-mode #topbar .top-actions button.util-pill{
-    flex:0 0 auto; padding:6px 14px;
+    flex:0 0 auto; min-height:36px; padding:6px 10px; font-size:12px;
   }
 }
+@media (max-width:520px){
+  #topbar .top-actions button.util-pill{
+    width:38px; height:38px; min-height:38px; padding:0;
+  }
+  #topbar .top-actions button.util-pill .u-lb{display:none}
+}
+button:focus-visible,a:focus-visible,.option:focus-visible,.pw-subj-card:focus-visible,.pw-hub-item:focus-visible,.stile:focus-visible,.pal-btn:focus-visible{
+  outline:2.5px solid var(--accent); outline-offset:2px;
+}
+html.ta-no-splash #splash{display:none !important}
 
 /* ---------- Main Container & Page Head ---------- */
 #pagehead{
@@ -709,7 +717,7 @@ input[type="checkbox"],input[type="radio"]{
 .hub-tx,.stx{flex:1; min-width:0}
 .hub-t{display:block}
 .hub-d{display:block}
-.ph-back{flex:0 0 auto; width:38px; height:38px; border-radius:12px; font-size:24px; line-height:1; background:var(--surface,#fff); color:var(--ink); border:1px solid var(--line,#e5e7eb); cursor:pointer}
+.ph-back{flex:0 0 auto; width:38px; height:38px; border-radius:12px; font-size:24px; line-height:1; background:var(--card); color:var(--ink); border:1px solid var(--line-strong); cursor:pointer}
 .hubrow .arr,.menu-item .arr{margin-left:auto; font-size:19px; font-weight:700; color:var(--muted)}
 .item{
   padding:12px 0; border-bottom:1px solid var(--line);
@@ -777,8 +785,8 @@ input[type="checkbox"],input[type="radio"]{
 .lesson-video{position:relative; padding-top:56.25%; background:#000}
 .lesson-video iframe{position:absolute; inset:0; width:100%; height:100%; border:0}
 .note-body{white-space:pre-wrap; line-height:1.7; font-size:15px; margin-top:8px; color:var(--ink); overflow-wrap:anywhere}
-.sitem{flex-wrap:wrap; scroll-margin-top:78px} /* v100: note khulne par sticky topbar ke neeche title+Close dikhe */
-.sbody{flex:1 1 100%; width:100%; min-width:0; box-sizing:border-box; background:var(--surface-muted,#f8fafc); border:1px solid var(--line,#e5e7eb); border-radius:12px; padding:12px 14px}
+.sitem{flex-wrap:wrap; scroll-margin-top:72px} /* v100: note khulne par sticky topbar ke neeche title+Close dikhe */
+.sbody{flex:1 1 100%; width:100%; min-width:0; box-sizing:border-box; background:var(--card2); border:1px solid var(--line); border-radius:12px; padding:12px 14px; color:var(--ink)}
 .sbody .sbody-close{display:block; margin:0 0 8px auto}
 .subj-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:10px}
 .subj{
@@ -932,6 +940,7 @@ input[type="checkbox"],input[type="radio"]{
 /* Result Ring & Details */
 .rev-stats{grid-template-columns:repeat(4,1fr)}
 .rev-stats .stat .n{font-size:18px}
+@media (max-width:520px){ .rev-stats{grid-template-columns:repeat(2,minmax(0,1fr))} }
 .trophy-c{width:62px; height:62px; border-radius:50%; background:var(--ok-soft); display:grid; place-items:center; font-size:30px; flex:0 0 auto}
 .trophy-c.fail{background:var(--goldsoft)}
 .ring-wrap{display:flex; align-items:center; justify-content:center; margin:10px 0}
@@ -1008,7 +1017,7 @@ input[type="checkbox"],input[type="radio"]{
 /* ---------- AI Tutor Chat UI (v73) ---------- */
 /* v105: proper chat column — hero+messages scroll inside .tut-scroll,
    composer is a static flex child below it, so it can never overlap a message. */
-.tut-wrap{display:flex; flex-direction:column; height:calc(100dvh - 210px); min-height:420px}
+.tut-wrap{display:flex; flex-direction:column; height:calc(100dvh - 156px); min-height:420px}
 @media (min-width:900px){ .tut-wrap{height:calc(100dvh - 150px)} }
 .tut-scroll{flex:1; min-height:0; overflow-y:auto; padding-bottom:16px}
 .tut-hero{padding:18px}
@@ -1111,6 +1120,7 @@ input[type="checkbox"],input[type="radio"]{
 .optrow{padding:8px 11px; border:1px solid var(--line); border-radius:10px; margin:5px 0; font-size:14px; background:var(--card2)}
 .opt-right{border-color:var(--ok); background:var(--ok-soft); font-weight:700}
 .studio-stage{margin-top:10px; padding:10px 12px; border-radius:11px; background:var(--goldsoft); color:#78350f; font-weight:700}
+[data-theme="dark"] .studio-stage,[data-theme="dark"] .flash-back{color:#fde68a}
 .flash-grid{display:grid; grid-template-columns:1fr 1fr; gap:12px}
 @media (max-width:560px){ .flash-grid{grid-template-columns:1fr} }
 .flash{perspective:900px; height:180px; cursor:pointer}
@@ -1156,7 +1166,7 @@ input[type="checkbox"],input[type="radio"]{
   background:#991b1b; color:#fff; padding:8px 15px; border-radius:999px;
   font-size:12.5px; font-weight:700; box-shadow:var(--shadow); max-width:92vw;
 }
-@media (max-width:699px){ .offline-bar{top:114px} }
+@media (max-width:699px){ .offline-bar{top:64px} .testbar{top:62px} }
 .offline-snap-note{
   background:var(--goldsoft); color:#78350f; border:1px solid rgba(245,158,11,.4);
   border-radius:13px; padding:10px 14px; margin-bottom:12px; font-size:13px; font-weight:700;
@@ -1222,3 +1232,24 @@ input[type="checkbox"],input[type="radio"]{
 .q-img-wrap{margin:10px 0}
 .q-img{display:block; max-width:100%; max-height:280px; width:auto; height:auto; object-fit:contain; border-radius:10px; border:1px solid var(--line,#e3e8f2); background:var(--card,#fff); cursor:zoom-in}
 @media (max-width:600px){.q-img{max-height:220px}}
+.card-ok{background:var(--ok-soft); border-color:rgba(5,150,105,.35); color:var(--ink)}
+.card-warn{background:var(--goldsoft); border-color:rgba(245,158,11,.4); color:var(--ink)}
+
+/* v109 EdTech Design System Polish */
+#sidenav button.active{position:relative}
+#sidenav button.active::before{content:""; position:absolute; left:0; top:8px; bottom:8px; width:3.5px; border-radius:0 4px 4px 0; background:var(--accent)}
+#tabbar button{position:relative}
+#tabbar button.active::before{content:""; position:absolute; top:0; left:24%; right:24%; height:3px; border-radius:0 0 4px 4px; background:var(--accent)}
+.auth-card{border-radius:var(--r-xl); box-shadow:var(--shadow)}
+.sv,.stat .n,.due-big,.fee-amts{font-variant-numeric:tabular-nums}
+.option{min-height:48px}
+@media (hover:hover){
+  .pw-subj-card:hover,.pw-hub-item:hover,.stile:hover,.fee-card:hover,.test-card:hover{
+    transform:translateY(-1px);
+    box-shadow:var(--shadow);
+  }
+}
+[data-theme="dark"] .pw-hub-ic,[data-theme="dark"] .stile .si2,[data-theme="dark"] .qa .qi,[data-theme="dark"] .stat .si,[data-theme="dark"] .fic,[data-theme="dark"] .hic,[data-theme="dark"] .ai{
+  filter:saturate(.85) brightness(.88);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);
+}
