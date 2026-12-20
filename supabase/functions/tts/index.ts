@@ -3,15 +3,29 @@
 // Body: { text: string, voice?: string } -> { audio: <base64 PCM16 mono>, sampleRate: 24000 }
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const cors = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+const ALLOWED_ORIGINS = new Set([
+  "https://ashutoshkumarjpg67-ai.github.io",
+  "http://localhost:3000",
+  "http://localhost:5173",
+  "http://localhost:8000",
+  "http://127.0.0.1:8000",
+]);
+const corsFor = (req: Request) => {
+  const origin = req.headers.get("Origin") || "";
+  return {
+    "Access-Control-Allow-Origin": ALLOWED_ORIGINS.has(origin) ? origin : "https://ashutoshkumarjpg67-ai.github.io",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
 };
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 const VOICES = ["Kore", "Puck", "Charon", "Aoede", "Leda", "Zephyr", "Fenrir"];
 
 Deno.serve(async (req) => {
+  const cors = corsFor(req);
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     const authHeader = req.headers.get("Authorization") || "";
@@ -35,10 +49,11 @@ Deno.serve(async (req) => {
 
     const tryModel = async (model: string) => {
       const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          signal: AbortSignal.timeout(25_000),
           body: JSON.stringify({
             contents: [{ parts: [{ text: "Say in a warm, clear, friendly teacher's voice: " + clean }] }],
             generationConfig: {
@@ -61,6 +76,7 @@ Deno.serve(async (req) => {
     }
     return json({ error: "TTS model unavailable" }, 502);
   } catch (e) {
-    return json({ error: String(e) }, 500);
+    console.error("[tts] error:", e);
+    return json({ error: "Internal server error" }, 500);
   }
 });

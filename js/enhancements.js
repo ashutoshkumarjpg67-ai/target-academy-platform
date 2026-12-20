@@ -199,11 +199,24 @@ export function watchSnapshots(root, getCtx) {
 
 /* ---------- v75: Realtime notifications ---------- */
 let _rt = null;
-export function subscribeRealtime(sb, userId, onNotice) {
-  if (_rt || !userId) return;
+let _rtUser = null;
+export function unsubscribeRealtime(sb) {
+  if (!_rt) return;
   try {
+    if (sb && typeof sb.removeChannel === "function") sb.removeChannel(_rt);
+    else if (typeof _rt.unsubscribe === "function") _rt.unsubscribe();
+  } catch (_) {}
+  _rt = null;
+  _rtUser = null;
+}
+export function subscribeRealtime(sb, userId, onNotice) {
+  if (!userId) return;
+  if (_rt && _rtUser === userId) return;
+  if (_rt) unsubscribeRealtime(sb);
+  try {
+    _rtUser = userId;
     _rt = sb.channel("ta-notif-" + userId)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications", filter: "user_id=eq." + userId }, (p) => { try { onNotice(p.new); } catch (_) {} })
       .subscribe();
-  } catch (_) { _rt = null; }
+  } catch (_) { _rt = null; _rtUser = null; }
 }

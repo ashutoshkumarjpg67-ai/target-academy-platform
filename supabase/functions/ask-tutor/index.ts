@@ -10,15 +10,63 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash"];
-const cors = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"];
+const ALLOWED_ORIGINS = new Set([
+  "https://ashutoshkumarjpg67-ai.github.io",
+  "http://localhost:3000",
+  "http://localhost:5173",
+  "http://localhost:8000",
+  "http://127.0.0.1:8000",
+]);
+const corsFor = (req: Request) => {
+  const origin = req.headers.get("Origin") || "";
+  return {
+    "Access-Control-Allow-Origin": ALLOWED_ORIGINS.has(origin) ? origin : "https://ashutoshkumarjpg67-ai.github.io",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
 };
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+let cachedModels: string[] | null = null;
+let cachedAt = 0;
+const MODEL_CACHE_TTL_MS = 10 * 60_000;
+
+async function discoverStableFlashModels(key: string): Promise<string[]> {
+  if (cachedModels && Date.now() - cachedAt < MODEL_CACHE_TTL_MS) return cachedModels;
+  try {
+    const lr = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+      headers: { "x-goog-api-key": key },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (lr.ok) {
+      const lj = await lr.json();
+      const found = (lj.models || [])
+        .filter((m: { supportedGenerationMethods?: string[] }) =>
+          (m.supportedGenerationMethods || []).includes("generateContent"))
+        .map((m: { name?: string }) => (m.name || "").replace("models/", ""))
+        .filter((n: string) =>
+          n.includes("flash") &&
+          !n.includes("image") && !n.includes("tts") && !n.includes("audio") && !n.includes("embedding") &&
+          !n.includes("preview") && !n.includes("omni") && !n.includes("exp") && !n.includes("thinking"))
+        .sort()
+        .reverse();
+      if (found.length) {
+        const merged = [...GEMINI_MODELS.filter((m) => found.includes(m)), ...found];
+        cachedModels = [...new Set(merged)].slice(0, 5);
+        cachedAt = Date.now();
+        return cachedModels;
+      }
+    }
+  } catch (_) { /* fall back to the static list */ }
+  return GEMINI_MODELS;
+}
 
 Deno.serve(async (req) => {
+  const cors = corsFor(req);
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     const authHeader = req.headers.get("Authorization") || "";
@@ -74,42 +122,37 @@ Deno.serve(async (req) => {
 
     let answer = "";
     const errs: string[] = [];
-    // Discover which models this API key can actually use right now, so a
-    // retired model name never breaks the feature again.
-    let models = GEMINI_MODELS;
-    try {
-      const lr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${key}`);
-      if (lr.ok) {
-        const lj = await lr.json();
-        const found = (lj.models || [])
-          .filter((m: { supportedGenerationMethods?: string[] }) => (m.supportedGenerationMethods || []).includes("generateContent"))
-          .map((m: { name?: string }) => (m.name || "").replace("models/", ""))
-          .filter((n: string) => n.includes("flash") && !n.includes("image") && !n.includes("tts") && !n.includes("audio") && !n.includes("embedding"))
-          .sort().reverse();
-        if (found.length) models = found.slice(0, 5);
-      }
-    } catch (_) { /* fall back to the static list */ }
+    const models = await discoverStableFlashModels(key);
     for (const model of models) {
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts }],
-            generationConfig: { temperature: 0.4, maxOutputTokens: 900 },
-          }),
-        },
-      );
-      if (!resp.ok) { errs.push(model + " -> HTTP " + resp.status); await resp.text(); continue; }
-      const data = await resp.json();
-      answer = (data?.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || "").join("").trim();
-      if (answer) break;
-      errs.push(model + " -> empty answer");
+      try {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+            signal: AbortSignal.timeout(25_000),
+            body: JSON.stringify({
+              contents: [{ parts }],
+              generationConfig: { temperature: 0.4, maxOutputTokens: 900 },
+            }),
+          },
+        );
+        if (!resp.ok) { errs.push(model + " -> HTTP " + resp.status); await resp.text(); continue; }
+        const data = await resp.json();
+        answer = (data?.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || "").join("").trim();
+        if (answer) break;
+        errs.push(model + " -> empty answer");
+      } catch (err) {
+        errs.push(model + " -> " + (err instanceof Error ? err.name : "error"));
+      }
     }
-    if (!answer) return json({ error: "AI error: " + errs.join(" | ") }, 502);
+    if (!answer) {
+      console.error("[ask-tutor] all models failed:", errs.join(" | "));
+      return json({ error: "AI service is temporarily unavailable. Please try again." }, 502);
+    }
     return json({ answer });
   } catch (e) {
-    return json({ error: String(e) }, 500);
+    console.error("[ask-tutor] error:", e);
+    return json({ error: "Internal server error" }, 500);
   }
 });

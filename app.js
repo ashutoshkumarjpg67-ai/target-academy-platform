@@ -1,9 +1,9 @@
 import { createClient } from "./vendor/supabase-2.89.0.js"; // v93: local pinned bundle (SW precache) — CDN round-trip gaya
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=16";
-import { downloadCSV } from "./js/csv.js?v=1";
+import { downloadCSV } from "./js/csv.js?v=2";
 import { fmtKB, compressImageFile, enhanceFilePicker } from "./js/media.js?v=1";
 import { applyBrandLogo } from "./js/branding.js?v=1";
-import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, shareWhatsAppReport, cloudTTS, loadSnapshot, watchSnapshots, subscribeRealtime } from "./js/enhancements.js?v=3";
+import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, shareWhatsAppReport, cloudTTS, loadSnapshot, watchSnapshots, clearSnapshots, subscribeRealtime, unsubscribeRealtime } from "./js/enhancements.js?v=4";
 import { aiHTML } from "./js/ai-format.js?v=1";
 
 /* Photo upload prep (kept here: uses toast). Compression itself lives in js/media.js. */
@@ -510,6 +510,7 @@ async function boot() {
   renderShell();
 }
 async function taLogoutCleanup() {
+  try { unsubscribeRealtime(sb); clearSnapshots(); } catch (_) {}
   try { taCache.clear(); pickerCache.clear(); testsDataCache = null; notifDataCache = null; liveDataCache = null; hwDataCache = null; doubtsDataCache = null; studyDataCache = null; } catch (_) {}
   try { tutorChat = []; tutorWeak = []; tutorWeakLoaded = false; tutorPhoto = null; hwSubmitId = null; hwOpenId = null; hwFilterStatus = "all"; feesTab = "monthly"; attMonth = null; attMarks = {}; attSaved = {}; annFilter = "सभी"; doubtTab = "open"; doubtDraft = ""; hwDrafts = {}; tutorDraft = ""; Object.keys(gradingTyped).forEach(k => delete gradingTyped[k]); } catch (_) {}
   try { Object.keys(localStorage).filter(k => k.startsWith("ta_ans_") || k.startsWith("ta_lastq_") || k.startsWith("ta_snap_")).forEach(k => localStorage.removeItem(k)); } catch (_) {}
@@ -4943,6 +4944,7 @@ sb.auth.onAuthStateChange((event) => {
       if (error) { err.textContent = error.message; return; }
       toast("🔑 पासवर्ड बदल गया — अब लॉगिन करें");
       try { history.replaceState({}, "", location.pathname); } catch (_) {}
+      await taLogoutCleanup();
       await sb.auth.signOut(); renderAuth("login");
     };
     return;
