@@ -497,13 +497,14 @@ Deno.serve(async (req) => {
         main = await geminiVideoJson(key, models, videoId, videoPrompt, 32768, deadline);
         keyUsed = key;
       } catch (e) {
-        const dbg = ` [dbg: transcript_chars=${transcript.length}]`;
-        if (!key2 || deadline - Date.now() < 45_000) throw new Error(String(e) + dbg);
+        console.error("[video-study] primary video pass failed, transcript_chars=", transcript.length, e);
+        if (!key2 || deadline - Date.now() < 45_000) throw e;
         try {
           main = await geminiVideoJson(key2, models, videoId, videoPrompt, 32768, deadline);
           keyUsed = key2;
         } catch (e2) {
-          throw new Error(String(e2) + dbg);
+          console.error("[video-study] backup key video pass failed, transcript_chars=", transcript.length, e2);
+          throw e2;
         }
       }
       routeUsed = "video";
