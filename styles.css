@@ -1407,3 +1407,33 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent); box-shadow:0
 .ta-right{text-align:right}
 .card-ok{background:var(--ok-soft); border-color:rgba(5,150,105,.32); color:var(--ink)}
 .card-warn{background:var(--goldsoft); border-color:rgba(245,158,11,.38); color:var(--ink)}
+.mt-0{margin-top:0}
+.mt-4{margin-top:4px}
+.mb-4{margin-bottom:4px}
+.mb-8{margin-bottom:8px}
+.mb-12{margin-bottom:12px}
+.mb-14{margin-bottom:14px}
+.my-6{margin:6px 0}
+.txt-xs{font-size:12px}
+.fw-700{font-weight:700}
+.ta-center{text-align:center}
+
+/* v111 Empty States & Responsive Tables */
+.empty-state{
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  text-align:center; padding:26px 18px; border-radius:14px;
+  background:var(--card2); border:1px dashed var(--line-strong);
+  margin:6px 0;
+}
+.empty-state .es-ic{
+  width:46px; height:46px; border-radius:14px;
+  display:grid; place-items:center; font-size:22px;
+  background:var(--card); border:1px solid var(--line); margin-bottom:10px;
+}
+.empty-state .es-t{font-size:14.5px; font-weight:700; color:var(--ink)}
+.empty-state .es-s{font-size:12.5px; color:var(--muted); margin-top:4px; max-width:360px; line-height:1.5}
+.table-wrap{width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; border-radius:12px; border:1px solid var(--line)}
+.table-wrap table{width:100%; border-collapse:collapse; font-size:13.5px; min-width:460px}
+.table-wrap th,.table-wrap td{padding:9px 11px; text-align:left; border-bottom:1px solid var(--line)}
+.table-wrap th{background:var(--card2); font-weight:700; color:var(--ink2); font-size:12.5px; white-space:nowrap}
+.table-wrap tr:last-child td{border-bottom:0}

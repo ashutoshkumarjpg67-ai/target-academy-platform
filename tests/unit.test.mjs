@@ -1,0 +1,130 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { buildCSV } from "../js/csv.js";
+import {
+  esc,
+  istToday,
+  safeLink,
+  plural,
+  periodLabel,
+  qtypeLabel,
+  correctLabel,
+  firstErr,
+  friendlyErr,
+  normBlankAnswer,
+  checkFillBlank,
+  sortOptions,
+  questionImageURL,
+  emptyStateHTML,
+} from "../js/core.js";
+import { aiHTML, aiMath } from "../js/ai-format.js";
+import { subscribeRealtime, unsubscribeRealtime } from "../js/enhancements.js";
+
+test("CSV export neutralizes formula injection while preserving valid numbers", () => {
+  const csv = buildCSV(
+    ["Name", "Amount", "Formula"],
+    [
+      ["=CMD|' /C calc'!A0", -42.5, "@SUM(1,2)"],
+      ["+1+1", 100, "-2+3"],
+      ["Normal, \"Quoted\"", 0, "\t=HYPERLINK(\"http://evil\")"],
+    ],
+  );
+  assert.ok(csv.startsWith("\uFEFF"), "Must include UTF-8 BOM for Excel Hindi support");
+  const lines = csv.slice(1).split("\r\n");
+  assert.equal(lines[0], "Name,Amount,Formula");
+  assert.equal(lines[1], "'=CMD|' /C calc'!A0,-42.5,\"'@SUM(1,2)\"");
+  assert.equal(lines[2], "'+1+1,100,'-2+3");
+  assert.ok(lines[3].startsWith('"Normal, ""Quoted""",0,'));
+  assert.ok(lines[3].includes("'\t=HYPERLINK"));
+});
+
+test("esc() and safeLink() prevent HTML injection and dangerous URL schemes", () => {
+  assert.equal(esc('<script>alert("x")</script>'), "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;");
+  assert.equal(safeLink("https://example.com/notes.pdf"), "https://example.com/notes.pdf");
+  assert.equal(safeLink("http://localhost:8000"), "http://localhost:8000");
+  assert.equal(safeLink("javascript:alert(1)"), "");
+  assert.equal(safeLink("data:text/html,<script>alert(1)</script>"), "");
+  assert.equal(safeLink("file:///etc/passwd"), "");
+});
+
+test("questionImageURL resolves safe storage paths and blocks XSS schemes & traversal", () => {
+  const base = "https://demo.supabase.co";
+  assert.equal(
+    questionImageURL("q/diagram 1.png", base),
+    "https://demo.supabase.co/storage/v1/object/public/images/q/diagram%201.png",
+  );
+  assert.equal(
+    questionImageURL("/images/bio/cell.webp", base),
+    "https://demo.supabase.co/storage/v1/object/public/images/bio/cell.webp",
+  );
+  assert.equal(questionImageURL("https://cdn.example.com/a.png", base), "https://cdn.example.com/a.png");
+  assert.equal(questionImageURL("javascript:alert(1)", base), "");
+  assert.equal(questionImageURL("data:image/svg+xml,<svg/>", base), "");
+  assert.equal(questionImageURL("vbscript:msgbox(1)", base), "");
+  assert.equal(questionImageURL("../secret.png", base), "");
+  assert.equal(questionImageURL("", base), "");
+});
+
+test("fill_blank normalization matches server whitespace and case rules", () => {
+  assert.equal(normBlankAnswer("  New   Delhi  "), "new delhi");
+  assert.equal(normBlankAnswer(["  प्रकाश   संश्लेषण "]), "प्रकाश संश्लेषण");
+  assert.equal(checkFillBlank("  new   DELHI ", ["New Delhi"]), true);
+  assert.equal(checkFillBlank("   ", ["New Delhi"]), false);
+  assert.equal(checkFillBlank("H2O", ["H2O", "Water"]), true);
+  assert.equal(checkFillBlank("CO2", ["H2O", "Water"]), false);
+});
+
+test("sortOptions orders A, B, C, D deterministically without mutating input", () => {
+  const input = [{ key: "D" }, { key: "B" }, { key: "A" }, { key: "C" }];
+  const sorted = sortOptions(input);
+  assert.deepEqual(sorted.map((o) => o.key), ["A", "B", "C", "D"]);
+  assert.deepEqual(input.map((o) => o.key), ["D", "B", "A", "C"]);
+});
+
+test("friendlyErr translates raw Postgres & network errors into clean Hindi", () => {
+  assert.match(friendlyErr({ message: "new row violates row-level security policy" }), /अनुमति/);
+  assert.match(friendlyErr({ message: "duplicate key value violates unique constraint" }), /पहले से मौजूद/);
+  assert.match(friendlyErr({ message: "Failed to fetch" }), /इंटरनेट/);
+  assert.match(friendlyErr({ message: "violates check constraint" }), /मान सही नहीं/);
+});
+
+test("core formatting helpers (istToday, plural, periodLabel, qtypeLabel, correctLabel, firstErr, emptyStateHTML)", () => {
+  assert.equal(istToday(Date.UTC(2026, 11, 20, 20, 0, 0)), "2026-12-21");
+  assert.equal(plural(1, "test", "tests"), "1 test");
+  assert.equal(plural(3, "test", "tests"), "3 tests");
+  assert.equal(periodLabel("Dec2026"), "Dec 2026");
+  assert.equal(qtypeLabel("fill_blank"), "Fill in the blank");
+  assert.equal(correctLabel({ qtype: "true_false", correct_answer: ["true"] }), "True");
+  assert.deepEqual(firstErr({ error: null }, { error: { message: "boom" } }), { message: "boom" });
+  const es = emptyStateHTML("📭", "कोई डेटा नहीं", "<script>x</script>");
+  assert.ok(es.includes('class="empty-state"'));
+  assert.ok(es.includes("&lt;script&gt;x&lt;/script&gt;"));
+});
+
+test("aiHTML formats math/markdown safely and escapes raw HTML tags", () => {
+  assert.equal(aiMath("H_{2}O + CO_2 \\rightarrow H^+ + OH^-"), "H<sub>2</sub>O + CO<sub>2</sub> → H<sup>+</sup> + OH<sup>-</sup>");
+  assert.equal(aiMath("snake_case"), "snake_case");
+  const html = aiHTML("## नियम\n• **बल** = m \\times a\n<script>alert(1)</script>");
+  assert.ok(html.includes('<div class="ai-h">नियम</div>'));
+  assert.ok(html.includes("<b>बल</b>"));
+  assert.ok(html.includes("×"));
+  assert.ok(!html.includes("<script>"));
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+});
+
+test("unsubscribeRealtime cleans up active Supabase channel without throwing", () => {
+  let removed = 0;
+  const fakeChannel = {
+    on() { return this; },
+    subscribe() { return this; },
+  };
+  const fakeSb = {
+    channel() { return fakeChannel; },
+    removeChannel(ch) { if (ch === fakeChannel) removed++; },
+  };
+  subscribeRealtime(fakeSb, "user-1", () => {});
+  unsubscribeRealtime(fakeSb);
+  unsubscribeRealtime(fakeSb); // idempotent second call
+  assert.equal(removed, 1);
+});
