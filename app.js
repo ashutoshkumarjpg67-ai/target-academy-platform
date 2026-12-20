@@ -3440,7 +3440,7 @@ async function renderGrading() {
   $app.innerHTML = `
     <div class="card">
       <h3 style="margin-top:0">✏️ Grading • जाँच — ${gradingFilter === "pending" ? "Pending" : "Graded"}</h3>
-      <p class="muted">MCQ-multi, short और descriptive जवाब यहाँ जाँचे जाते हैं। Marks देने के बाद छात्र का total अपने आप update हो जाएगा।</p>
+      <p class="muted">Short और descriptive जवाब यहाँ Pending में जाँचे जाते हैं। MCQ-multi अपने-आप auto-score होकर Graded टैब में दिखते हैं (जहाँ आप चाहें तो आंशिक अंक दे सकते हैं)। Marks देने के बाद छात्र का total अपने आप update हो जाएगा।</p>
       <div class="mtabs">
         <button class="chip ${gradingFilter === "pending" ? "on" : ""}" data-gf="pending">⏳ Pending</button>
         <button class="chip ${gradingFilter === "graded" ? "on" : ""}" data-gf="graded">✅ Graded</button>
@@ -3462,8 +3462,8 @@ async function renderGrading() {
         <button class="light small" data-gr-zero="${i}">❌ 0 marks</button>
         <button class="gold small" data-gr-save="${i}" ${r.is_correct === null && !(gradingTyped[r.attempt_id + ":" + r.question_id] ?? "") ? "disabled" : ""}>💾 Save marks</button>
       </div>
-      <p class="muted" style="margin:8px 0 0">पूरे marks = सही ✅, कम marks = आंशिक (result में Wrong दिखेगा पर marks total में जुड़ जाएँगे)।</p>
-    </div>`).join("") : `<div class="card"><p class="muted">${gradingFilter === "pending" ? "कोई pending जवाब नहीं है — जब कोई छात्र MCQ-multi, short या descriptive जवाब देगा, तो वो यहाँ दिखेगा।" : "अभी कोई graded जवाब नहीं है।"}</p></div>`}`;
+      <p class="muted" style="margin:8px 0 0">पूरे marks = सही ✅, आंशिक marks = Partial 🟡 (कुल अंकों में जुड़ेंगे), 0 marks = गलत ❌।</p>
+    </div>`).join("") : `<div class="card"><p class="muted">${gradingFilter === "pending" ? "कोई pending लिखित जवाब नहीं है — जब कोई छात्र short या descriptive जवाब देगा, तो वह यहाँ दिखेगा।" : "अभी कोई graded जवाब नहीं है।"}</p></div>`}`;
   $app.querySelectorAll("[data-gf]").forEach(b => b.onclick = () => { gradingFilter = b.dataset.gf; renderGrading(); });
   list.forEach((r, i) => {
     const inp = document.getElementById(`gr-marks-${i}`);
@@ -4297,15 +4297,19 @@ async function finishTest(auto) {
 }
 
 /* ----- Result + review ----- */
+function reviewIsPartial(r) {
+  return r.is_correct === false && Number(r.marks_awarded) > 0;
+}
 function reviewRowHTML(r) {
   const mineArr = (Array.isArray(r.my_answer) ? r.my_answer : []).filter(v => v !== null && v !== undefined && String(v).trim() !== "").map(String);
   const rightArr = (Array.isArray(r.correct_answer) ? r.correct_answer : []).map(String);
   const mine = mineArr[0] ?? null, right = rightArr[0] ?? null;
   const opts = Array.isArray(r.options) ? r.options : [];
+  const partial = reviewIsPartial(r);
   return `<div style="padding:14px 0; border-bottom:1px solid var(--line)">
     <div style="font-weight:700">Q${r._i + 1}. ${esc(r.question_text)}</div>
     <div style="margin-top:6px">
-      ${!mineArr.length ? `<span class="pill">Not Attempted</span>` : r.is_correct === null ? `<span class="pill gold">Teacher Will Check</span>` : r.is_correct ? `<span class="pill green">✅ Correct • +${r.marks_awarded} marks</span>` : `<span class="pill red">❌ Wrong • ${r.marks_awarded} marks</span>`}
+      ${!mineArr.length ? `<span class="pill">Not Attempted</span>` : r.is_correct === null ? `<span class="pill gold">Teacher Will Check</span>` : r.is_correct ? `<span class="pill green">✅ Correct • +${r.marks_awarded} marks</span>` : partial ? `<span class="pill gold">🟡 Partial • +${r.marks_awarded}${r.q_marks ? `/${r.q_marks}` : ""} marks</span>` : `<span class="pill red">❌ Wrong • ${r.marks_awarded} marks</span>`}
     </div>
     ${opts.length ? opts.map(o => `<div class="option ${rightArr.includes(String(o.key)) ? "right" : mineArr.includes(String(o.key)) ? "wrong" : ""}" style="cursor:default"><span class="k">${esc(o.key)}</span>${esc(o.text)}</div>`).join("")
       : `<div class="s" style="margin-top:6px">Your answer: <b>${mine === null ? "— (not given)" : esc(mineArr.join(", "))}</b><br>Correct answer: <b>${esc(rightArr.join(", ") || "—")}</b></div>`}
@@ -4323,10 +4327,12 @@ function drawReview() {
   const f = revState.filter;
   const isPending = (r) => r.is_correct === null && reviewHasAnswer(r);
   const isSkipped = (r) => !reviewHasAnswer(r);
+  const isWrong = (r) => r.is_correct === false && !reviewIsPartial(r);
   const filtered = rows.filter(r =>
     f === "all" ? true
       : f === "right" ? r.is_correct === true
-      : f === "wrong" ? r.is_correct === false
+      : f === "partial" ? reviewIsPartial(r)
+      : f === "wrong" ? isWrong(r)
       : f === "skip" ? isSkipped(r)
       : isPending(r));
   const pages = Math.max(1, Math.ceil(filtered.length / REV_PAGE));
@@ -4339,7 +4345,8 @@ function drawReview() {
       <div class="mtabs">
         <button class="chip ${f === "all" ? "on" : ""}" data-rf="all">All (${rows.length})</button>
         <button class="chip ${f === "right" ? "on" : ""}" data-rf="right">✅ Correct (${cnt(r => r.is_correct === true)})</button>
-        <button class="chip ${f === "wrong" ? "on" : ""}" data-rf="wrong">❌ Wrong (${cnt(r => r.is_correct === false)})</button>
+        ${cnt(reviewIsPartial) ? `<button class="chip ${f === "partial" ? "on" : ""}" data-rf="partial">🟡 Partial (${cnt(reviewIsPartial)})</button>` : ""}
+        <button class="chip ${f === "wrong" ? "on" : ""}" data-rf="wrong">❌ Wrong (${cnt(isWrong)})</button>
         ${cnt(isSkipped) ? `<button class="chip ${f === "skip" ? "on" : ""}" data-rf="skip">⏭ Skipped (${cnt(isSkipped)})</button>` : ""}
         ${cnt(isPending) ? `<button class="chip ${f === "pending" ? "on" : ""}" data-rf="pending">⏳ Checking Pending (${cnt(isPending)})</button>` : ""}
       </div>
@@ -4389,12 +4396,12 @@ async function showResult(attemptId, test) {
   let cntR = null;
   if (revState) {
     const rows = revState.rows;
-    const given = (r) => { const a = Array.isArray(r.my_answer) ? r.my_answer[0] : r.my_answer; return a !== null && a !== undefined && String(a).trim() !== ""; };
     cntR = {
       right: rows.filter(r => r.is_correct === true).length,
-      wrong: rows.filter(r => r.is_correct === false).length,
-      skip: rows.filter(r => !given(r)).length,
-      pend: rows.filter(r => r.is_correct === null && given(r)).length,
+      partial: rows.filter(reviewIsPartial).length,
+      wrong: rows.filter(r => r.is_correct === false && !reviewIsPartial(r)).length,
+      skip: rows.filter(r => !reviewHasAnswer(r)).length,
+      pend: rows.filter(r => r.is_correct === null && reviewHasAnswer(r)).length,
     };
   }
   const fmtDur43 = (s) => { s = Math.max(0, Math.round(+s || 0)); if (s > 86400) return "1 din se zyada (test beech me chhodkar baad me pura kiya)"; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60; if (h) return `${h} घंटे${m ? ` ${m} मिनट` : ""}`; return m ? (ss ? `${m} मिनट ${ss} सेकंड` : `${m} मिनट`) : `${ss} सेकंड`; };
@@ -4440,6 +4447,7 @@ async function showResult(attemptId, test) {
     ${!resultHidden && cntR ? `<div class="card"><h3 style="margin-top:0">📊 विस्तृत परिणाम</h3>
       <div class="stats">
         <div class="stat"><div class="n" style="color:var(--ok)">${cntR.right}</div><div class="l">✅ सही उत्तर</div></div>
+        ${cntR.partial ? `<div class="stat"><div class="n" style="color:var(--gold)">${cntR.partial}</div><div class="l">🟡 आंशिक अंक</div></div>` : ""}
         <div class="stat"><div class="n" style="color:var(--bad)">${cntR.wrong}</div><div class="l">❌ गलत उत्तर</div></div>
         <div class="stat"><div class="n">${cntR.skip}</div><div class="l">⏭ छोड़े गए</div></div>
       </div>
