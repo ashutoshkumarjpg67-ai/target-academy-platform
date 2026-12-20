@@ -12,9 +12,15 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;700;800&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="styles.css?v=95">
+<link rel="stylesheet" href="styles.css?v=96">
 <script>
-try{if(localStorage.getItem("ta_theme")==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(_){}
+try{
+  if(localStorage.getItem("ta_theme")==="dark"){
+    document.documentElement.setAttribute("data-theme","dark");
+    var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content","#0b0f19");
+  }
+  if(sessionStorage.getItem("ta_splashed")==="1")document.documentElement.classList.add("ta-no-splash");
+}catch(_){}
 </script>
 </head>
 <body>
@@ -56,8 +62,8 @@ try{if(localStorage.getItem("ta_theme")==="dark")document.documentElement.setAtt
   </div>
   <div class="top-actions">
     <button id="themeBtn" class="ghost util-pill" type="button" title="Toggle theme" aria-label="Toggle dark mode"><span class="u-ic">🌙</span><span class="u-lb">Dark</span></button>
-    <button id="bellBtn" class="ghost util-pill hidden" style="position:relative"><span class="u-ic">🔔</span><span class="u-lb">Notices</span><span id="bellBadge" class="hidden bellbadge"></span></button>
-    <button id="logoutBtn" class="ghost util-pill util-out hidden"><span class="u-ic">🚪</span><span class="u-lb">Logout</span></button>
+    <button id="bellBtn" class="ghost util-pill hidden" type="button" title="Notices" aria-label="Notices" style="position:relative"><span class="u-ic">🔔</span><span class="u-lb">Notices</span><span id="bellBadge" class="hidden bellbadge"></span></button>
+    <button id="logoutBtn" class="ghost util-pill util-out hidden" type="button" title="Logout" aria-label="Logout"><span class="u-ic">🚪</span><span class="u-lb">Logout</span></button>
   </div>
 </header>
 
@@ -67,13 +73,14 @@ try{if(localStorage.getItem("ta_theme")==="dark")document.documentElement.setAtt
 </main>
 
 <nav id="tabbar" class="hidden"></nav>
-<div id="toast" class="hidden"></div>
+<div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <script>
 (function(){
   const btn=document.getElementById("themeBtn");
+  const meta=document.querySelector('meta[name="theme-color"]');
   if(!btn)return;
-  const sync=()=>{const d=document.documentElement.getAttribute("data-theme")==="dark";const ic=btn.querySelector(".u-ic"),lb=btn.querySelector(".u-lb");if(ic)ic.textContent=d?"☀️":"🌙";if(lb)lb.textContent=d?"Light":"Dark";if(!ic&&!lb)btn.textContent=d?"☀️":"🌙";btn.title=d?"Switch to Light Mode":"Switch to Dark Mode";};
+  const sync=()=>{const d=document.documentElement.getAttribute("data-theme")==="dark";const ic=btn.querySelector(".u-ic"),lb=btn.querySelector(".u-lb");if(ic)ic.textContent=d?"☀️":"🌙";if(lb)lb.textContent=d?"Light":"Dark";if(!ic&&!lb)btn.textContent=d?"☀️":"🌙";btn.title=d?"Switch to Light Mode":"Switch to Dark Mode";if(meta)meta.setAttribute("content",d?"#0b0f19":"#5a4bda");};
   sync();
   btn.addEventListener("click",()=>{
     const next=document.documentElement.getAttribute("data-theme")==="dark"?"light":"dark";
@@ -87,7 +94,7 @@ try{if(localStorage.getItem("ta_theme")==="dark")document.documentElement.setAtt
 <link rel="modulepreload" href="vendor/supabase-2.89.0.js">
 <link rel="modulepreload" href="config.js?v=16">
 <link rel="modulepreload" href="js/enhancements.js?v=4">
-<script type="module" src="app.min.js?v=108"></script>
+<script type="module" src="app.min.js?v=109"></script>
 
   </div>
 </div>
