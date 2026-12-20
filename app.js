@@ -4401,9 +4401,21 @@ async function showResult(attemptId, test) {
   const pct = attempt ? +attempt.percent || 0 : 0;
   const pendCount = cntR ? cntR.pend : 0;
   const isProvisional = pendCount > 0;
+  const resultHidden = !isStaff() && !!test && (
+    (test.result_release === "manual" && !test.results_released)
+    || (test.result_release === "after_end" && test.ends_at && Date.now() < new Date(test.ends_at).getTime())
+  );
   const C = 2 * Math.PI * 44;
   $app.innerHTML = `
-    <div class="card">
+    ${resultHidden ? `<div class="card">
+      <div class="ring-wrap" style="flex-wrap:wrap">
+        <div class="trophy-c">⏳</div>
+        <div style="flex:1; min-width:170px">
+          <h3 style="margin:0 0 4px">⏳ परिणाम अभी जारी नहीं हुआ</h3>
+          <p class="muted" style="margin:2px 0 0">आपका टेस्ट सफलतापूर्वक जमा हो गया है। शिक्षक द्वारा रिज़ल्ट जारी होते ही आपका स्कोर, प्रतिशत और सभी उत्तरों की व्याख्या यहाँ दिखेगी।</p>
+        </div>
+      </div>
+    </div>` : `<div class="card">
       <div class="ring-wrap" style="flex-wrap:wrap">
         <div class="trophy-c ${isProvisional ? "" : attempt?.passed ? "" : "fail"}">${isProvisional ? "⏳" : attempt?.passed ? "🏆" : "💪"}</div>
         <div style="flex:1; min-width:170px">
@@ -4417,7 +4429,7 @@ async function showResult(attemptId, test) {
           <div class="ring-c">${pct}%<br><span style="font-size:11px; color:var(--muted)">${isProvisional ? "PENDING ⏳" : attempt?.passed ? "PASS ✅" : "FAIL ❌"}</span></div>
         </div>
       </div>
-    </div>
+    </div>`}
     <div class="card"><h3 style="margin-top:0">📋 टेस्ट का विवरण</h3>
       <div class="drow"><span class="dl">टेस्ट का नाम</span><span class="dv">${esc(test ? test.title : "Test Result")}</span></div>
       ${resClass ? `<div class="drow"><span class="dl">कक्षा</span><span class="dv">${esc(resClass)}</span></div>` : ""}
@@ -4425,27 +4437,27 @@ async function showResult(attemptId, test) {
       ${attempt?.time_taken_seconds ? `<div class="drow"><span class="dl">समय लगा</span><span class="dv">${fmtDur43(attempt.time_taken_seconds)}</span></div>` : ""}
       ${attempt?.submitted_at ? `<div class="drow"><span class="dl">तारीख़</span><span class="dv">${new Date(attempt.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span></div>` : ""}
     </div>
-    ${cntR ? `<div class="card"><h3 style="margin-top:0">📊 विस्तृत परिणाम</h3>
+    ${!resultHidden && cntR ? `<div class="card"><h3 style="margin-top:0">📊 विस्तृत परिणाम</h3>
       <div class="stats">
         <div class="stat"><div class="n" style="color:var(--ok)">${cntR.right}</div><div class="l">✅ सही उत्तर</div></div>
         <div class="stat"><div class="n" style="color:var(--bad)">${cntR.wrong}</div><div class="l">❌ गलत उत्तर</div></div>
         <div class="stat"><div class="n">${cntR.skip}</div><div class="l">⏭ छोड़े गए</div></div>
       </div>
-      ${cntR.pend ? `<p class="muted" style="margin:10px 0 0">⏳ ${cntR.pend} लिखित उत्तर शिक्षक जाँचेंगे — upar ka score, percent aur Pass/Fail abhi final nahi hai, jaanch ke baad badal sakta hai।</p>` : ""}
+      ${cntR.pend ? `<p class="muted" style="margin:10px 0 0">⏳ ${cntR.pend} लिखित उत्तर शिक्षक जाँचेंगे — ऊपर का score, percent और Pass/Fail अभी final नहीं है, जाँच के बाद बदल सकता है।</p>` : ""}
     </div>` : ""}
-    ${!isStaff() && cntR && (cntR.wrong > 0 || cntR.skip > 0) ? `<div class="card booster-card">
+    ${!resultHidden && !isStaff() && cntR && (cntR.wrong > 0 || cntR.skip > 0) ? `<div class="card booster-card">
       <h3 style="margin-top:0">🤖 AI Weak-Topic Booster</h3>
       <p style="margin:0 0 12px">आपके ${cntR.wrong} गलत और ${cntR.skip} छूटे हुए सवालों के कॉन्सेप्ट को AI Tutor से आसान हिंदी में तुरंत समझें और याद करने की ट्रिक पाएं।</p>
       <button type="button" id="resBoostAI" style="width:100%">🚀 Understand Weak Topics (AI Tutor)</button>
     </div>` : ""}
     <div class="row" style="margin:12px 0">
       <button class="light" id="resBack">← Test List</button>
-      ${!error ? `<button class="gold" id="resAll">📖 View All Answers</button>` : ""}
-      <button type="button" class="wa-btn" id="resWaShare" ${isProvisional ? "disabled title=\"Result final hone ke baad share karein\"" : ""}>📲 WhatsApp Report${isProvisional ? " (final result ke baad)" : ""}</button>
+      ${!resultHidden && !error ? `<button class="gold" id="resAll">📖 View All Answers</button>` : ""}
+      ${!resultHidden ? `<button type="button" class="wa-btn" id="resWaShare" ${isProvisional ? "disabled title=\"Result final hone ke baad share karein\"" : ""}>📲 WhatsApp Report${isProvisional ? " (final result ke baad)" : ""}</button>` : ""}
       ${canRestart ? `<button class="gold" id="resRestart">🔁 Retake (${test.max_attempts ? `${submittedCount}/${test.max_attempts} attempts used` : "Unlimited attempts"})</button>` : ""}
     </div>
-    ${(() => { const subs = myTestAttempts.filter(a => a.status !== "in_progress"); if (subs.length < 2) return ""; const bestA = subs.reduce((b, a) => (+a.percent || 0) > (+b.percent || 0) ? a : b); const firstA = subs[subs.length - 1]; return `<div class="card"><h3 style="margin-top:0">📊 पहला प्रयास (असली तैयारी): ${firstA.score}/${firstA.max_score} (${Math.round(+firstA.percent || 0)}%)</h3><p class="muted" style="margin:0 0 8px">🏆 Practice best: ${bestA.score}/${bestA.max_score} (${Math.round(+bestA.percent || 0)}%) — retake में उत्तर याद रहने से score बढ़ सकता है, इसलिए तैयारी का असली माप पहला प्रयास है।</p>${subs.map((a, i) => `<div class="drow"><span class="dl">${a.id === attemptId ? "यह attempt" + (isProvisional ? " ⏳ provisional" : "") : "Attempt " + (subs.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span class="dv">${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)${a.id === attemptId ? "" : ` <button type="button" class="light small" data-hist="${a.id}">Result</button>`}</span></div>`).join("")}</div>`; })()}
-    ${error ? `<div class="card"><p>${/not released|still running/i.test(error.message || "") ? "\u0928\u0924\u0940\u091c\u093e \u0905\u092d\u0940 \u091c\u093e\u0930\u0940 \u0928\u0939\u0940\u0902 \u0939\u0941\u0906 \u2014 \u0925\u094b\u0921\u093c\u0940 \u0926\u0947\u0930 \u092c\u093e\u0926 \u0926\u0947\u0916\u0947\u0902\u0964" : "A detailed review is not available right now."} <span class="muted" style="font-size:12px">(${esc(error.message)})</span></p></div>`
+    ${resultHidden ? "" : (() => { const subs = myTestAttempts.filter(a => a.status !== "in_progress"); if (subs.length < 2) return ""; const bestA = subs.reduce((b, a) => (+a.percent || 0) > (+b.percent || 0) ? a : b); const firstA = subs[subs.length - 1]; return `<div class="card"><h3 style="margin-top:0">📊 पहला प्रयास (असली तैयारी): ${firstA.score}/${firstA.max_score} (${Math.round(+firstA.percent || 0)}%)</h3><p class="muted" style="margin:0 0 8px">🏆 Practice best: ${bestA.score}/${bestA.max_score} (${Math.round(+bestA.percent || 0)}%) — retake में उत्तर याद रहने से score बढ़ सकता है, इसलिए तैयारी का असली माप पहला प्रयास है।</p>${subs.map((a, i) => `<div class="drow"><span class="dl">${a.id === attemptId ? "यह attempt" + (isProvisional ? " ⏳ provisional" : "") : "Attempt " + (subs.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span class="dv">${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)${a.id === attemptId ? "" : ` <button type="button" class="light small" data-hist="${a.id}">Result</button>`}</span></div>`).join("")}</div>`; })()}
+    ${resultHidden ? "" : error ? `<div class="card"><p>${/not released|still running/i.test(error.message || "") ? "\u0928\u0924\u0940\u091c\u093e \u0905\u092d\u0940 \u091c\u093e\u0930\u0940 \u0928\u0939\u0940\u0902 \u0939\u0941\u0906 \u2014 \u0925\u094b\u0921\u093c\u0940 \u0926\u0947\u0930 \u092c\u093e\u0926 \u0926\u0947\u0916\u0947\u0902\u0964" : "A detailed review is not available right now."} <span class="muted" style="font-size:12px">(${esc(error.message)})</span></p></div>`
     : `<div id="revBox"></div>`}
     <button class="light" id="resBack2" style="width:100%">← Back to Test List</button>`;
   const goBack = () => { tab = "tests"; renderShell(); };
