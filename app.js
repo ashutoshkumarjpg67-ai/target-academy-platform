@@ -3765,7 +3765,7 @@ async function startTest(test, myAttempts) {
   // (50 jawab = 50 round-trip). Ab ek bulk RPC; migration na ho to
   // purana sequential rasta, lekin test screen pehle dikh jati hai.
   if (test.instant_feedback) {
-    const answeredMcq = run.qs.filter(x => ["mcq_single","mcq_multi","true_false"].includes(x.qtype) && run.answers.has(x.question_id) && run.answers.get(x.question_id) !== null);
+    const answeredMcq = run.qs.filter(x => ["mcq_single","mcq_multi","true_false","fill_blank"].includes(x.qtype) && run.answers.has(x.question_id) && run.answers.get(x.question_id) !== null);
     if (answeredMcq.length) (async () => {
       const attId = attempt.id;
       let got = null;
@@ -3993,10 +3993,22 @@ function matchLabel(q) {
   if (m) return m[1];
   return t.replace(/^Match the following\s*[—–-]?\s*/, "").replace(/\s*matches with:?\s*$/i, "");
 }
-function explHTML(fb) {
+function normFillVal(s) {
+  return String(s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+function evalFillBlank(userVal, correctArr) {
+  const u = normFillVal(userVal);
+  if (!u) return false;
+  const list = Array.isArray(correctArr) ? correctArr : (correctArr !== null && correctArr !== undefined ? [correctArr] : []);
+  return list.some(v => normFillVal(v) === u);
+}
+function explHTML(fb, { showRightText = false } = {}) {
+  const rightList = Array.isArray(fb.correct_answer) ? fb.correct_answer.map(v => String(v ?? "").trim()).filter(Boolean) : (fb.correct_answer ? [String(fb.correct_answer).trim()] : []);
   const head = fb.is_correct === null || fb.is_correct === undefined
     ? "💾 <b>Answer saved</b> — checking submit ke baad hogi."
-    : fb.is_correct ? "✅ <b>Correct answer!</b> Very good 🎉" : "❌ <b>Wrong answer</b> — the correct answer is shown in green above.";
+    : fb.is_correct ? "✅ <b>Correct answer!</b> Very good 🎉"
+    : showRightText && rightList.length ? `❌ <b>Wrong answer</b> — सही उत्तर: <b>${esc(rightList.join(" / "))}</b>`
+    : "❌ <b>Wrong answer</b> — the correct answer is shown in green above.";
   return `<div class="expl-box">${head}${fb.explanation ? `<br>💡 <b>Explanation:</b> ${esc(fb.explanation)}` : ""}</div>`;
 }
 function qBlockHTML(q, n) {
@@ -4018,10 +4030,12 @@ function qBlockHTML(q, n) {
   }
   if (q.qtype === "fill_blank") {
     const parts = String(q.question_text).split(/_____+/);
-    const blankIn = `<input class="blank-in" data-fillq="${q.question_id}" value="${esc(cur ?? "")}" placeholder="……">`;
+    const fbCls = fb ? (fb.is_correct ? " mok" : " mbad") : "";
+    const blankIn = `<input class="blank-in${fbCls}" data-fillq="${q.question_id}" value="${esc(cur ?? "")}" placeholder="……">`;
     // Old questions without _____ still get an answer box at the end.
     const sentence = parts.length > 1 ? parts.map(p => esc(p)).join(blankIn) : `${esc(q.question_text)} ${blankIn}`;
-    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${sentence} <span class="qmarks">[${q.marks}]</span></div></div>`;
+    const chkBtn = run.test.instant_feedback ? `<div style="margin-top:8px"><button type="button" class="light small" data-fillchk="${q.question_id}">✓ उत्तर जाँचें</button></div>` : "";
+    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${sentence} <span class="qmarks">[${q.marks}]</span></div>${chkBtn}${fb ? explHTML(fb, { showRightText: true }) : ""}</div>`;
   }
   return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)} <span class="qmarks">[${q.marks}]</span></div>
     <textarea data-textq="${q.question_id}" placeholder="Write your answer here">${esc(cur ?? "")}</textarea>
@@ -4043,7 +4057,8 @@ function matchRowHTML(q, n) {
 function bindBlockEl(el, q) {
   if (!el) return;
   el.querySelectorAll("[data-optq]").forEach(b => b.onclick = () => onPickOption(q.question_id, b.dataset.opt));
-  el.querySelectorAll("[data-fillq]").forEach(inp => { inp.onchange = () => onTextAnswer(q.question_id, inp.value); inp.oninput = () => { run.answers.set(q.question_id, [inp.value]); run.synced.delete(q.question_id); taQueueStore(run.attempt.id, q.question_id); }; });
+  el.querySelectorAll("[data-fillq]").forEach(inp => { inp.onchange = () => onTextAnswer(q.question_id, inp.value, true); inp.oninput = () => { run.answers.set(q.question_id, [inp.value]); run.synced.delete(q.question_id); taQueueStore(run.attempt.id, q.question_id); }; });
+  el.querySelectorAll("[data-fillchk]").forEach(b => b.onclick = () => { const inp = el.querySelector(`[data-fillq="${q.question_id}"]`); if (inp) onTextAnswer(q.question_id, inp.value, true); });
   el.querySelectorAll("[data-textq]").forEach(inp => { inp.onchange = () => onTextAnswer(q.question_id, inp.value); inp.oninput = () => { run.answers.set(q.question_id, [inp.value]); run.synced.delete(q.question_id); taQueueStore(run.attempt.id, q.question_id); }; });
   el.querySelectorAll("[data-matchq]").forEach(sel => sel.onchange = () => onPickOption(q.question_id, sel.value || null));
 }
@@ -4123,11 +4138,34 @@ async function onPickOption(qid, key) {
   refreshQBlock(q);
   updateRunMeta();
 }
-async function onTextAnswer(qid, value) {
+async function onTextAnswer(qid, value, revealNow = false) {
   if (!run) return;
   const v = value ?? "";
-  if (String(v).trim() === "") { run.answers.delete(qid); run.cleared.add(qid); } else { run.answers.set(qid, [v]); run.cleared.delete(qid); }
+  const trimmed = String(v).trim();
+  if (trimmed === "") { run.answers.delete(qid); run.cleared.add(qid); } else { run.answers.set(qid, [v]); run.cleared.delete(qid); }
   run.synced.delete(qid); taQueueStore(run.attempt.id, qid);
+  const q = run.qs.find(x => x.question_id === qid);
+  if (run.test.instant_feedback && q && q.qtype === "fill_blank" && trimmed !== "") {
+    const prevFb = run.feedback.get(qid);
+    if (prevFb && prevFb.correct_answer !== undefined) {
+      prevFb.is_correct = evalFillBlank(v, prevFb.correct_answer);
+      saveAnswer(qid, true);
+      refreshQBlock(q); updateRunMeta();
+      return;
+    }
+    if (revealNow) {
+      updateRunMeta();
+      await saveAnswer(qid, true);
+      const fb = await revealWithRetry(run.attempt.id, qid);
+      if (fb && run) {
+        fb.is_correct = evalFillBlank(v, fb.correct_answer);
+        run.feedback.set(qid, fb);
+        refreshQBlock(q);
+      }
+      updateRunMeta();
+      return;
+    }
+  }
   saveAnswer(qid, true); // v66: background save — jawab local me safe hai, submit par flush dobara save karega
   updateRunMeta();
 }
