@@ -5247,7 +5247,7 @@ async function renderTutor() {
     if (photo) body.image = { data: photo.data, mimeType: "image/jpeg" };
     const { data, error } = await invokeAI("ask-tutor", body);
     tutorBusy = false;
-    if (error || !data?.answer) tutorChat.push({ role: "ai", text: aiQuotaHit(error) ? "Aaj ki AI limit khatm ho gayi hai — kal phir poochhein. Tab tak notes padhein ya Doubts me Sir se poochhein. 🙏" : "Sorry, the AI is very busy right now. Please ask again in a little while. 🙏" });
+    if (error || !data?.answer) tutorChat.push({ role: "ai", text: aiQuotaHit(error) ? "आज की AI limit ख़त्म हो गई है — कल फिर पूछें। तब तक notes पढ़ें या Doubts में Sir से पूछें। 🙏" : "माफ़ करें, AI से जवाब नहीं आया — net धीमा हो सकता है। थोड़ी देर में फिर पूछें। 🙏" });
     else tutorChat.push({ role: "ai", text: data.answer });
     renderTutor();
   };
@@ -5343,7 +5343,7 @@ async function renderDoubts(force) {
     $app.querySelectorAll("[data-dai]").forEach(b => b.onclick = async () => {
       b.disabled = true; b.textContent = "🤖 Getting the AI answer…";
       const { error } = await invokeAI("answer-doubt", { doubt_id: +b.dataset.dai });
-      if (error) toast(aiQuotaHit(error) ? "Aaj ki AI limit khatm — Sir jawab denge" : "The AI answer couldn't be fetched right now — Sir will answer", 4500);
+      if (error) toast(aiQuotaHit(error) ? "आज की AI limit ख़त्म — Sir जवाब देंगे" : "AI से जवाब नहीं आया — Sir जवाब देंगे", 4500);
       renderDoubts(true);
     });
   };
