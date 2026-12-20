@@ -3857,9 +3857,10 @@ async function flushAllAnswers() {
   // 64 round trips me se ek bhi fail hota to submit ruk jata tha.
   // Ab 6-6 parallel save hote hain (har ek me retry bhi hai), isliye
   // submit bahut tez aur bahut kam fail hoga.
-  const qids = [...new Set([...run.answers.keys(), ...(run.cleared || [])])].filter(qid => {
+  const qids = [...new Set([...run.answers.keys(), ...(run.cleared || []), ...(run.review || [])])].filter(qid => {
     if (run.synced && run.synced.has(qid)) return false; // pehle se server par hai — deadline par dobara save hi atakata tha
     if (run.cleared && run.cleared.has(qid) && !run.answers.has(qid)) return true; // hataya gaya jawab DB se bhi hatana hai
+    if (run.review && run.review.has(qid)) return true; // unanswered question marked for review bhi server par save ho
     const a = run.answers.get(qid);
     return a !== undefined && a !== null && a[0] !== undefined && a[0] !== null && String(a[0]).trim() !== "";
   });
@@ -4232,9 +4233,30 @@ function renderRun() {
   if (skip) skip.onclick = () => goQ(run.idx + 1);
   const saveExit = document.getElementById("qSaveExit");
   if (saveExit) saveExit.onclick = async () => {
-    flushCurrentInput();
-    const ok = await taConfirm("Test save karke bahar jayein?\n\nAapke jawab save rahenge — Continue dabakar wahin se aage badh sakte hain.", { okText: "💾 हाँ, Save & Exit" });
-    if (!ok) return;
+    if (!run || saveExit.disabled) return;
+    const ok = await taConfirm("Test save karke bahar jayein?\n\nसभी उत्तर सर्वर पर सुरक्षित सेव होंगे — Continue दबाकर किसी भी डिवाइस से यहीं से आगे बढ़ सकते हैं।", { okText: "💾 हाँ, Save & Exit" });
+    if (!ok || !run) return;
+    const prevTxt = saveExit.textContent;
+    saveExit.disabled = true;
+    saveExit.textContent = "⏳ Saving…";
+    try {
+      await flushCurrentInput();
+      await Promise.allSettled([...saveChains.values()]);
+      const saveErr = await flushAllAnswers();
+      if (saveErr && run) {
+        const leaveAnyway = await taConfirm("⚠️ कुछ उत्तर अभी सर्वर पर सिंक नहीं हो पाए (नेटवर्क कमजोर है), लेकिन इस डिवाइस में सुरक्षित हैं।\n\nबेहतर होगा कि रुककर नेटवर्क ठीक होने पर फिर से Save & Exit दबाएँ।", { title: "⚠️ सर्वर सिंक अधूरा", okText: "फिर भी बाहर निकलें", cancelText: "रुकें" });
+        if (!leaveAnyway) {
+          saveExit.disabled = false;
+          saveExit.textContent = prevTxt;
+          return;
+        }
+      } else {
+        toast("✅ सभी उत्तर सर्वर पर सुरक्षित सेव हो गए");
+      }
+    } finally {
+      if (saveExit) { saveExit.disabled = false; saveExit.textContent = prevTxt; }
+    }
+    if (!run) return;
     clearInterval(run.timer); run = null; window.__taRunActive = false;
     $tabbar.classList.remove("hidden"); tab = "tests"; testsDataCache = null; renderShell();
   };
