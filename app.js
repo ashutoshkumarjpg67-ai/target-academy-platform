@@ -111,6 +111,34 @@ function taConfirm(message, opts = {}) {
     ov.onclick = (e) => { if (e.target === ov) done(false); };
   });
 }
+/* v98: modal text-input (native prompt() ka badal) + double-submit guard. */
+function taPrompt(message, def = "", opts = {}) {
+  return new Promise((resolve) => {
+    const ov = document.createElement("div");
+    ov.className = "pal-overlay";
+    ov.innerHTML = `<div class="pal-sheet" role="dialog" aria-modal="true">
+      <div class="pal-head"><b>${esc(opts.title || "लिखें • Enter")}</b></div>
+      <p style="white-space:pre-line; line-height:1.6; margin:14px 0 8px">${esc(message)}</p>
+      ${opts.multiline ? `<textarea data-tap-in rows="4" style="width:100%"></textarea>` : `<input data-tap-in style="width:100%" ${opts.type ? `type="${esc(opts.type)}"` : ""}>`}
+      <button class="gold" data-tap-ok style="width:100%; margin-top:10px">${esc(opts.okText || "✅ ठीक है")}</button>
+      <button class="light" data-tap-cancel style="width:100%; margin-top:8px">Cancel</button>
+    </div>`;
+    document.body.appendChild(ov);
+    const inp = ov.querySelector("[data-tap-in]");
+    inp.value = def == null ? "" : String(def);
+    setTimeout(() => { try { inp.focus(); inp.select(); } catch (_) {} }, 30);
+    const done = (v) => { ov.remove(); if (v === null) toast("रद्द किया गया — कोई बदलाव नहीं हुआ"); resolve(v); };
+    ov.querySelector("[data-tap-ok]").onclick = () => done(inp.value);
+    ov.querySelector("[data-tap-cancel]").onclick = () => done(null);
+    ov.onclick = (e) => { if (e.target === ov) done(null); };
+    inp.onkeydown = (e) => { if (e.key === "Enter" && !opts.multiline) done(inp.value); if (e.key === "Escape") done(null); };
+  });
+}
+async function withBusy(btn, fn) {
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
+  try { return await fn(); } finally { if (btn) btn.disabled = false; }
+}
 const isStaff = () => profile && (profile.role === "admin" || profile.role === "teacher");
 /* v90 (M7): load failure must never look like empty data. */
 const firstErr = (...rs) => { for (const r of rs) if (r && r.error) return r.error; return null; };
@@ -309,7 +337,7 @@ function renderAuth(mode = "login") {
     const err = document.getElementById("authErr");
     if (!email) { err.textContent = "पहले अपना ईमेल लिखें"; return; }
     err.textContent = "";
-    const { error } = await sb.auth.resetPasswordForEmail(email);
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
     if (error) { err.textContent = error.message; return; }
     toast("📧 पासवर्ड बदलने का लिंक आपके ईमेल पर भेज दिया गया है");
   };
@@ -404,7 +432,18 @@ async function boot() {
   syncPush().then(() => { if (tab === "profile" || tab === "notif") renderShell(); });
   renderShell();
 }
-$logout.onclick = async () => { window.__taSigningOut = true; await sb.auth.signOut(); location.reload(); };
+async function taLogoutCleanup() {
+  try { taCache.clear(); pickerCache.clear(); testsDataCache = null; notifDataCache = null; liveDataCache = null; hwDataCache = null; } catch (_) {}
+  try { Object.keys(localStorage).filter(k => k.startsWith("ta_ans_") || k.startsWith("ta_lastq_") || k.startsWith("ta_snap_")).forEach(k => localStorage.removeItem(k)); } catch (_) {}
+  try {
+    if ("serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = reg && await reg.pushManager.getSubscription();
+      if (sub) { await sb.from("push_subscriptions").delete().eq("endpoint", sub.endpoint); await sub.unsubscribe(); }
+    }
+  } catch (_) {}
+}
+$logout.onclick = async () => { window.__taSigningOut = true; await taLogoutCleanup(); await sb.auth.signOut(); location.reload(); };
 
 /* ---------------- Shell + tabs ---------------- */
 const TABHEAD = {
@@ -440,6 +479,7 @@ function renderShell() {
   if (lastTab === null) { try { history.replaceState({ tab }, ""); } catch (e) {} }
   else if (tab !== lastTab && !navFromPop) { try { history.pushState({ tab }, ""); } catch (e) {} }
   lastTab = tab; navFromPop = false; curView = "tab";
+  if (tab !== "manage") qEditId = null; // v98: stale edit state tab chhodne par saaf
   const tabs = [
     { id: "home", ic: "🏠", label: "Dashboard" },
     { id: "study", ic: "📚", label: "Study" },
@@ -585,12 +625,12 @@ async function renderHome() {
     const homeRes = await Promise.all([
       fetchSubjects(),
       sb.from("test_attempts").select("test_id,score,max_score,percent,passed,submitted_at").eq("student_id", me.id).neq("status", "in_progress").order("submitted_at", { ascending: false }),
-      sb.from("announcements").select("title,body,created_at,category").order("created_at", { ascending: false }).limit(4),
+      sb.from("announcements").select("class_id,title,body,created_at,category").or(enrolledIds.length ? `class_id.is.null,class_id.in.(${enrolledIds.join(",")})` : "class_id.is.null").order("created_at", { ascending: false }).limit(4),
       inMyClasses(sb.from("live_classes").select("title,class_id,starts_at,meet_link").gte("starts_at", new Date(Date.now() - 2 * 3600 * 1000).toISOString()).order("starts_at", { ascending: true }).limit(10)),
       inMyClasses(sb.from("timetable_entries").select("class_id,subject_id,weekday,starts_at,ends_at").eq("weekday", todayWd)),
       sb.from("attendance").select("status").eq("student_id", me.id).order("on_date", { ascending: false }).limit(400),
       inMyClasses(sb.from("tests").select("id,class_id,subject_id,title,starts_at").eq("status", "published")),
-      inMyClasses(sb.from("assignments").select("id,class_id")),
+      inMyClasses(sb.from("assignments").select("id,class_id").eq("status", "published")),
       sb.from("submissions").select("assignment_id,student_id").eq("student_id", me.id),
       sb.from("fee_records").select("amount,paid_amount").eq("student_id", me.id).is("deleted_at", null),
       // v81: avatar signed URL bhi isi batch me — pehle ye alag round-trip tha
@@ -622,7 +662,7 @@ async function renderHome() {
     const mySubjList = (subjects || []).filter(s => enrolledIds.includes(s.class_id));
     $app.innerHTML = `
       <div class="pw-hero" id="dashHead" role="button">
-        <div class="avatar">${greetPhoto ? `<img src="${greetPhoto}" alt="">` : esc((profile.full_name || "T").trim()[0].toUpperCase())}</div>
+        <div class="avatar">${greetPhoto ? `<img src="${greetPhoto}" alt="">` : esc(((profile.full_name || "T").trim()[0] || "?").toUpperCase())}</div>
         <div style="flex:1; min-width:0">
           <div class="pw-hero-greet">नमस्ते, स्वागत है 👋</div>
           <div class="pw-hero-name">${esc(profile.full_name)}</div>
@@ -765,7 +805,7 @@ async function renderHome() {
   const todayStr = new Date().toLocaleDateString("hi-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   $app.innerHTML = `
     <div class="dash-head">
-      <div class="avatar">${greetPhoto ? `<img src="${greetPhoto}" alt="">` : esc((profile.full_name || "T").trim()[0].toUpperCase())}</div>
+      <div class="avatar">${greetPhoto ? `<img src="${greetPhoto}" alt="">` : esc(((profile.full_name || "T").trim()[0] || "?").toUpperCase())}</div>
       <div style="flex:1; min-width:0">
         <div class="dh-name">नमस्ते, ${esc(profile.full_name)} 🙏</div>
         <div class="dh-sub">Target Academy • ${todayStr}</div>
@@ -908,7 +948,7 @@ async function renderManage() {
   document.getElementById("addClassBtn").onclick = async () => {
     const name = document.getElementById("newClass").value.trim();
     if (!name) return toast("Enter the class name");
-    const { error } = await sb.from("classes").insert({ name, sort_order: (classes || []).length + 1 });
+    const { error } = await withBusy(document.getElementById("addClassBtn"), () => sb.from("classes").insert({ name, sort_order: (classes || []).length + 1 })) || {};
     if (error) return toast("Error: " + error.message);
     toast("Class added ✅"); taCacheClear(); renderManage();
   };
@@ -921,10 +961,11 @@ async function renderManage() {
   // to null by the database); student accounts are never touched.
   $app.querySelectorAll("[data-renclass]").forEach(b => b.onclick = async () => {
     const c = (classes || []).find(x => x.id === +b.dataset.renclass); if (!c) return;
-    const name = prompt("Class ka naya naam likho:", c.name);
+    const name = await taPrompt("Class ka naya naam likho:", c.name);
     if (!name || !name.trim() || name.trim() === c.name) return;
-    const { error } = await sb.from("classes").update({ name: name.trim() }).eq("id", c.id);
+    const { data: upd, error } = await sb.from("classes").update({ name: name.trim() }).eq("id", c.id).select("id");
     if (error) return toast("Error: " + error.message);
+    if (!upd || !upd.length) return toast("Naam nahi badla — anumati check karein");
     toast("Class renamed ✅"); taCacheClear(); renderManage();
   });
   $app.querySelectorAll("[data-delclass]").forEach(b => b.onclick = async () => {
@@ -944,7 +985,7 @@ async function renderManage() {
     const warn = parts.length
       ? `"${c.name}" archive karne se ye sab app me dikhna band ho jayega:\n• ` + parts.join("\n• ") + `\n\nKuch bhi mitega nahi — purane results aur fees safe rahenge. Students is class ke tests/notes nahi khol payenge. Manage section me "Archived" se kabhi bhi Restore kar sakte hain.`
       : `"${c.name}" abhi khali hai — archive karne se ye class list se hat jayegi. Manage section se Restore ho sakti hai.`;
-    if (!confirm(warn + `\n\nPakka archive karein?`)) return;
+    if (!(await taConfirm(warn + `\n\nPakka archive karein?`))) return;
     // v86 (H6): classes are archived, never deleted, so past results survive.
     const { data: gone, error } = await sb.from("classes").update({ archived_at: new Date().toISOString() }).eq("id", c.id).select("id");
     if (error) return toast("Error: " + error.message);
@@ -952,15 +993,15 @@ async function renderManage() {
     toast("Class archived \ud83d\uddc4\ufe0f"); taCacheClear(); renderManage();
   });
   $app.querySelectorAll("[data-addsub]").forEach(b => b.onclick = async () => {
-    const name = prompt("Subject name (English):"); if (!name) return;
-    const name_hi = prompt("Subject name (Hindi) — you may leave it blank:") || null;
-    const { error } = await sb.from("subjects").insert({ class_id: +b.dataset.addsub, name, name_hi });
+    const name = await taPrompt("Subject name (English):"); if (!name) return;
+    const name_hi = await taPrompt("Subject name (Hindi) — you may leave it blank:") || null;
+    const { error } = await withBusy(b, () => sb.from("subjects").insert({ class_id: +b.dataset.addsub, name: name.trim(), name_hi })) || {};
     if (error) return toast("Error: " + error.message);
     toast("Subject added ✅"); taCacheClear(); renderManage();
   });
   $app.querySelectorAll("[data-addchap]").forEach(b => b.onclick = async () => {
-    const name = prompt("Chapter name:"); if (!name) return;
-    const { error } = await sb.from("chapters").insert({ subject_id: +b.dataset.addchap, name });
+    const name = await taPrompt("Chapter name:"); if (!name) return;
+    const { error } = await withBusy(b, () => sb.from("chapters").insert({ subject_id: +b.dataset.addchap, name: name.trim() })) || {};
     if (error) return toast("Error: " + error.message);
     toast("Chapter added ✅"); taCacheClear(); renderManage();
   });
@@ -980,7 +1021,7 @@ async function renderManage() {
     const err = document.getElementById("annErr");
     if (!title) { err.textContent = "Enter a title"; return; }
     const annCategory = document.getElementById("annCat")?.value || "सूचना";
-    const { error } = await sb.from("announcements").insert({ author_id: me.id, class_id: null, title, body, category: annCategory });
+    const { error } = await withBusy(document.getElementById("annBtn"), () => sb.from("announcements").insert({ author_id: me.id, class_id: null, title, body, category: annCategory })) || {};
     if (error) { err.textContent = error.message; return; }
     const { data: studs } = await sb.from("profiles").select("id").in("role", ["student", "parent"]);
     await notifyUsers((studs || []).map(p => p.id), "announcement", "📢 " + title, body);
@@ -1282,7 +1323,7 @@ async function renderFees() {
     const rec = recs.find(r => r.id === +b.dataset.ffull);
     if (!rec) return;
     const due = Math.max(0, +rec.amount - +rec.paid_amount);
-    if (!confirm(`${nameOf(rec.student_id)} की पूरी बकाया राशि ₹${due.toLocaleString("en-IN")} जमा दर्ज करें?`)) return;
+    if (!(await taConfirm(`${nameOf(rec.student_id)} की पूरी बकाया राशि ₹${due.toLocaleString("en-IN")} जमा दर्ज करें?`))) return;
     await recordPayment(rec, due);
   });
   host.querySelectorAll("[data-fpart-toggle]").forEach(b => b.onclick = () => {
@@ -1373,8 +1414,8 @@ async function renderFees() {
     const rec = recs.find(r => r.id === +b.dataset.fdel);
     if (!rec) return;
     const warn = +rec.paid_amount > 0 ? `\n\n⚠️ चेतावनी: इस रिकॉर्ड पर ₹${rec.paid_amount} जमा है — डिलीट करने पर भुगतान रिकॉर्ड भी हट जाएगा!` : "";
-    if (!confirm(`फ़ीस रिकॉर्ड डिलीट करें?\n\n${nameOf(rec.student_id)} — ${rec.fee_type} (${rec.period}) • ₹${rec.amount}${warn}`)) return;
-    const reason = prompt("डिलीट करने का कारण लिखें (ऑडिट लॉग के लिए ज़रूरी):");
+    if (!(await taConfirm(`फ़ीस रिकॉर्ड डिलीट करें?\n\n${nameOf(rec.student_id)} — ${rec.fee_type} (${rec.period}) • ₹${rec.amount}${warn}`))) return;
+    const reason = await taPrompt("डिलीट करने का कारण लिखें (ऑडिट लॉग के लिए ज़रूरी):");
     if (!reason || !reason.trim()) return;
     const { error } = await sb.rpc("soft_delete_fee_record", { p_fee_record_id: rec.id, p_reason: reason.trim() });
     if (error) return toast("Error: " + error.message);
@@ -1441,6 +1482,7 @@ async function renderQBank(subjects, chapters) {
         <option value="true">True</option><option value="false">False</option>
       </select>
       <input id="q_correct_text" class="hidden" placeholder="Write the correct answer (for fill in the blank)">
+      <div id="q_model_wrap" class="hidden"><label>Model Answer (teacher grading ke liye)</label><textarea id="q_model" placeholder="Sahi jawab ka model — grading screen par teacher ko dikhega"></textarea></div>
       <label>Explanation (shown after the result)</label><textarea id="q_expl" placeholder="Why is this answer correct…"></textarea>
       <div class="row">
         <div><label>Marks</label><input id="q_marks" type="number" value="1" min="0" step="0.5"></div>
@@ -1469,6 +1511,7 @@ async function renderQBank(subjects, chapters) {
     if ([...cs.options].some(o => o.value === cur)) cs.value = cur;
     document.getElementById("q_multi_wrap").classList.toggle("hidden", t !== "mcq_multi");
     document.getElementById("q_correct_text").classList.toggle("hidden", t !== "fill_blank");
+    document.getElementById("q_model_wrap").classList.toggle("hidden", t !== "short" && t !== "descriptive");
   };
   typeSel.onchange = syncQ; syncQ();
   host.querySelectorAll("[data-qdel]").forEach(b => b.onclick = () => {
@@ -1492,6 +1535,7 @@ async function renderQBank(subjects, chapters) {
     ["A","B","C","D"].forEach((k, i) => { const el = document.getElementById("q_o" + k); if (el) el.value = (opts.find(o => String(o.key) === k) || opts[i] || {}).text || ""; });
     const corr = Array.isArray(q.correct_answer) ? String(q.correct_answer[0] ?? "") : "";
     if (q.qtype === "fill_blank") document.getElementById("q_correct_text").value = corr;
+    if (q.qtype === "short" || q.qtype === "descriptive") document.getElementById("q_model").value = corr;
     else document.getElementById("q_correct_sel").value = corr || "A";
     if (q.qtype === "mcq_multi" && Array.isArray(q.correct_answer)) host.querySelectorAll(".q_multi_corr").forEach(cb => cb.checked = q.correct_answer.map(String).includes(cb.value));
     document.getElementById("q_expl").value = q.explanation || "";
@@ -1526,6 +1570,10 @@ async function renderQBank(subjects, chapters) {
       const cv = document.getElementById("q_correct_sel").value;
       if (cv !== "true" && cv !== "false") { err.textContent = "Correct answer True ya False chunein"; return; }
       correct = [cv];
+    } else if (t === "short" || t === "descriptive") {
+      const mv = document.getElementById("q_model").value.trim();
+      if (!mv) { err.textContent = "Model answer likhein — grading ke samay teacher ko yahi dikhega"; return; }
+      correct = [mv];
     } else if (t === "fill_blank") {
       const v = document.getElementById("q_correct_text").value.trim();
       if (!v) { err.textContent = "Write the correct answer"; return; }
@@ -1545,7 +1593,7 @@ async function renderQBank(subjects, chapters) {
     const chapRow = chapters.find(x => x.id === qChapId);
     if (chapRow && qSubjId && chapRow.subject_id !== qSubjId) { err.textContent = "Chapter is subject ka nahi hai"; return; }
     const qRow = {
-      teacher_id: me.id,
+      ...(qEditId ? {} : { teacher_id: me.id }),
       class_id: +document.getElementById("q_class").value,
       subject_id: document.getElementById("q_subject").value ? +document.getElementById("q_subject").value : null,
       chapter_id: document.getElementById("q_chapter").value ? +document.getElementById("q_chapter").value : null,
@@ -1554,12 +1602,19 @@ async function renderQBank(subjects, chapters) {
       ta_match_layout: t === "mcq_single" && text.startsWith("Match the following"),
       marks: qMarks,
       difficulty: document.getElementById("q_diff").value,
-      status: "published",
+      ...(qEditId ? {} : { status: "published" }), // edit par purana status bana rahe
     };
-    const { error } = qEditId
-      ? await sb.from("questions").update(qRow).eq("id", qEditId)
-      : await sb.from("questions").insert(qRow);
+    if (qEditId) {
+      const { count: usedIn } = await sb.from("test_questions").select("test_id", { count: "exact", head: true }).eq("question_id", qEditId);
+      if (usedIn && !(await taConfirm(`Ye question ${usedIn} test(s) me istemal ho raha hai. Badlav aage ke attempts par lagega; purane results nahi badlenge.\n\nSave karein?`))) return;
+    }
+    const addBtn = document.getElementById("q_add");
+    const res = await withBusy(addBtn, () => qEditId
+      ? sb.from("questions").update(qRow).eq("id", qEditId).select("id")
+      : sb.from("questions").insert(qRow).select("id"));
+    const { data: savedQ, error } = res || {};
     if (error) { err.textContent = error.message; return; }
+    if (!savedQ || !savedQ.length) { err.textContent = "Save nahi hua — anumati ya network check karein"; return; }
     toast(qEditId ? "Question theek ho gaya ✅" : "Question added ❓");
     qEditId = null;
     pickerCache.clear();
@@ -1581,7 +1636,7 @@ async function renderUsers() {
   const urlMap = {};
   const photoPaths = (users || []).filter(u => u.photo_path).map(u => u.photo_path);
   if (photoPaths.length) {
-    const { data: signed } = await taCached("avatar_urls:" + photoPaths.length + ":" + photoPaths[photoPaths.length - 1], 1800000, () => sb.storage.from("avatars").createSignedUrls(photoPaths, 3600));
+    const { data: signed } = await taCached("avatar_urls:" + (() => { let h = 0; const j = photoPaths.join("|"); for (let i = 0; i < j.length; i++) h = ((h << 5) - h + j.charCodeAt(i)) | 0; return h; })(), 1800000, () => sb.storage.from("avatars").createSignedUrls(photoPaths, 3600));
     (signed || []).forEach(s => { if (s.path && s.signedUrl) urlMap[s.path] = s.signedUrl; });
   }
 
@@ -1616,7 +1671,7 @@ async function renderUsers() {
       <div class="item" data-urow data-urole="${esc(u.role)}" data-usearch="${esc((u.full_name + " " + (u.phone || "") + " " + (u.roll_number || "") + " " + (u.session || "") + " " + enrOf(u.id).map(className).join(" ") + " " + roleName(u.role)).toLowerCase())}" style="align-items:flex-start">
         ${u.photo_path && urlMap[u.photo_path]
           ? `<img src="${urlMap[u.photo_path]}" alt="" class="zoomable" title="Tap to view larger" data-zoom="${urlMap[u.photo_path]}" style="width:44px; height:44px; border-radius:50%; object-fit:cover; flex:0 0 auto">`
-          : `<div class="avatar" style="width:44px; height:44px; font-size:17px">${esc((u.full_name || "?").trim()[0].toUpperCase())}</div>`}
+          : `<div class="avatar" style="width:44px; height:44px; font-size:17px">${esc(((u.full_name || "?").trim()[0] || "?").toUpperCase())}</div>`}
         <div style="flex:1">
           <div class="t">${esc(u.full_name)} ${u.id === me.id ? '<span class="pill gold">You</span>' : ""}</div>
           <div class="s">${esc(roleName(u.role))}${u.role === "student" ? " • " + (enrOf(u.id).map(className).join(", ") || "No class") : ""}
@@ -1657,15 +1712,26 @@ async function renderUsers() {
       </div>`).join("")}
   </div>`;
 
-  $app.querySelectorAll("[data-role]").forEach(sel => sel.onchange = async () => {
-    if (sel.dataset.role === me.id) { toast("Apna role khud nahi badal sakte"); renderUsers(); return; }
-    const { error } = await sb.from("profiles").update({ role: sel.value }).eq("id", sel.dataset.role);
-    if (error) return toast("Error: " + error.message);
-    toast("Role changed ✅"); renderUsers();
+  $app.querySelectorAll("[data-role]").forEach(sel => {
+    sel.dataset.prev = sel.value;
+    sel.onchange = async () => {
+      const prev = sel.dataset.prev, next = sel.value;
+      const revert = () => { sel.value = prev; };
+      if (sel.dataset.role === me.id) { toast("Apna role khud nahi badal sakte"); revert(); return; }
+      const target = (users || []).find(u => u.id === sel.dataset.role);
+      if (prev === "admin" && next !== "admin" && (users || []).filter(u => u.role === "admin").length <= 1) {
+        toast("Aakhiri admin ka role nahi badal sakte — pehle kisi aur ko admin banayein", 4200); revert(); return;
+      }
+      if (!(await taConfirm(`${target ? target.full_name : "User"} ka role "${prev}" se "${next}" karein?`))) { revert(); return; }
+      const { data: upd, error } = await sb.from("profiles").update({ role: next }).eq("id", sel.dataset.role).select("id,role");
+      if (error || !upd || !upd.length) { toast("Role nahi badla — " + (error ? friendlyErr(error) : "anumati check karein")); revert(); return; }
+      sel.dataset.prev = next;
+      toast("Role changed ✅"); renderUsers();
+    };
   });
   $app.querySelectorAll("[data-unenroll]").forEach(b => b.onclick = async () => {
     const [uid, cid] = b.dataset.unenroll.split(":");
-    if (!confirm(`Remove this student from ${className(+cid)}? Their old results, fees and attendance will stay saved.`)) return;
+    if (!(await taConfirm(`Remove this student from ${className(+cid)}? Their old results, fees and attendance will stay saved.`))) return;
     const { error } = await sb.from("enrollments").delete().eq("user_id", uid).eq("class_id", +cid);
     if (error) return toast("Error: " + error.message);
     toast("Removed from class ✅"); renderUsers();
@@ -1681,8 +1747,8 @@ async function renderUsers() {
   });
   $app.querySelectorAll("[data-deluser]").forEach(b => b.onclick = async () => {
     const name = b.dataset.delname;
-    if (!confirm(`Delete "${name}"? Their fees, results, attendance, submissions — all data will be deleted and they will no longer be able to log in.`)) return;
-    if (!confirm("Are you sure? This cannot be undone.")) return;
+    if (!(await taConfirm(`Delete "${name}"? Their fees, results, attendance, submissions — all data will be deleted and they will no longer be able to log in.`))) return;
+    if (!(await taConfirm("Are you sure? This cannot be undone."))) return;
     const { data: gone, error } = await sb.rpc("ta_delete_account", { p_user_id: b.dataset.deluser });
     if (error) return toast("Error: " + error.message);
     if (gone !== true) return toast("❌ Not deleted — please tell me");
@@ -1691,7 +1757,7 @@ async function renderUsers() {
   $app.querySelectorAll("[data-suspend]").forEach(b => b.onclick = async () => {
     const toActive = b.dataset.suspendTo === "1";
     if (b.dataset.suspend === me.id) return toast("Apna khata khud suspend nahi kar sakte");
-    if (!toActive && !confirm("Is khate ko suspend karein? User login ke baad app nahi khol payega, jab tak Resume na karein.")) return;
+    if (!toActive && !(await taConfirm("Is khate ko suspend karein? User login ke baad app nahi khol payega, jab tak Resume na karein."))) return;
     const { error } = await sb.from("profiles").update({ is_active: toActive }).eq("id", b.dataset.suspend);
     if (error) return toast("Error: " + error.message);
     toast(toActive ? "Account resumed \u2705" : "Account suspended \u23f8"); renderUsers();
@@ -2119,16 +2185,16 @@ async function renderStudy(force) {
   $app.querySelectorAll("[data-sedit]").forEach(b => b.onclick = async () => {
     const [type, id] = b.dataset.sedit.split(":");
     const src = type === "note" ? noteById(+id) : matById(+id); if (!src) return;
-    const title = prompt("Title", src.title || ""); if (title === null) return;
+    const title = await taPrompt("Title", src.title || ""); if (title === null) return;
     if (!title.trim()) return toast("Title khaali nahi ho sakta");
     const patch = { title: title.trim() };
     if (type === "note") {
-      const body = prompt("Note text", src.body || ""); if (body === null) return;
+      const body = await taPrompt("Note text", src.body || ""); if (body === null) return;
       patch.body = body.trim() || null;
     } else {
-      const desc = prompt("Description", src.description || ""); if (desc === null) return;
+      const desc = await taPrompt("Description", src.description || ""); if (desc === null) return;
       patch.description = desc.trim() || null;
-      const url = prompt("External link (khaali = koi link nahi)", src.external_url || ""); if (url === null) return;
+      const url = await taPrompt("External link (khaali = koi link nahi)", src.external_url || ""); if (url === null) return;
       if (url.trim() && !safeLink(url.trim())) return toast("Link https:// se shuru hona chahiye");
       patch.external_url = safeLink(url.trim()) || null;
     }
@@ -2340,21 +2406,23 @@ let testSearch = "";
 /* v93: picker ke sawal sirf Create tab khulne par, sirf chuni class/
    subject ke — pehle har Tests render par poora 4,298-question bank
    (5 sequential page) download hota tha, list dekhne par bhi. */
-const pickerCache = new Map();
+const pickerCache = new Map(); // key -> {t, v}; 5-min TTL
 async function fetchPickerQuestions(classId, subjectId) {
   const key = classId + ":" + (subjectId || "");
-  if (pickerCache.has(key)) return pickerCache.get(key);
+  const hit = pickerCache.get(key);
+  if (hit && Date.now() - hit.t < 300000) return hit.v;
   const all = [];
   for (let off = 0; off < 20000; off += 1000) {
     let q = sb.from("questions").select("id,class_id,subject_id,chapter_id,question_text,qtype,marks")
       .eq("class_id", classId).order("created_at", { ascending: false }).range(off, off + 999);
     if (subjectId) q = q.eq("subject_id", +subjectId);
     const { data, error } = await q;
-    if (error || !data || !data.length) break;
+    if (error) { toast("Questions load nahi hue — network check karke dobara try karein", 4200); return all; } // partial/error cache NAHI
+    if (!data || !data.length) break;
     all.push(...data);
     if (data.length < 1000) break;
   }
-  pickerCache.set(key, all);
+  pickerCache.set(key, { t: Date.now(), v: all });
   return all;
 }
 let testsDataCache = null; // v93: filter/tab par refetch nahi
@@ -2730,8 +2798,13 @@ async function renderTests(force) {
     $app.querySelectorAll("[data-tpub]").forEach(b => b.onclick = async () => {
       const [id, st] = b.dataset.tpub.split(":");
       const publishing = st !== "published";
-      const { error } = await sb.from("tests").update({ status: publishing ? "published" : "draft" }).eq("id", +id);
+      if (publishing) {
+        const { count: qn } = await sb.from("test_questions").select("question_id", { count: "exact", head: true }).eq("test_id", +id);
+        if (!qn) return toast("Khali test publish nahi hoga — pehle questions jodein", 4200);
+      }
+      const { data: upd, error } = await withBusy(b, () => sb.from("tests").update({ status: publishing ? "published" : "draft" }).eq("id", +id).select("id,status")) || {};
       if (error) return toast("Error: " + error.message);
+      if (!upd || !upd.length) return toast("Badlav save nahi hua — anumati check karein");
       if (publishing) {
         const t = allTests.find(x => x.id === +id);
         if (t) await notifyClassStudents(t.class_id, "test", "📝 New Test: " + t.title, "A new test has started — go to the Tests section and take it.");
@@ -2739,29 +2812,37 @@ async function renderTests(force) {
       renderTests(true);
     });
     $app.querySelectorAll("[data-tdel]").forEach(b => b.onclick = async () => {
-      if (!confirm("Test archive karein? Test list se hat jayega, purane results safe rahenge.")) return;
-      const { error } = await sb.from("tests").update({ status: "archived" }).eq("id", +b.dataset.tdel);
+      if (!(await taConfirm("Test archive karein? Test list se hat jayega, purane results safe rahenge."))) return;
+      const { data: upd, error } = await sb.from("tests").update({ status: "archived" }).eq("id", +b.dataset.tdel).select("id");
       if (error) return toast("Error: " + error.message);
+      if (!upd || !upd.length) return toast("Archive nahi hua — anumati check karein");
       toast("Test archived \ud83d\uddc4"); renderTests(true);
     });
     $app.querySelectorAll("[data-trelease]").forEach(b => b.onclick = async () => {
-      if (!confirm("Release results for this test? Students will see score and explanations.")) return;
-      const { error } = await sb.from("tests").update({ results_released: true }).eq("id", +b.dataset.trelease);
+      if (!(await taConfirm("Release results for this test? Students will see score and explanations."))) return;
+      const { data: upd, error } = await sb.from("tests").update({ results_released: true }).eq("id", +b.dataset.trelease).select("id");
       if (error) return toast("Error: " + error.message);
+      if (!upd || !upd.length) return toast("Release nahi hua — anumati check karein");
       toast("Results released ✅"); renderTests(true);
     });
     $app.querySelectorAll("[data-tshuffle]").forEach(b => b.onclick = async () => {
       const [id, on] = b.dataset.tshuffle.split(":");
-      const { error } = await sb.from("tests").update({ shuffle_questions: on !== "1" }).eq("id", +id);
+      const { data: upd, error } = await sb.from("tests").update({ shuffle_questions: on !== "1" }).eq("id", +id).select("id");
       if (error) return toast("Error: " + error.message);
+      if (!upd || !upd.length) return toast("Badlav save nahi hua — anumati check karein");
       toast(on === "1" ? "🔀 Shuffle OFF — sawal wahi kram me milenge" : "🔀 Shuffle ON"); renderTests(true);
     });
     $app.querySelectorAll("[data-tresults]").forEach(b => b.onclick = () => renderTestResults(+b.dataset.tresults));
     $app.querySelectorAll("[data-tpreview]").forEach(b => b.onclick = () => previewTest(allTests.find(x => x.id === +b.dataset.tpreview)));
     $app.querySelectorAll("[data-tinst]").forEach(b => b.onclick = async () => {
       const [id, on] = b.dataset.tinst.split(":");
-      const { error } = await sb.from("tests").update({ instant_feedback: on !== "1" }).eq("id", +id);
+      if (on !== "1") {
+        const { count: liveN } = await sb.from("test_attempts").select("id", { count: "exact", head: true }).eq("test_id", +id).eq("status", "in_progress");
+        if (liveN && !(await taConfirm(`${liveN} student(s) ka attempt abhi chal raha hai. Practice Mode ON karne se unhe jawab chunte hi sahi jawab dikhne lagega.\n\nPhir bhi ON karein?`))) return;
+      }
+      const { data: upd, error } = await sb.from("tests").update({ instant_feedback: on !== "1" }).eq("id", +id).select("id");
       if (error) return toast("Error: " + error.message);
+      if (!upd || !upd.length) return toast("Badlav save nahi hua — anumati check karein");
       toast(on === "1" ? "⚡ Practice Mode बंद — उत्तर सबमिट के बाद दिखेंगे" : "⚡ Practice Mode चालू — उत्तर चुनते ही व्याख्या दिखेगी");
       renderTests(true);
     });
@@ -2846,6 +2927,7 @@ async function renderTestResults(testId) {
    Poore marks = Sahi; kam (aanshik) marks par jawab review me Wrong dikhega
    par marks total me jud jayenge. */
 let gradingFilter = "pending";
+const gradingTyped = {}; // v98: type kiye marks re-render par na udein
 function gradeAnsText(a) {
   if (a === null || a === undefined) return "— (not given)";
   if (Array.isArray(a)) return a.length ? a.map(x => String(x)).join(", ") : "— (not given)";
@@ -2877,28 +2959,33 @@ async function renderGrading() {
       ${r.model_answer ? `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:#e8f7ee; border:1.5px solid var(--ok)"><b>Model answer:</b> ${esc(gradeAnsText(r.model_answer))}</div>` : `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:#fdecec; border:1.5px solid var(--bad)"><b>⚠️ Model answer set nahi hai</b> — apne vivek se marks dein aur Question Bank me model answer jod dein।</div>`}
       ${r.explanation ? `<div class="expl-box">💡 <b>Explanation:</b> ${esc(r.explanation)}</div>` : ""}
       <div class="row" style="margin-top:12px; gap:8px; flex-wrap:wrap; align-items:center">
-        <input type="number" id="gr-marks-${i}" min="0" max="${r.q_marks}" step="0.5" value="${r.is_correct !== null ? r.marks_awarded : r.q_marks}" style="width:110px">
+        <input type="number" id="gr-marks-${i}" min="0" max="${r.q_marks}" step="0.5" value="${r.is_correct !== null ? r.marks_awarded : (gradingTyped[r.attempt_id + ":" + r.question_id] ?? "")}" placeholder="0–${r.q_marks}" style="width:110px">
         <span class="muted">/ ${r.q_marks} marks</span>
         <button class="light small" data-gr-full="${i}">✅ Full marks</button>
         <button class="light small" data-gr-zero="${i}">❌ 0 marks</button>
-        <button class="gold small" data-gr-save="${i}">💾 Save marks</button>
+        <button class="gold small" data-gr-save="${i}" ${r.is_correct === null && !(gradingTyped[r.attempt_id + ":" + r.question_id] ?? "") ? "disabled" : ""}>💾 Save marks</button>
       </div>
       <p class="muted" style="margin:8px 0 0">Poore marks = Sahi ✅, kam marks = aanshik (result me Wrong dikhega par marks total me jud jayenge)।</p>
     </div>`).join("") : `<div class="card"><p class="muted">${gradingFilter === "pending" ? "Koi pending jawab nahi hai — jab koi student MCQ-multi, short ya descriptive jawab dega, to wo yahan dikhega।" : "Abhi koi graded jawab nahi hai।"}</p></div>`}`;
   $app.querySelectorAll("[data-gf]").forEach(b => b.onclick = () => { gradingFilter = b.dataset.gf; renderGrading(); });
   list.forEach((r, i) => {
     const inp = document.getElementById(`gr-marks-${i}`);
-    $app.querySelector(`[data-gr-full="${i}"]`).onclick = () => { inp.value = r.q_marks; };
-    $app.querySelector(`[data-gr-zero="${i}"]`).onclick = () => { inp.value = 0; };
+    const saveBtn = $app.querySelector(`[data-gr-save="${i}"]`);
+    const syncSave = () => { const v = inp.value.trim(); gradingTyped[r.attempt_id + ":" + r.question_id] = v;
+      const m = Number(v); saveBtn.disabled = v === "" || isNaN(m) || m < 0 || m > Number(r.q_marks); };
+    inp.oninput = syncSave; syncSave();
+    $app.querySelector(`[data-gr-full="${i}"]`).onclick = () => { inp.value = r.q_marks; syncSave(); };
+    $app.querySelector(`[data-gr-zero="${i}"]`).onclick = () => { inp.value = 0; syncSave(); };
     $app.querySelector(`[data-gr-save="${i}"]`).onclick = async (e) => {
       const btn = e.currentTarget; btn.disabled = true; btn.textContent = "Saving…";
-      const m = Number(inp.value);
+      const m = inp.value.trim() === "" ? NaN : Number(inp.value);
       if (isNaN(m) || m < 0 || m > Number(r.q_marks)) { toast(`Marks 0 se ${r.q_marks} ke beech hone chahiye`); btn.disabled = false; btn.textContent = "💾 Save marks"; return; }
       const { data, error } = await sb.rpc("grade_response", { p_attempt_id: r.attempt_id, p_question_id: r.question_id, p_marks: m });
       if (error) { toast("Error: " + error.message); btn.disabled = false; btn.textContent = "💾 Save marks"; return; }
       const t = data && data[0];
       toast(`✅ Marks save ho gaye — naya total: ${t ? `${t.score}/${t.max_score} (${t.percent}%)` : ""}`);
-      renderGrading();
+      delete gradingTyped[r.attempt_id + ":" + r.question_id];
+      renderGrading(); // baaki typed marks gradingTyped se wapas bhar jayenge
     };
   });
 }
@@ -3020,7 +3107,10 @@ function taQueueStore(attemptId, qid) {
     const q = taQueueLoad(attemptId);
     q[qid] = { answer: run.answers.get(qid) ?? null, review: run.review.has(qid), pending: !(run.synced && run.synced.has(qid)), ts: Date.now() };
     localStorage.setItem(taQueueKey(attemptId), JSON.stringify(q));
-  } catch (e) {}
+  } catch (e) {
+    if (!taQueueStore._warned) { taQueueStore._warned = true;
+      toast("⚠️ Phone storage bhar gaya hai — jawab phone me save nahi ho pa raha. Internet on rakhein taaki jawab server par jaye.", 6000); }
+  }
 }
 function taQueueClear(attemptId) { try { localStorage.removeItem(taQueueKey(attemptId)); } catch (e) {} }
 async function taSyncPending() {
@@ -3909,7 +3999,7 @@ async function renderMore() {
     <div class="card" style="text-align:center">
       ${myPhoto
         ? `<img src="${myPhoto}" alt="" class="zoomable" title="Tap to view larger" data-zoom="${myPhoto}" style="width:76px; height:76px; border-radius:50%; object-fit:cover; margin:4px auto 10px; display:block; border:3px solid var(--gold)">`
-        : `<div class="avatar" style="width:76px; height:76px; font-size:30px; margin:4px auto 10px">${esc((profile.full_name || "T").trim()[0].toUpperCase())}</div>`}
+        : `<div class="avatar" style="width:76px; height:76px; font-size:30px; margin:4px auto 10px">${esc(((profile.full_name || "T").trim()[0] || "?").toUpperCase())}</div>`}
       <div style="font-size:19px; font-weight:900; color:var(--navy)">${esc(profile.full_name)}</div>
       <div class="muted">${esc(me.email)}</div>
       <div style="margin-top:8px"><span class="pill gold">${esc(roleName(profile.role))}</span></div>
@@ -3962,6 +4052,7 @@ async function renderMore() {
       <div class="menu-item"><span class="mi">👨‍🏫</span>Director<span class="arr">Ashutosh Kumar</span></div>
     </div>
     ${isStaff() ? `<div class="card"><h3>🔑 Change Password</h3>
+      <label>Current Password</label><input type="password" id="mnp0" autocomplete="current-password" placeholder="Abhi wala password">
       <label>New Password</label><input type="password" id="mnp1" autocomplete="new-password" placeholder="At least 6 characters">
       <label>New Password Again</label><input type="password" id="mnp2" autocomplete="new-password" placeholder="Type it again">
       <div class="error" id="mnpErr"></div>
@@ -3974,6 +4065,10 @@ async function renderMore() {
     const p1 = document.getElementById("mnp1").value, p2 = document.getElementById("mnp2").value;
     if (p1.length < 6) { err.textContent = "Password kam se kam 6 akshar ka rakhein"; return; }
     if (p1 !== p2) { err.textContent = "Dono password ek jaise nahi hain"; return; }
+    const cur = document.getElementById("mnp0").value;
+    if (!cur) { err.textContent = "Pehle abhi wala password likhein"; return; }
+    const { error: reErr } = await sb.auth.signInWithPassword({ email: me.email, password: cur });
+    if (reErr) { err.textContent = "Abhi wala password galat hai"; return; }
     const { error } = await sb.auth.updateUser({ password: p1 });
     if (error) { err.textContent = error.message; return; }
     toast("🔑 Password badal gaya"); document.getElementById("mnp1").value = ""; document.getElementById("mnp2").value = "";
@@ -4009,7 +4104,7 @@ async function renderProfile() {
     <div class="card" style="text-align:center">
       ${myPhoto
         ? `<img src="${myPhoto}" alt="" class="zoomable" data-zoom="${myPhoto}" style="width:76px; height:76px; border-radius:50%; object-fit:cover; margin:4px auto 10px; display:block; border:3px solid var(--gold)">`
-        : `<div class="avatar" style="width:76px; height:76px; font-size:30px; margin:4px auto 10px">${esc((profile.full_name || "T").trim()[0].toUpperCase())}</div>`}
+        : `<div class="avatar" style="width:76px; height:76px; font-size:30px; margin:4px auto 10px">${esc(((profile.full_name || "T").trim()[0] || "?").toUpperCase())}</div>`}
       <div style="font-size:19px; font-weight:900; color:var(--navy)">${esc(profile.full_name)}</div>
       <div class="muted">${classNames ? esc(classNames) + " • " : ""}${esc(roleName(profile.role))}</div>
       <div class="muted">${esc(me.email || "")}</div>
@@ -4049,6 +4144,7 @@ async function renderProfile() {
         : `<p class="muted" style="margin:0">यह ब्राउज़र फ़ोन सूचना नहीं देता — ऐप को Chrome में खोलें।</p>`}
     </div>
     <div class="card"><h3>🔑 पासवर्ड बदलें</h3>
+      <label>अभी का पासवर्ड</label><input type="password" id="np0" autocomplete="current-password" placeholder="अभी वाला पासवर्ड">
       <label>नया पासवर्ड</label><input type="password" id="np1" autocomplete="new-password" placeholder="कम से कम 6 अक्षर">
       <label>नया पासवर्ड फिर से</label><input type="password" id="np2" autocomplete="new-password" placeholder="दोबारा लिखें">
       <div class="error" id="npErr"></div>
@@ -4076,6 +4172,10 @@ async function renderProfile() {
     const p1 = document.getElementById("np1").value, p2 = document.getElementById("np2").value;
     if (p1.length < 6) { err.textContent = "पासवर्ड कम से कम 6 अक्षरों का रखें"; return; }
     if (p1 !== p2) { err.textContent = "दोनों पासवर्ड एक जैसे नहीं हैं"; return; }
+    const cur = document.getElementById("np0").value;
+    if (!cur) { err.textContent = "पहले अभी वाला पासवर्ड लिखें"; return; }
+    const { error: reErr } = await sb.auth.signInWithPassword({ email: me.email, password: cur });
+    if (reErr) { err.textContent = "अभी वाला पासवर्ड गलत है"; return; }
     const { error } = await sb.auth.updateUser({ password: p1 });
     if (error) { err.textContent = error.message; return; }
     toast("🔑 पासवर्ड बदल गया है");
@@ -4086,6 +4186,27 @@ async function renderProfile() {
 
 /* ---------------- Start ---------------- */
 sb.auth.onAuthStateChange((event) => {
+  if (event === "PASSWORD_RECOVERY") {
+    document.body.classList.add("auth-mode");
+    $tabbar.classList.add("hidden"); $logout.classList.add("hidden");
+    $app.innerHTML = `<div class="card"><h3>🔑 नया पासवर्ड बनाएँ</h3>
+      <label>नया पासवर्ड</label><input type="password" id="rec1" autocomplete="new-password" placeholder="कम से कम 6 अक्षर">
+      <label>नया पासवर्ड फिर से</label><input type="password" id="rec2" autocomplete="new-password" placeholder="दोबारा लिखें">
+      <div class="error" id="recErr"></div>
+      <button class="gold" id="recGo" style="width:100%">पासवर्ड सेव करें</button></div>`;
+    document.getElementById("recGo").onclick = async () => {
+      const err = document.getElementById("recErr"); err.textContent = "";
+      const p1 = document.getElementById("rec1").value, p2 = document.getElementById("rec2").value;
+      if (p1.length < 6) { err.textContent = "पासवर्ड कम से कम 6 अक्षरों का रखें"; return; }
+      if (p1 !== p2) { err.textContent = "दोनों पासवर्ड एक जैसे नहीं हैं"; return; }
+      const { error } = await sb.auth.updateUser({ password: p1 });
+      if (error) { err.textContent = error.message; return; }
+      toast("🔑 पासवर्ड बदल गया — अब लॉगिन करें");
+      try { history.replaceState({}, "", location.pathname); } catch (_) {}
+      await sb.auth.signOut(); renderAuth("login");
+    };
+    return;
+  }
   if (event === "SIGNED_OUT" && profile && !window.__taSigningOut) {
     profile = null; me = null;
     toast("Session khatm ho gaya — dobara login karein", 5000);
@@ -4117,6 +4238,7 @@ async function renderNotifs(force) {
     ]);
     if (firstErr(...notifRes)) { showLoadError("🔔 Notifications", () => renderNotifs(true), firstErr(...notifRes)); return; }
     rows = notifRes[0].data; anns = notifRes[1].data;
+    if (!isStaff()) { const mine = new Set(myClasses.map(c => c.id)); anns = (anns || []).filter(a => !a.class_id || mine.has(a.class_id)); }
     notifDataCache = { t: Date.now(), rows, anns };
   }
   const annCls = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
@@ -4177,10 +4299,11 @@ let liveDataCache = null;
 async function renderLive(force) {
   const clsName = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
   const liveClassIds = myClasses.map(c => c.id);
+  const liveSince = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString(); // v98: purani 100 rows upcoming ko na dabayein
   const liveQ = isStaff()
-    ? sb.from("live_classes").select("id,title,class_id,starts_at,meet_link").order("starts_at", { ascending: true })
+    ? sb.from("live_classes").select("id,title,class_id,starts_at,meet_link").gte("starts_at", liveSince).order("starts_at", { ascending: true })
     : (liveClassIds.length
-      ? sb.from("live_classes").select("id,title,class_id,starts_at,meet_link").in("class_id", liveClassIds).order("starts_at", { ascending: true })
+      ? sb.from("live_classes").select("id,title,class_id,starts_at,meet_link").in("class_id", liveClassIds).gte("starts_at", liveSince).order("starts_at", { ascending: true })
       : sb.from("live_classes").select("id,title,class_id,starts_at,meet_link").eq("class_id", -1).order("starts_at", { ascending: true }));
   let rows;
   if (!force && liveDataCache && Date.now() - liveDataCache.t < 30000) rows = liveDataCache.rows;
@@ -4225,25 +4348,28 @@ async function renderLive(force) {
       if (!title) { err.textContent = "Enter a title"; return; }
       if (!/^https?:\/\//i.test(meet_link)) { err.textContent = "Enter a valid join link (starting with https://)"; return; }
       if (!tval) { err.textContent = "Choose the date and time"; return; }
-      const { error } = await sb.from("live_classes").insert({ class_id, title, meet_link, starts_at: new Date(tval).toISOString(), created_by: me.id });
+      const lcBtn = document.getElementById("lcBtn");
+      const { data: lcRow, error } = await withBusy(lcBtn, () => sb.from("live_classes").insert({ class_id, title, meet_link, starts_at: new Date(tval).toISOString(), created_by: me.id }).select("id")) || {};
       if (error) { err.textContent = error.message; return; }
+      if (!lcRow || !lcRow.length) { err.textContent = "Live class nahi bani — dobara try karein"; return; }
       await notifyClassStudents(class_id, "live", "📺 Live Class: " + title, fmt(new Date(tval).toISOString()) + " — you will find the join link in the Live Class section.");
       toast("Live Class created 📺"); renderLive(true);
     };
     $app.querySelectorAll("[data-lcedit]").forEach(b => b.onclick = async () => {
       const r = (rows || []).find(x => x.id === +b.dataset.lcedit); if (!r) return;
-      const title = prompt("Title", r.title || ""); if (title === null) return;
+      const title = await taPrompt("Title", r.title || ""); if (title === null) return;
       if (!title.trim()) return toast("Title khaali nahi ho sakta");
-      const link = prompt("Join link", r.meet_link || ""); if (link === null) return;
+      const link = await taPrompt("Join link", r.meet_link || ""); if (link === null) return;
       if (!safeLink(link.trim())) return toast("Link https:// se shuru hona chahiye");
-      const when = prompt("Date and time (YYYY-MM-DDTHH:MM)", String(r.starts_at || "").slice(0, 16)); if (when === null) return;
+      const localWhen = r.starts_at ? new Date(new Date(r.starts_at).getTime() - new Date(r.starts_at).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
+      const when = await taPrompt("Date and time (YYYY-MM-DDTHH:MM)", localWhen); if (when === null) return;
       const dt = new Date(when); if (isNaN(dt)) return toast("Sahi date/time likhein");
       const { error } = await sb.from("live_classes").update({ title: title.trim(), meet_link: safeLink(link.trim()), starts_at: dt.toISOString() }).eq("id", r.id);
       if (error) return toast("Error: " + error.message);
       toast("Live class updated ✅"); renderLive(true);
     });
     $app.querySelectorAll("[data-lcdel]").forEach(b => b.onclick = async () => {
-      if (!confirm("Delete this live class?")) return;
+      if (!(await taConfirm("Delete this live class?"))) return;
       const { error } = await sb.from("live_classes").delete().eq("id", +b.dataset.lcdel);
       if (error) return toast("Error: " + error.message);
       renderLive(true);
@@ -4693,7 +4819,7 @@ async function renderDoubts(force) {
   const wireEdit = () => {
     $app.querySelectorAll("[data-deditans]").forEach(b => b.onclick = async () => {
       const d = list.find(x => x.id === +b.dataset.deditans); if (!d) return;
-      const txt = prompt("Answer", d.answer_text || ""); if (txt === null) return;
+      const txt = await taPrompt("Answer", d.answer_text || ""); if (txt === null) return;
       if (!txt.trim()) return toast("Answer khaali nahi ho sakta");
       const { error } = await sb.from("doubts").update({ answer_text: txt.trim(), answered_by: me.id, status: "answered", answered_at: new Date().toISOString() }).eq("id", d.id);
       if (error) return toast("Error: " + error.message);
@@ -4701,14 +4827,14 @@ async function renderDoubts(force) {
     });
     $app.querySelectorAll("[data-deditq]").forEach(b => b.onclick = async () => {
       const d = list.find(x => x.id === +b.dataset.deditq); if (!d) return;
-      const txt = prompt("Your question", d.question_text || ""); if (txt === null) return;
+      const txt = await taPrompt("Your question", d.question_text || ""); if (txt === null) return;
       if (!txt.trim()) return toast("Sawal khaali nahi ho sakta");
       const { error } = await sb.from("doubts").update({ question_text: txt.trim() }).eq("id", d.id);
       if (error) return toast("Error: " + error.message);
       toast("Doubt updated ✅"); renderDoubts(true);
     });
     $app.querySelectorAll("[data-dclose]").forEach(b => b.onclick = async () => {
-      if (!confirm("Close this doubt?")) return;
+      if (!(await taConfirm("Close this doubt?"))) return;
       const { error } = await sb.from("doubts").update({ status: "closed" }).eq("id", +b.dataset.dclose);
       if (error) return toast("Error: " + error.message);
       toast("Doubt closed"); renderDoubts(true);
@@ -4741,7 +4867,8 @@ async function renderDoubts(force) {
       const txt = document.getElementById("da-" + id).value.trim();
       const err = document.getElementById("de-" + id);
       if (!txt) { err.textContent = "Write the answer first"; return; }
-      const { error } = await sb.from("doubts").update({ answer_text: txt, answered_by: me.id, status: "answered", answered_at: new Date().toISOString() }).eq("id", id);
+      const { data: upd, error } = await withBusy(b, () => sb.from("doubts").update({ answer_text: txt, answered_by: me.id, status: "answered", answered_at: new Date().toISOString() }).eq("id", id).select("id")) || {};
+      if (!error && (!upd || !upd.length)) { err.textContent = "Answer save nahi hua — anumati check karein"; return; }
       if (error) { err.textContent = error.message; return; }
       const d0 = (list || []).find(x => x.id === id);
       if (d0) await notifyUsers([d0.student_id], "doubt", "✅ Your doubt has been answered", (d0.question_text || "").slice(0, 120));
@@ -4808,7 +4935,7 @@ async function renderHomework(force) {
     const hwRes = await Promise.all([
       isStaff()
         ? sb.from("assignments").select("id,class_id,subject_id,title,instructions,due_at,max_marks,allow_resubmit,status,created_at").order("created_at", { ascending: false })
-        : hwClsQ(sb.from("assignments").select("id,class_id,subject_id,title,instructions,due_at,max_marks,allow_resubmit,status,created_at").order("created_at", { ascending: false })),
+        : hwClsQ(sb.from("assignments").select("id,class_id,subject_id,title,instructions,due_at,max_marks,allow_resubmit,status,created_at").eq("status", "published").order("created_at", { ascending: false })),
       isStaff()
         ? sb.from("submissions").select("id,assignment_id,student_id,body,file_path,submitted_at,marks,feedback,status")
         : sb.from("submissions").select("id,assignment_id,student_id,body,file_path,submitted_at,marks,feedback,status").eq("student_id", me.id),
@@ -4971,20 +5098,21 @@ async function renderHomework(force) {
       const hwMarks = document.getElementById("hw_marks").value.trim();
       if (hwMarks && (!Number.isFinite(+hwMarks) || +hwMarks <= 0)) { err.textContent = "Full Marks 0 se zyada rakhein"; return; }
       const hwClassId2 = +document.getElementById("hw_class").value;
-      const { error } = await sb.from("assignments").insert({
+      const { data: hwRow, error } = await withBusy(addBtn, () => sb.from("assignments").insert({
         teacher_id: me.id, title, class_id: hwClassId2,
         subject_id: document.getElementById("hw_subject").value ? +document.getElementById("hw_subject").value : null,
         instructions: document.getElementById("hw_ins").value.trim() || null,
         due_at: due ? new Date(due + "T23:59:00").toISOString() : null,
         max_marks: hwMarks ? +hwMarks : null,
         allow_resubmit: document.getElementById("hw_resubmit").checked,
-        status: "published" });
+        status: "published" }).select("id")) || {};
       if (error) { err.textContent = error.message; return; }
+      if (!hwRow || !hwRow.length) { err.textContent = "Homework nahi bana — dobara try karein"; return; }
       await notifyClassStudents(hwClassId2, "assignment", "📒 New Homework: " + title, due ? "Last date: " + due : "Homework section me dekhein.");
       toast("होमवर्क भेज दिया गया 📒"); hwViewTab = "list"; renderHomework(true);
     };
     $app.querySelectorAll("[data-hwdel]").forEach(b => b.onclick = async () => {
-      if (!confirm("यह होमवर्क और इसके सभी सबमिशन डिलीट हो जाएँगे। क्या आप पक्का हैं?")) return;
+      if (!(await taConfirm("यह होमवर्क और इसके सभी सबमिशन डिलीट हो जाएँगे। क्या आप पक्का हैं?"))) return;
       const { error } = await sb.from("assignments").delete().eq("id", +b.dataset.hwdel);
       if (error) return toast("Error: " + error.message);
       renderHomework(true);
@@ -5165,6 +5293,7 @@ async function renderAttendance() {
     });
     $app.querySelectorAll("[data-attclear]").forEach(b => b.onclick = async () => {
       const sid = b.dataset.attclear;
+      if (attSaved[sid] && !(await taConfirm("Is student ki saved attendance clear kar dein? Ye record hat jayega."))) return;
       delete attMarks[sid]; paintAtt();
       if (attSaved[sid]) {
         const { error } = await sb.from("attendance").delete().eq("student_id", sid).eq("class_id", attClassId).eq("on_date", attDate).eq("session_slot", attSlot);
@@ -5349,7 +5478,7 @@ async function renderTimetable(force) {
       if (!from || !to) { err.textContent = "Choose the time"; return; }
       if (to <= from) { err.textContent = "End time, start time ke baad hona chahiye"; return; }
       const clash = (entries || []).find(e => e.id !== ttEditId && e.weekday === day && fmt(e.starts_at) < to && from < fmt(e.ends_at));
-      if (clash && !confirm(`Is samay par pehle se period hai: ${subName(clash.subject_id)} (${fmt(clash.starts_at)} – ${fmt(clash.ends_at)}).\n\nPhir bhi ${ttEditId ? "save" : "add"} karein?`)) return;
+      if (clash && !(await taConfirm(`Is samay par pehle se period hai: ${subName(clash.subject_id)} (${fmt(clash.starts_at)} – ${fmt(clash.ends_at)}).\n\nPhir bhi ${ttEditId ? "save" : "add"} karein?`))) return;
       const row = {
         class_id: ttClassId, weekday: day,
         subject_id: document.getElementById("tt_subject").value ? +document.getElementById("tt_subject").value : null,
@@ -5363,7 +5492,7 @@ async function renderTimetable(force) {
     };
     $app.querySelectorAll("[data-ttdel]").forEach(b => b.onclick = async () => {
       const e = (entries || []).find(x => x.id === +b.dataset.ttdel);
-      if (!confirm(`Ye period delete karein?${e ? `\n${WEEKDAYS[e.weekday]} • ${subName(e.subject_id)} • ${fmt(e.starts_at)} – ${fmt(e.ends_at)}` : ""}`)) return;
+      if (!(await taConfirm(`Ye period delete karein?${e ? `\n${WEEKDAYS[e.weekday]} • ${subName(e.subject_id)} • ${fmt(e.starts_at)} – ${fmt(e.ends_at)}` : ""}`))) return;
       const { error } = await sb.from("timetable_entries").delete().eq("id", +b.dataset.ttdel);
       if (error) return toast("Error: " + friendlyErr(error));
       toast("Period deleted"); renderTimetable(true);
@@ -5433,7 +5562,7 @@ async function renderStudio() {
         <p class="muted" style="margin:5px 0 0">${esc(g.class_label || "")}${g.subject ? " • " + esc(g.subject) : ""}${g.chapter ? " • " + esc(g.chapter) : ""} • ${esc(studioLangLabel(g.language_mode))} • ${fmtD(g.created_at)}</p>
         <div class="row" style="margin-top:10px">
           <button class="small" data-vsopen="${g.id}">Open</button>
-          <a href="${esc(g.youtube_url)}" target="_blank" rel="noopener"><button class="light small" type="button">▶ Video</button></a>
+          <a href="${esc(safeLink(g.youtube_url))}" target="_blank" rel="noopener"><button class="light small" type="button">▶ Video</button></a>
           <button class="danger small" data-vsdel="${g.id}">Delete</button>
         </div>
       </div>`).join("") || `<div class="card"><p class="muted">Nothing generated yet — your study material will appear here.</p></div>`}`;
@@ -5449,7 +5578,7 @@ async function renderStudio() {
     renderStudioResult();
   };
   const vsDrop = document.getElementById("vs_drop_pending");
-  if (vsDrop) vsDrop.onclick = () => { if (!confirm("Bana hua material hamesha ke liye hata dein?")) return; try { localStorage.removeItem("ta_studio_pending"); } catch (_) {} renderStudio(); };
+  if (vsDrop) vsDrop.onclick = async () => { if (!(await taConfirm("Bana hua material hamesha ke liye hata dein?"))) return; try { localStorage.removeItem("ta_studio_pending"); } catch (_) {} renderStudio(); };
   const subSel = document.getElementById("vs_subject"), chSel = document.getElementById("vs_chapter");
   const clsSel = document.getElementById("vs_class");
   const fillSubjects = () => {
@@ -5530,7 +5659,7 @@ async function renderStudio() {
     studioCurrent = data; studioTab = "notes"; renderStudioResult();
   });
   $app.querySelectorAll("[data-vsdel]").forEach(b => b.onclick = async () => {
-    if (!confirm("Delete this generated material?")) return;
+    if (!(await taConfirm("Delete this generated material?"))) return;
     const { error } = await sb.from("studio_generations").delete().eq("id", +b.dataset.vsdel);
     if (error) return toast("Error: " + error.message);
     toast("Deleted"); renderStudio();
@@ -5631,7 +5760,7 @@ function renderStudioResult() {
   $app.innerHTML = `
     <button class="light small" id="vs_back">← Back to Video Studio</button>
     <div class="card" style="margin-top:10px"><h3 style="margin:0">🎬 ${esc(p.video_title || g.video_title || "YouTube Video")}</h3>
-      <p class="muted" style="margin:6px 0 0">${esc(g.class_label || "")}${g.subject ? " • " + esc(g.subject) : ""}${g.chapter ? " • " + esc(g.chapter) : ""} • ${esc(studioLangLabel(g.language_mode))} • ${fmtD(g.created_at)} • <a href="${esc(g.youtube_url)}" target="_blank" rel="noopener">▶ Watch video</a></p>
+      <p class="muted" style="margin:6px 0 0">${esc(g.class_label || "")}${g.subject ? " • " + esc(g.subject) : ""}${g.chapter ? " • " + esc(g.chapter) : ""} • ${esc(studioLangLabel(g.language_mode))} • ${fmtD(g.created_at)} • <a href="${esc(safeLink(g.youtube_url))}" target="_blank" rel="noopener">▶ Watch video</a></p>
       <div class="row" style="margin-top:12px;flex-wrap:wrap">
         <button class="small" id="vs_paper">🖨️ Question Paper (PDF)</button>
         <button class="small light" id="vs_key">📄 Answer Key (PDF)</button>
@@ -5655,7 +5784,7 @@ function renderStudioResult() {
     const importable = mcqs.filter(q => !q.doubtful);
     if (!importable.length) return toast("Import layak MCQ nahi hai — saare doubtful hain, pehle video se verify karein");
     if (p.imported_at) return toast("Ye MCQs pehle hi import ho chuke hain");
-    if (!confirm(`Import ${importable.length} MCQs into the Question Bank (${g.class_label}${g.subject ? " • " + g.subject : ""})?${doubtful ? `\n\n🚩 ${doubtful} doubtful MCQ import NAHI honge.` : ""}\nThey will be published for test-building.`)) return;
+    if (!(await taConfirm(`Import ${importable.length} MCQs into the Question Bank (${g.class_label}${g.subject ? " • " + g.subject : ""})?${doubtful ? `\n\n🚩 ${doubtful} doubtful MCQ import NAHI honge.` : ""}\nThey will be published for test-building.`))) return;
     vsImportBtn.disabled = true;
     const { data: existing } = await sb.from("questions").select("question_text").eq("class_id", p.class_id);
     const existingTexts = new Set((existing || []).map(x => String(x.question_text || "").trim().toLowerCase()));
