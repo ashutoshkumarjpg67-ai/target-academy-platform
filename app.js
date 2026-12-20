@@ -74,9 +74,10 @@ const REV_PAGE = 20;
 window.addEventListener("popstate", (e) => {
   if (!profile) return;
   if (run) {
-    if (confirm("A test is in progress — leave it and go to the Tests list? Your attempt will stay saved, and you can resume later with 'Continue'.")) {
-      clearInterval(run.timer); run = null; tab = "tests"; navFromPop = true; renderShell();
-    } else { try { history.pushState({ view: "run" }, ""); } catch (err) {} }
+    try { history.pushState({ view: "run" }, ""); } catch (err) {}
+    taConfirm("A test is in progress — leave it and go to the Tests list? Your attempt will stay saved, and you can resume later with 'Continue'.", { okText: "हाँ, Tests list पर जाएँ" }).then((ok) => {
+      if (ok && run) { clearInterval(run.timer); run = null; window.__taRunActive = false; tab = "tests"; renderShell(); }
+    });
     return;
   }
   if (curView === "result" || curView === "preview") { tab = "tests"; navFromPop = true; renderShell(); return; }
@@ -91,6 +92,25 @@ function toast(msg, ms = 2600) {
 // v66: weak mobile data par ek failed request ka matlab submit-fail nahi
 // hona chahiye — retries ke liye chhota delay helper.
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+/* v96: in-app confirmation modal — native confirm() kuch WebView/automation
+   me chup-chaap dismiss ho jata tha, Submit dead lagta tha. */
+function taConfirm(message, opts = {}) {
+  return new Promise((resolve) => {
+    const ov = document.createElement("div");
+    ov.className = "pal-overlay";
+    ov.innerHTML = `<div class="pal-sheet" role="alertdialog" aria-modal="true">
+      <div class="pal-head"><b>${esc(opts.title || "पक्का करें • Confirm")}</b></div>
+      <p style="white-space:pre-line; line-height:1.6; margin:14px 0">${esc(message)}</p>
+      <button class="gold" data-tac-ok style="width:100%">${esc(opts.okText || "✅ हाँ, आगे बढ़ें")}</button>
+      <button class="light" data-tac-cancel style="width:100%; margin-top:8px">${esc(opts.cancelText || "Cancel")}</button>
+    </div>`;
+    document.body.appendChild(ov);
+    const done = (v) => { ov.remove(); if (!v) toast("रद्द किया गया — कोई बदलाव नहीं हुआ"); resolve(v); };
+    ov.querySelector("[data-tac-ok]").onclick = () => done(true);
+    ov.querySelector("[data-tac-cancel]").onclick = () => done(false);
+    ov.onclick = (e) => { if (e.target === ov) done(false); };
+  });
+}
 const isStaff = () => profile && (profile.role === "admin" || profile.role === "teacher");
 /* v90 (M7): load failure must never look like empty data. */
 const firstErr = (...rs) => { for (const r of rs) if (r && r.error) return r.error; return null; };
@@ -116,7 +136,7 @@ async function subjectNameOf(subjectId) {
   if (!subjectId) return "";
   const { data } = await fetchSubjects();
   const sj = (data || []).find(x => x.id === subjectId);
-  return sj ? sj.name + (sj.name_hi ? " \u2022 " + sj.name_hi : "") : "";
+  return sj ? sj.name + (sj.name_hi && sj.name_hi.trim().toLowerCase() !== sj.name.trim().toLowerCase() ? " \u2022 " + sj.name_hi : "") : "";
 }
 function showLoadError(title, retryFn, err) {
   $app.innerHTML = `<div class="card"><h3>${esc(title)}</h3><p class="muted">Data load nahi ho paya — network check karke dobara try karein. Ye khaali list nahi hai.${err ? `<br><span style="font-size:12.5px">Wajah: ${esc(friendlyErr(err))}</span>` : ""}</p><button class="gold" id="loadRetry" style="width:100%">Retry</button></div>`;
@@ -2340,6 +2360,7 @@ async function fetchPickerQuestions(classId, subjectId) {
 let testsDataCache = null; // v93: filter/tab par refetch nahi
 async function renderTests(force) {
   if (run) { renderRun(); return; }
+  $tabbar.classList.remove("hidden");
   const useCache = !force && testsDataCache && Date.now() - testsDataCache.t < 30000;
   if (!useCache) $app.innerHTML = skeletonHTML("dashboard");
   const testClassIds = myClasses.map(c => c.id);
@@ -2390,7 +2411,9 @@ async function renderTests(force) {
 
   // Subjects present in current tests
   const presentSubIds = [...new Set(allTests.map(t => t.subject_id).filter(Boolean))];
-  const presentSubs = presentSubIds.map(id => subById[id]).filter(Boolean);
+  // v96: 0-test wale subjects (Maths) bhi dropdown me — warna student ko
+  // subject gayab lagta hai. Staff ko saare, student ko apni class ke.
+  const presentSubs = (subjects || []).filter(s => isStaff() || testClassIds.includes(s.class_id));
 
   // Filter tests
   const q = testSearch.trim().toLowerCase();
@@ -2443,19 +2466,21 @@ async function renderTests(force) {
         </div>
       </div>
       <div class="test-chips">
-        <span class="tchip">⏱ ${isUnlimitedTime(t.duration_minutes) ? "Unlimited" : `${t.duration_minutes} min`}</span>
+        <span class="tchip">⏱ ${isUnlimitedTime(t.duration_minutes) ? "Unlimited time" : `${t.duration_minutes} min`}</span>
         <span class="tchip">🎯 ${t.total_marks} marks</span>
         ${t.instant_feedback ? `<span class="tchip tchip-acc">⚡ Practice</span>` : ""}
-        ${!t.max_attempts ? `<span class="tchip">♾️ Unlimited</span>` : `<span class="tchip">🔁 Max ${t.max_attempts}</span>`}
+        ${!t.max_attempts ? `<span class="tchip">♾️ Unlimited attempts</span>` : `<span class="tchip">🔁 Max ${t.max_attempts}</span>`}
         ${+t.negative_marking ? `<span class="tchip tchip-bad">−${t.negative_marking} Neg</span>` : ""}
       </div>
+      ${live && !isStaff() ? `<div class="test-score" style="background:var(--goldsoft); border:1.5px solid var(--gold); border-radius:10px; padding:8px 10px; margin-top:8px">⏳ <b>Ek attempt chal raha hai</b> — Continue dabakar wahin se aage badhein, ya saved answers submit karein.${latest ? " Neeche purana result hai." : ""}</div>` : ""}
       ${latest && !isStaff() && ((t.result_release === "manual" && !t.results_released) || (t.result_release === "after_end" && t.ends_at && Date.now() < new Date(t.ends_at).getTime())) ? `<div class="test-score"><span class="muted">Result abhi jaari nahi hua — jaari hote hi score aur explanation dikhega.</span></div>` : latest ? `<div class="test-score">
         <div class="test-sc-row">
           <span>${latest.passed ? "🏆" : "📝"} मेरा स्कोर: <b>${latest.score}/${latest.max_score}</b> (${pct}%)</span>
           <span class="pill ${latest.passed ? "green" : "red"}">${latest.passed ? "Pass ✅" : "Retry 💪"}</span>
         </div>
         <div class="prog fee-bar"><div style="width:${pct}%; background:${latest.passed ? "var(--ok)" : "var(--bad)"}"></div></div>
-        ${submitted.length > 1 ? `<div class="fee-meta" style="margin-top:6px">📊 पहला प्रयास: <b>${submitted[submitted.length - 1].score}/${submitted[submitted.length - 1].max_score} (${Math.round(+submitted[submitted.length - 1].percent || 0)}%)</b> • 🏆 Practice best: <b>${best.score}/${best.max_score} (${Math.round(+best.percent || 0)}%)</b> • कुल ${submitted.length} attempts</div>
+        ${+latest.max_score !== +t.total_marks ? `<div class="fee-meta" style="margin-top:6px">ℹ️ Is test ke questions baad me update hue hain — purana score ${latest.max_score} marks par tha, ab test ${t.total_marks} marks ka hai.</div>` : ""}
+        ${submitted.length >= 1 ? `<div class="fee-meta" style="margin-top:6px">📊 पहला प्रयास: <b>${submitted[submitted.length - 1].score}/${submitted[submitted.length - 1].max_score} (${Math.round(+submitted[submitted.length - 1].percent || 0)}%)</b> • 🏆 Practice best: <b>${best.score}/${best.max_score} (${Math.round(+best.percent || 0)}%)</b> • कुल ${submitted.length} attempts</div>
         <details style="margin-top:4px"><summary class="muted" style="cursor:pointer; font-size:12.5px">📜 पुराने attempts देखें</summary>
         ${submitted.map((a, i) => `<div class="fee-meta" style="display:flex; justify-content:space-between; gap:8px; padding:4px 0"><span>${i === 0 ? "Latest" : "Attempt " + (submitted.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span><b>${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)</b> <button type="button" class="light small" data-tresult="${a.id}:${t.id}">Result</button></span></div>`).join("")}</details>` : ""}
       </div>` : ""}
@@ -2478,7 +2503,10 @@ async function renderTests(force) {
   };
 
   const groupedTests = () => {
-    if (!filteredTests.length) return `<div class="card"><p class="muted" style="margin:0; text-align:center">${allTests.length ? "इस फ़िल्टर में कोई टेस्ट नहीं मिला।" : "अभी कोई टेस्ट उपलब्ध नहीं है।"}</p></div>`;
+    if (!filteredTests.length) {
+      const selSub = testFilterSubj ? subById[testFilterSubj] : null;
+      return `<div class="card"><p class="muted" style="margin:0; text-align:center">${selSub ? `📭 ${esc(selSub.name)} me abhi koi test nahi hai — jald hi aayega.` : testSearch.trim() ? "🔍 कोई test नहीं मिला — naam dobara check karke search karein." : allTests.length ? "इस फ़िल्टर में कोई टेस्ट नहीं मिला।" : "अभी कोई टेस्ट उपलब्ध नहीं है।"}</p></div>`;
+    }
     const classIds = [...new Set(filteredTests.map(t => t.class_id))];
     return classIds.map(cid => {
       const inClass = filteredTests.filter(t => t.class_id === cid);
@@ -2490,14 +2518,14 @@ async function renderTests(force) {
         if (!inSub.length) return;
         const st = subjStyle(s.name);
         html += `<details class="test-group" open>
-          <summary class="test-subhead"><span class="ts-ic" style="background:${st.c}">${st.i}</span><span style="flex:1">${esc(s.name)}${s.name_hi ? ` • ${esc(s.name_hi)}` : ""}</span><span class="pill">${inSub.length} tests</span></summary>
+          <summary class="test-subhead"><span class="ts-ic" style="background:${st.c}">${st.i}</span><span style="flex:1">${esc(s.name)}${s.name_hi && s.name_hi.trim().toLowerCase() !== s.name.trim().toLowerCase() ? ` • ${esc(s.name_hi)}` : ""}</span><span class="pill">${inSub.length} ${inSub.length === 1 ? "test" : "tests"}</span></summary>
           <div class="fee-list" style="margin-top:10px">${inSub.map(testCard).join("")}</div>
         </details>`;
       });
       const rest = inClass.filter(t => !t.subject_id || !knownIds.has(t.subject_id));
       if (rest.length) {
         html += `<details class="test-group" open>
-          <summary class="test-subhead"><span class="ts-ic" style="background:var(--accent)">📝</span><span style="flex:1">Other Tests</span><span class="pill">${rest.length} tests</span></summary>
+          <summary class="test-subhead"><span class="ts-ic" style="background:var(--accent)">📝</span><span style="flex:1">Other Tests</span><span class="pill">${rest.length} ${rest.length === 1 ? "test" : "tests"}</span></summary>
           <div class="fee-list" style="margin-top:10px">${rest.map(testCard).join("")}</div>
         </details>`;
       }
@@ -2535,7 +2563,7 @@ async function renderTests(force) {
     ${(!isStaff() || testViewTab === "list") ? `
       <div class="card" style="padding:14px 16px">
         <div class="row" style="margin-bottom:10px">
-          <input type="search" id="testSearchIn" value="${esc(testSearch)}" placeholder="🔍 टेस्ट, विषय या अध्याय खोजें…" style="flex:2 1 180px">
+          <input type="search" id="testSearchIn" value="${esc(testSearch)}" placeholder="🔍 टेस्ट खोजें…" style="flex:2 1 180px">
           ${presentSubs.length ? `<select id="testSubjFilter" style="flex:1 1 130px">
             <option value="">सभी विषय</option>
             ${presentSubs.map(s => `<option value="${s.id}" ${String(testFilterSubj) === String(s.id) ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
@@ -2593,10 +2621,13 @@ async function renderTests(force) {
   const tsIn = document.getElementById("testSearchIn");
   if (tsIn) tsIn.oninput = () => {
     testSearch = tsIn.value;
-    const ql = testSearch.trim().toLowerCase();
-    $app.querySelectorAll(".test-card").forEach(c => {
-      c.style.display = !ql || c.textContent.toLowerCase().includes(ql) ? "" : "none";
-    });
+    clearTimeout(tsIn._deb);
+    tsIn._deb = setTimeout(() => {
+      const pos = tsIn.selectionStart;
+      renderTests();
+      const again = document.getElementById("testSearchIn");
+      if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch (e) {} }
+    }, 350);
   };
   const tsSub = document.getElementById("testSubjFilter");
   if (tsSub) tsSub.onchange = () => { testFilterSubj = tsSub.value; renderTests(); };
@@ -2745,7 +2776,7 @@ async function renderTests(force) {
   });
   $app.querySelectorAll("[data-tsubmitlive]").forEach(b => b.onclick = async () => {
     const [aid, tid] = b.dataset.tsubmitlive.split(":");
-    if (!confirm("Saved answers submit kar dein?\n\nIske baad ye attempt band ho jayega aur result/explanation dikhega. Naya attempt phir shuru kar sakte hain.")) return;
+    if (!await taConfirm("Saved answers submit kar dein?\n\nIske baad ye attempt band ho jayega aur result/explanation dikhega. Naya attempt phir shuru kar sakte hain.", { okText: "✅ हाँ, Submit करें" })) return;
     b.disabled = true; b.textContent = "⏳ Submitting…";
     const { error } = await sb.rpc("submit_attempt", { p_attempt_id: +aid });
     if (error && !/already submitted/i.test(error.message || "")) {
@@ -2949,7 +2980,10 @@ function shuffleForAttempt(qs, attemptId) {
     const c = { ...q };
     if (Array.isArray(q.options) && q.options.length > 1 &&
         (q.qtype === "mcq_single" || q.qtype === "mcq_multi" || q.qtype === "true_false")) {
-      c.options = shuffleArr(q.options, rnd);
+      // v96: option order sirf attempt+question se — revisit/resume par wahi
+      // kram, question-order badalne se options nahi badalte.
+      const qrnd = attemptRng(((Number(attemptId) * 2654435761) ^ (Number(q.question_id || q.id || 0) * 40503)) % 4294967296 || 1);
+      c.options = shuffleArr(q.options, qrnd);
     }
     return c;
   });
@@ -3033,7 +3067,7 @@ function confirmStartTest(test, myAttempts) {
   ov.querySelector("#csCancel").onclick = close;
   ov.onclick = (e) => { if (e.target === ov) close(); };
   sb.from("test_questions").select("question_id", { count: "exact", head: true }).eq("test_id", test.id)
-    .then(({ count }) => { const el = ov.querySelector("#csQCount"); if (el) el.textContent = count != null ? count + " प्रश्न" : "—"; })
+    .then(({ count }) => { const el = ov.querySelector("#csQCount"); if (el) el.textContent = (count != null && count > 0 ? count : test.total_marks) + " प्रश्न"; })
     .catch(() => {});
   ov.querySelector("#csGo").onclick = async () => {
     close();
@@ -3118,11 +3152,22 @@ async function startTest(test, myAttempts) {
     if (row.pending) run.synced.delete(+qid);
   });
   taSyncPending();
+  // v96: resume wahi question jahan chhoda tha (localStorage), warna pehla
+  // bina-jawab wala question.
+  try {
+    const lastIdx = parseInt(localStorage.getItem("ta_lastq_" + attempt.id) || "", 10);
+    if (Number.isInteger(lastIdx) && lastIdx >= 0 && lastIdx < run.qs.length) run.idx = lastIdx;
+    else {
+      const firstOpen = run.qs.findIndex(x => { const a = run.answers.get(x.question_id); return !(a && a[0] != null && String(a[0]).trim() !== ""); });
+      if (firstOpen > 0) run.idx = firstOpen;
+    }
+  } catch (e) {}
   testsDataCache = null; // attempt haal badal gaya
   window.__taRunActive = true;
   curView = "run"; hidePageHead();
   try { history.pushState({ view: "run" }, ""); } catch (e) {}
   renderRun();
+  window.scrollTo({ top: 0 });
   run.timer = setInterval(tickTimer, 500); tickTimer();
   // v93: practice resume par explanation background me — pehle har
   // jawab ke liye sequential reveal RPC test khulne se pehle hota tha
@@ -3157,7 +3202,11 @@ function tickTimer() {
   // auto-submit, so resuming an old attempt can no longer score 0 instantly.
   if (!run.endsAt) {
     const el = document.getElementById("tTimer");
-    if (el) el.textContent = "⏱ Unlimited";
+    if (el) {
+      const started = run.attempt && run.attempt.started_at ? new Date(run.attempt.started_at).getTime() : Date.now();
+      const s = Math.max(0, Math.floor((Date.now() - started) / 1000));
+      el.textContent = `⏱ ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")} • Unlimited`;
+    }
     return;
   }
   const left = run.endsAt - Date.now();
@@ -3272,23 +3321,26 @@ function updateRunMeta() {
   const pos = document.getElementById("runPos");
   if (pos) pos.textContent = `प्रश्न ${run.idx + 1} / ${total}`;
   const bar = document.getElementById("runProg");
-  if (bar) bar.style.width = (total ? ((run.idx + 1) / total) * 100 : 0) + "%";
+  if (bar) bar.style.width = (total ? (n / total) * 100 : 0) + "%";
 }
 function qAnswered(q) {
   const a = run.answers.get(q.question_id);
   return a !== undefined && a !== null && a[0] !== undefined && a[0] !== null && String(a[0]).trim() !== "";
 }
 function palGridHTML() {
+  const visited = run.visited || new Set();
+  const skipped = run.qs.filter(q => !qAnswered(q) && visited.has(q.question_id)).length;
+  const untouched = run.qs.length - run.qs.filter(qAnswered).length - skipped;
   return `<div class="pal-grid">${run.qs.map((q, i) => {
-    const cls = ["pal-btn", qAnswered(q) ? "ans" : "", run.review.has(q.question_id) ? "mk" : "", i === run.idx ? "cur" : ""].join(" ");
+    const cls = ["pal-btn", qAnswered(q) ? "ans" : visited.has(q.question_id) ? "skp" : "", run.review.has(q.question_id) ? "mk" : "", i === run.idx ? "cur" : ""].join(" ");
     return `<button class="${cls}" data-pal="${i}">${i + 1}${run.review.has(q.question_id) ? `<span class="pal-dot"></span>` : ""}</button>`;
   }).join("")}</div>
   <div class="pal-legend">
     <span><i class="lg ans"></i>उत्तर दिया (${run.qs.filter(qAnswered).length})</span>
-    <span><i class="lg"></i>छोड़े/बाकी (${run.qs.length - run.qs.filter(qAnswered).length})</span>
-    <span><i class="lg mk"></i>चिह्नित</span>
+    <span><i class="lg skp"></i>छोड़ा (${skipped})</span>
+    <span><i class="lg"></i>अभी देखा नहीं (${untouched})</span>
+    <span><i class="lg mk"></i>चिह्नित (${run.review.size})</span>
     <span><i class="lg cur"></i>वर्तमान प्रश्न</span>
-    <span><i class="lg"></i>बाकी</span>
   </div>`;
 }
 async function flushCurrentInput() {
@@ -3319,9 +3371,11 @@ async function confirmSubmit() {
   if (!run || submitting) return;
   flushCurrentInput();
   const n = runAnsweredCount(), total = run.qs.length;
-  if (!confirm(n === 0
+  const marked = run.review ? run.review.size : 0;
+  if (!await taConfirm(n === 0
     ? "Submit with no answers?\n\n⚠️ Score 0 hoga aur ye attempt band ho jayega."
-    : `Submit the test?\n\nAnswered: ${n} of ${total}${n < total ? `\n⚠️ ${total - n} question(s) are still unanswered.` : ""}\n\nYou will not be able to change answers after this.`)) return;
+    : `Submit the test?\n\nAnswered: ${n} of ${total}${n < total ? `\n⚠️ ${total - n} question(s) are still unanswered.` : ""}${marked ? `\n🔖 ${marked} question(s) review ke liye marked hain — submit ke baad unhe badal nahi sakenge.` : ""}\n\nYou will not be able to change answers after this.`,
+    { title: "✅ Submit Test", okText: "✅ हाँ, Submit करें" })) return;
   submitting = true;
   const btn = document.getElementById("finalSubmit");
   if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving & Submitting…"; }
@@ -3497,11 +3551,15 @@ function runHeadHTML() {
         <span class="timer-pill" id="tTimer">⏱ --:--</span>
       </div>
       <div class="run-prog-row"><span id="runPos">प्रश्न ${run.idx + 1} / ${qs.length}</span><span class="run-cnt" id="runCount"></span></div>
-      <div class="prog prog-thin"><div id="runProg"></div></div>
+      <div class="prog prog-thin"><div class="bar" id="runProg" style="width:0%"></div></div>
     </div>`;
 }
 function renderRun() {
   if (run.screen === "review") { renderRunReview(); return; }
+  if (!run.visited) run.visited = new Set();
+  if (run.qs[run.idx]) run.visited.add(run.qs[run.idx].question_id);
+  try { localStorage.setItem("ta_lastq_" + run.attempt.id, String(run.idx)); } catch (e) {}
+  $tabbar.classList.add("hidden");
   const { test, qs } = run;
   const total = qs.length;
   const q = qs[run.idx];
@@ -3522,6 +3580,7 @@ function renderRun() {
       <button class="light" id="qPal">🔢 Question List</button>
       ${last ? "" : `<button class="light" id="qSkip">⏭ Skip</button>`}
       ${last ? `<button class="gold" id="qReview">Review →</button>` : `<button class="gold" id="qNext">Next →</button>`}
+      <button class="light" id="qSaveExit">💾 Save & Exit</button>
     </div>
     <div class="pal-overlay hidden" id="palOverlay">
       <div class="pal-sheet">
@@ -3542,6 +3601,14 @@ function renderRun() {
   if (next) next.onclick = () => goQ(run.idx + 1);
   const skip = document.getElementById("qSkip");
   if (skip) skip.onclick = () => goQ(run.idx + 1);
+  const saveExit = document.getElementById("qSaveExit");
+  if (saveExit) saveExit.onclick = async () => {
+    flushCurrentInput();
+    const ok = await taConfirm("Test save karke bahar jayein?\n\nAapke jawab save rahenge — Continue dabakar wahin se aage badh sakte hain.", { okText: "💾 हाँ, Save & Exit" });
+    if (!ok) return;
+    clearInterval(run.timer); run = null; window.__taRunActive = false;
+    $tabbar.classList.remove("hidden"); tab = "tests"; testsDataCache = null; renderShell();
+  };
   const rev = document.getElementById("qReview");
   if (rev) rev.onclick = () => { flushCurrentInput(); run.screen = "review"; renderRun(); window.scrollTo({ top: 0 }); };
   const ov = document.getElementById("palOverlay");
@@ -3559,14 +3626,25 @@ function renderRun() {
   tickTimer();
 }
 function renderRunReview() {
+  $tabbar.classList.add("hidden");
   const { qs } = run;
   const total = qs.length;
   const ans = runAnsweredCount();
   const mk = run.review.size;
   $app.innerHTML = `
-    ${runHeadHTML()}
+    <div class="card run-head">
+      <div class="run-head-top">
+        <div style="flex:1; min-width:0">
+          <div class="run-title">📋 समीक्षा — Review</div>
+          <div class="run-meta">${esc(run.test.title)} • ${total} प्रश्न</div>
+        </div>
+        <span class="timer-pill" id="tTimer">⏱ --:--</span>
+      </div>
+      <div class="run-prog-row"><span>उत्तर दिए ${ans} / ${total}</span><span class="run-cnt">${mk} चिह्नित</span></div>
+      <div class="prog prog-thin"><div class="bar" style="width:${total ? (ans / total) * 100 : 0}%"></div></div>
+    </div>
     <div class="card">
-      <h3 style="margin-top:0">📋 समीक्षा — Review</h3>
+      <h3 style="margin-top:0">जमा करने से पहले जाँच लें</h3>
       <div class="stats rev-stats">
         <div class="stat"><div class="n">${total}</div><div class="l">कुल प्रश्न</div></div>
         <div class="stat"><div class="n">${ans}</div><div class="l">उत्तर दिए</div></div>
@@ -3618,6 +3696,8 @@ async function finishTest(auto) {
     return;
   }
   const attemptId = data.id;
+  $tabbar.classList.remove("hidden");
+  try { localStorage.removeItem("ta_lastq_" + attempt.id); } catch (e) {}
   testsDataCache = null;
   taQueueClear(attempt.id);
   run = null; window.__taRunActive = false;
@@ -3671,6 +3751,7 @@ function drawReview() {
   box.querySelectorAll("[data-rp]").forEach(b => b.onclick = () => { revState.page += +b.dataset.rp; drawReview(); box.scrollIntoView({ behavior: "smooth", block: "start" }); });
 }
 async function showResult(attemptId, test) {
+  $tabbar.classList.remove("hidden");
   tab = "tests";
   curView = "result"; hidePageHead();
   try { history.pushState({ view: "result" }, ""); } catch (e) {}
@@ -3694,7 +3775,12 @@ async function showResult(attemptId, test) {
   const liveAttempt = myTestAttempts.find(a => a.status === "in_progress");
   const inWindow = !!test && test.status === "published" && (!test.starts_at || Date.now() >= new Date(test.starts_at).getTime()) && (!test.ends_at || Date.now() < new Date(test.ends_at).getTime());
   const canRestart = !!test && !isStaff() && inWindow && !liveAttempt && (!test.max_attempts || submittedCount < test.max_attempts);
-  revState = error ? null : { rows: (review || []).map((r, i) => ({ ...r, _i: i })), filter: "all", page: 0 };
+  // v96: review wahi kram me jo attempt me dikha tha — shuffle attempt id
+  // se seeded hai, isliye sort_order wali rows par wahi shuffle lagane se
+  // attempted question+option order wapas mil jata hai.
+  const reviewOrdered = (!error && test && test.shuffle_questions !== false)
+    ? shuffleForAttempt(review || [], attemptId) : (review || []);
+  revState = error ? null : { rows: reviewOrdered.map((r, i) => ({ ...r, _i: i })), filter: "all", page: 0 };
   const resSubj = sjRes || "";
   const resClass = test ? ((myClasses.find(c => c.id === test.class_id) || {}).name || "") : "";
   let cntR = null;

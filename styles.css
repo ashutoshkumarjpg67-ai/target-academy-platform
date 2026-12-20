@@ -1197,3 +1197,14 @@ input[type="checkbox"],input[type="radio"]{
 .pq-expl{margin:2px 0 0 16px; font-style:italic; color:#333}
 .pq table{width:100%; border-collapse:collapse; margin-top:8px}
 .pq th,.pq td{border:1px solid #999; padding:5px 8px; text-align:left; font-size:13px}
+
+/* v96 QA fixes */
+.option{width:100%; text-align:left; justify-content:flex-start}
+.option:hover{background:var(--card); border-color:var(--accent)}
+.option.sel{background:var(--accent-soft); border-color:var(--accent); box-shadow:inset 0 0 0 1.5px var(--accent); font-weight:700}
+.pal-btn.skp{background:var(--goldsoft); border-color:var(--gold); color:var(--ink)}
+.pal-legend .lg.skp{background:var(--goldsoft); border-color:var(--gold)}
+.ring{flex:0 0 auto; margin:6px auto}
+.ring-c{text-align:center; line-height:1.25; padding:6px}
+.ring-wrap{gap:14px}
+.prog>div{height:100%; border-radius:999px; background:linear-gradient(90deg,var(--accent),#8b5cf6); transition:width .35s ease}
