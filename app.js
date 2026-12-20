@@ -726,20 +726,21 @@ async function renderHome() {
     const todayWd = new Date().getDay();
     const homeRes = await Promise.all([
       fetchSubjects(),
-      sb.from("test_attempts").select("test_id,score,max_score,percent,passed,submitted_at").eq("student_id", me.id).neq("status", "in_progress").order("submitted_at", { ascending: false }),
+      sb.from("test_attempts").select("id,test_id,score,max_score,percent,passed,submitted_at,status").eq("student_id", me.id).neq("status", "in_progress").order("submitted_at", { ascending: false }),
       sb.from("announcements").select("class_id,title,body,created_at,category").or(enrolledIds.length ? `class_id.is.null,class_id.in.(${enrolledIds.join(",")})` : "class_id.is.null").order("created_at", { ascending: false }).limit(4),
       inMyClasses(sb.from("live_classes").select("title,class_id,starts_at,meet_link").gte("starts_at", new Date(Date.now() - 2 * 3600 * 1000).toISOString()).order("starts_at", { ascending: true }).limit(10)),
       inMyClasses(sb.from("timetable_entries").select("class_id,subject_id,weekday,starts_at,ends_at").eq("weekday", todayWd)),
       sb.from("attendance").select("status").eq("student_id", me.id).order("on_date", { ascending: false }).limit(400),
-      inMyClasses(sb.from("tests").select("id,class_id,subject_id,title,starts_at").eq("status", "published")),
+      inMyClasses(sb.from("tests").select("id,class_id,subject_id,title,starts_at,ends_at,status,total_marks,duration_minutes,max_attempts,instant_feedback,shuffle_questions,passing_percent,negative_marking").eq("status", "published")),
+      sb.from("test_attempts").select("id,test_id,status,started_at").eq("student_id", me.id).eq("status", "in_progress").order("started_at", { ascending: false }),
       inMyClasses(sb.from("assignments").select("id,class_id").eq("status", "published")),
       sb.from("submissions").select("assignment_id,student_id").eq("student_id", me.id),
       sb.from("fee_records").select("amount,paid_amount").eq("student_id", me.id).is("deleted_at", null),
       // v81: avatar signed URL bhi isi batch me — pehle ye alag round-trip tha
       profile.photo_path ? sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600) : Promise.resolve({ data: null }),
     ]);
-    if (firstErr(...homeRes.slice(0, 10))) { showLoadError("🏠 Home", renderHome); return; }
-    const [{ data: subjects }, { data: attempts }, { data: anns }, { data: lives }, { data: tt }, { data: att }, { data: pubTests }, { data: assigns }, { data: subs }, { data: feeRecs }, { data: sg }] = homeRes;
+    if (firstErr(...homeRes.slice(0, 11))) { showLoadError("🏠 Home", renderHome); return; }
+    const [{ data: subjects }, { data: attempts }, { data: anns }, { data: lives }, { data: tt }, { data: att }, { data: pubTests }, { data: liveAtts }, { data: assigns }, { data: subs }, { data: feeRecs }, { data: sg }] = homeRes;
     // v81: sg upar wale Promise.all se aaya hai — koi alag wait nahi
     const greetPhoto = sg?.signedUrl || null;
     const myLives = (lives || []).filter(l => enrolledIds.includes(l.class_id)).slice(0, 3);
@@ -776,6 +777,7 @@ async function renderHome() {
         </div>
         <span class="pw-hero-chev">›</span>
       </div>
+      ${(() => { const la = (liveAtts || []).find(a => testById[a.test_id]); if (!la) return ""; const lt = testById[la.test_id]; return `<div class="card" style="background:var(--goldsoft); border:1.5px solid var(--gold)"><div style="font-weight:800">⏳ अधूरा test है — Continue करें?</div><div class="muted" style="margin:4px 0 10px">${esc(lt.title)} — आपके saved answers सुरक्षित हैं, वहीं से आगे बढ़ेंगे।</div><button type="button" class="gold" data-resume-test="${lt.id}">▶ Continue Test</button></div>`; })()}
       ${mySubjList.length ? `
         <div class="pw-sec-head">
           <div class="pw-sec-title">📚 मेरे विषय • My Subjects</div>
@@ -832,6 +834,7 @@ async function renderHome() {
         ${!hwPending && !(anns || []).length ? `<p class="muted" style="margin:4px 0 0">कोई नया अपडेट नहीं है।</p>` : ""}
       </div>`;
     wireQA();
+    $app.querySelectorAll("[data-resume-test]").forEach(b => b.onclick = () => { const lt = testById[+b.dataset.resumeTest]; if (!lt) return; const mine = [...(liveAtts || []).filter(a => a.test_id === lt.id), ...(attempts || []).filter(a => a.test_id === lt.id)]; confirmStartTest(lt, mine); });
     startExamCountdown();
     $app.querySelectorAll("[data-open-subj]").forEach(el => el.onclick = () => {
       studySubjId = Number(el.dataset.openSubj) || null;
@@ -2971,15 +2974,15 @@ async function renderTests(force) {
         ${!t.max_attempts ? `<span class="tchip">♾️ Unlimited attempts</span>` : `<span class="tchip">🔁 Max ${t.max_attempts}</span>`}
         ${+t.negative_marking ? `<span class="tchip tchip-bad">−${t.negative_marking} Neg</span>` : ""}
       </div>
-      ${live && !isStaff() ? `<div class="test-score" style="background:var(--goldsoft); border:1.5px solid var(--gold); border-radius:10px; padding:8px 10px; margin-top:8px">⏳ <b>Ek attempt chal raha hai</b> — Continue dabakar wahin se aage badhein, ya saved answers submit karein.${latest ? " Neeche purana result hai." : ""}</div>` : ""}
-      ${latest && !isStaff() && ((t.result_release === "manual" && !t.results_released) || (t.result_release === "after_end" && t.ends_at && Date.now() < new Date(t.ends_at).getTime())) ? `<div class="test-score"><span class="muted">Result abhi jaari nahi hua — jaari hote hi score aur explanation dikhega.</span></div>` : latest ? `<div class="test-score">
+      ${live && !isStaff() ? `<div class="test-score" style="background:var(--goldsoft); border:1.5px solid var(--gold); border-radius:10px; padding:8px 10px; margin-top:8px; white-space:normal; overflow:visible; overflow-wrap:anywhere; line-height:1.5">⏳ <b>एक attempt चल रहा है</b> — Continue दबाकर वहीं से आगे बढ़ें, या saved answers submit करें।${latest ? " नीचे पुराना result है।" : ""}</div>` : ""}
+      ${latest && !isStaff() && ((t.result_release === "manual" && !t.results_released) || (t.result_release === "after_end" && t.ends_at && Date.now() < new Date(t.ends_at).getTime())) ? `<div class="test-score"><span class="muted">Result अभी जारी नहीं हुआ — जारी होते ही score और explanation दिखेगा।</span></div>` : latest ? `<div class="test-score">
         <div class="test-sc-row">
-          <span>${latest.passed ? "🏆" : "📝"} मेरा स्कोर: <b>${latest.score}/${latest.max_score}</b> (${pct}%)</span>
-          <span class="pill ${latest.passed ? "green" : "red"}">${latest.passed ? "Pass ✅" : "Retry 💪"}</span>
+          <span>🏆 सर्वश्रेष्ठ स्कोर: <b>${best.score}/${best.max_score}</b> (${Math.round(+best.percent || 0)}%)${latest.id !== best.id ? ` <span class="muted">• आख़िरी प्रयास: ${latest.score}/${latest.max_score} (${pct}%)</span>` : ""}</span>
+          <span class="pill ${best.passed ? "green" : "red"}">${best.passed ? "Pass ✅" : "Retry 💪"}</span>
         </div>
-        <div class="prog fee-bar"><div style="width:${pct}%; background:${latest.passed ? "var(--ok)" : "var(--bad)"}"></div></div>
-        ${+latest.max_score !== +t.total_marks ? `<div class="fee-meta" style="margin-top:6px">ℹ️ Is test ke questions baad me update hue hain — purana score ${latest.max_score} marks par tha, ab test ${t.total_marks} marks ka hai.</div>` : ""}
-        ${submitted.length >= 1 ? `<div class="fee-meta" style="margin-top:6px">📊 पहला प्रयास: <b>${submitted[submitted.length - 1].score}/${submitted[submitted.length - 1].max_score} (${Math.round(+submitted[submitted.length - 1].percent || 0)}%)</b> • 🏆 Practice best: <b>${best.score}/${best.max_score} (${Math.round(+best.percent || 0)}%)</b> • कुल ${submitted.length} attempts</div>
+        <div class="prog fee-bar"><div style="width:${Math.min(100, Math.round(+best.percent || 0))}%; background:${best.passed ? "var(--ok)" : "var(--bad)"}"></div></div>
+        ${+latest.max_score !== +t.total_marks ? `<div class="fee-meta" style="margin-top:6px">ℹ️ इस test के questions बाद में update हुए हैं — पुराना score ${latest.max_score} marks पर था, अब test ${t.total_marks} marks का है।</div>` : ""}
+        ${submitted.length >= 1 ? `<div class="fee-meta" style="margin-top:6px">📊 पहला प्रयास: <b>${submitted[submitted.length - 1].score}/${submitted[submitted.length - 1].max_score} (${Math.round(+submitted[submitted.length - 1].percent || 0)}%)</b> • कुल ${submitted.length} ${submitted.length === 1 ? "attempt" : "attempts"}</div>
         <details style="margin-top:4px"><summary class="muted" style="cursor:pointer; font-size:12.5px">📜 पुराने attempts देखें</summary>
         ${submitted.map((a, i) => `<div class="fee-meta" style="display:flex; justify-content:space-between; gap:8px; padding:4px 0"><span>${i === 0 ? "Latest" : "Attempt " + (submitted.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span><b>${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)</b> <button type="button" class="light small" data-tresult="${a.id}:${t.id}">Result</button></span></div>`).join("")}</details>` : ""}
       </div>` : ""}
@@ -3006,7 +3009,7 @@ async function renderTests(force) {
   const groupedTests = () => {
     if (!filteredTests.length) {
       const selSub = testFilterSubj ? subById[testFilterSubj] : null;
-      return `<div class="card"><p class="muted" style="margin:0; text-align:center">${testSearch.trim() ? `🔍 “${esc(testSearch.trim())}” ke liye koi test nahi mila — naam dobara check karke search karein.` : selSub ? `📭 ${esc(selSub.name)} me abhi koi test nahi hai — jald hi aayega.` : allTests.length ? "इस फ़िल्टर में कोई टेस्ट नहीं मिला।" : "अभी कोई टेस्ट उपलब्ध नहीं है।"}</p></div>`;
+      return `<div class="card"><p class="muted" style="margin:0; text-align:center">${testSearch.trim() ? `🔍 “${esc(testSearch.trim())}” के लिए कोई test नहीं मिला — नाम दोबारा जाँचकर search करें।` : selSub ? `📭 ${esc(selSub.name)} में अभी कोई test नहीं है — जल्द ही आएगा।` : allTests.length ? "इस फ़िल्टर में कोई टेस्ट नहीं मिला।" : "अभी कोई टेस्ट उपलब्ध नहीं है।"}</p></div>`;
     }
     const classIds = [...new Set(filteredTests.map(t => t.class_id))];
     return classIds.map(cid => {
@@ -3453,7 +3456,7 @@ async function renderTests(force) {
       const [id, on] = b.dataset.tinst.split(":");
       if (on !== "1") {
         const { count: liveN } = await sb.from("test_attempts").select("id", { count: "exact", head: true }).eq("test_id", +id).eq("status", "in_progress");
-        if (liveN && !(await taConfirm(`${liveN} student(s) ka attempt abhi chal raha hai. Practice Mode ON karne se unhe jawab chunte hi sahi jawab dikhne lagega.\n\nPhir bhi ON करें?`))) return;
+        if (liveN && !(await taConfirm(`${liveN} छात्र(ों) का attempt अभी चल रहा है। Practice Mode ON करने से उन्हें उत्तर चुनते ही सही उत्तर दिखने लगेगा।\n\nफिर भी ON करें?`))) return;
       }
       const { data: upd, error } = await sb.from("tests").update({ instant_feedback: on !== "1" }).eq("id", +id).select("id");
       if (error) return toast("Error: " + error.message);
@@ -3472,12 +3475,12 @@ async function renderTests(force) {
   });
   $app.querySelectorAll("[data-tsubmitlive]").forEach(b => b.onclick = async () => {
     const [aid, tid] = b.dataset.tsubmitlive.split(":");
-    if (!await taConfirm("Saved answers submit kar dein?\n\nIske baad ye attempt band ho jayega aur result/explanation dikhega. Naya attempt phir shuru kar sakte hain.", { okText: "✅ हाँ, Submit करें" })) return;
+    if (!await taConfirm("Saved answers submit कर दें?\n\nइसके बाद यह attempt बंद हो जाएगा और result/explanation दिखेगा। नया attempt फिर शुरू कर सकते हैं।", { okText: "✅ हाँ, Submit करें" })) return;
     b.disabled = true; b.textContent = "⏳ Submitting…";
     const { error } = await sb.rpc("submit_attempt", { p_attempt_id: +aid });
     if (error && !/already submitted/i.test(error.message || "")) {
       b.disabled = false; b.textContent = "✅ Submit Saved Answers";
-      return toast("Submit nahi hua: " + error.message, 4500);
+      return toast("Submit नहीं हुआ: " + error.message, 4500);
     }
     taQueueClear(+aid);
     showResult(+aid, allTests.find(x => x.id === +tid));
@@ -3818,8 +3821,8 @@ async function startTest(test, myAttempts) {
   if (startingTest) return;
   startingTest = true;
   try {
-  if (test.starts_at && Date.now() < new Date(test.starts_at).getTime()) { toast("⏳ Ye test " + new Date(test.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + " se shuru hoga"); return; }
-  if (test.ends_at && Date.now() > new Date(test.ends_at).getTime()) { toast("⛔ Is test ka time khatm ho gaya"); return; }
+  if (test.starts_at && Date.now() < new Date(test.starts_at).getTime()) { toast("⏳ यह test " + new Date(test.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + " से शुरू होगा"); return; }
+  if (test.ends_at && Date.now() > new Date(test.ends_at).getTime()) { toast("⛔ इस test का समय ख़त्म हो गया"); return; }
   let attempt = (myAttempts || []).find(a => a.status === "in_progress");
   if (attempt && taAttemptEndsAt(test, attempt) && taAttemptEndsAt(test, attempt) <= Date.now()) {
     // v87: expired attempt student ko lock nahi karega — pehle use server
@@ -3832,7 +3835,7 @@ async function startTest(test, myAttempts) {
   }
   if (!attempt) {
     const doneCount = (myAttempts || []).filter(a => a.status !== "in_progress").length;
-    if (test.max_attempts && doneCount >= test.max_attempts) return toast("All attempts for this test are used up");
+    if (test.max_attempts && doneCount >= test.max_attempts) return toast("इस test के सभी attempts पूरे हो गए हैं");
     const { data, error } = await sb.from("test_attempts").insert({ test_id: test.id, student_id: me.id }).select().single();
     if (error) return toast("Error: " + error.message);
     attempt = data;
@@ -3844,7 +3847,7 @@ async function startTest(test, myAttempts) {
     subjectNameOf(test.subject_id),
   ]);
   const { data: qs, error } = qsRes;
-  if (error) return toast("Questions not found: " + error.message);
+  if (error) return toast("Questions नहीं मिले: " + error.message);
   const saved = savedRes.data;
   run = {
     test, attempt, qs: test.shuffle_questions === false ? (qs || []).map(q => ({ ...q })) : shuffleForAttempt(qs || [], attempt.id), idx: 0, screen: "run", subjName,
@@ -4484,7 +4487,7 @@ async function finishTest(auto) {
     // v66: fail hone par test screen aur saare local jawab BACHAYE rakho —
     // pehle run = null kar dena jawab kho deta tha. Student palette par
     // wapas jata hai aur dobara Submit daba sakta hai.
-    toast("Network problem — submit nahi ho paya. Aapke jawab safe hain, dobara Submit dabayein.", 4000);
+    toast("Network समस्या — submit नहीं हो पाया। आपके उत्तर सुरक्षित हैं, दोबारा Submit दबाएँ।", 4000);
     run.screen = "review"; renderRun();
     if (!run.endsAt) { run.timer = setInterval(tickTimer, 500); tickTimer(); }
     return;
@@ -4495,7 +4498,7 @@ async function finishTest(auto) {
   testsDataCache = null;
   taQueueClear(attempt.id);
   run = null; window.__taRunActive = false;
-  if (auto) toast("⏰ Time's up — the test was submitted automatically");
+  if (auto) toast("⏰ समय समाप्त — test अपने आप submit हो गया");
   showResult(attemptId, test);
 }
 
@@ -4507,7 +4510,7 @@ function reviewRowHTML(r) {
   const mineArr = (Array.isArray(r.my_answer) ? r.my_answer : []).filter(v => v !== null && v !== undefined && String(v).trim() !== "").map(String);
   const rightArr = (Array.isArray(r.correct_answer) ? r.correct_answer : []).map(String);
   const mine = mineArr[0] ?? null, right = rightArr[0] ?? null;
-  const opts = Array.isArray(r.options) ? r.options : [];
+  const opts = (Array.isArray(r.options) ? [...r.options] : []).sort((a, b) => String(a.key).localeCompare(String(b.key))); // v106: review me options hamesha A,B,C,D kram me
   const partial = reviewIsPartial(r);
   return `<div style="padding:14px 0; border-bottom:1px solid var(--line)">
     <div style="font-weight:700">Q${r._i + 1}. ${esc(r.question_text)}</div>
@@ -4630,7 +4633,7 @@ async function showResult(attemptId, test) {
       <div class="ring-wrap" style="flex-wrap:wrap">
         <div class="trophy-c ${isProvisional ? "" : attempt?.passed ? "" : "fail"}">${isProvisional ? "⏳" : attempt?.passed ? "🏆" : "💪"}</div>
         <div style="flex:1; min-width:170px">
-          <h3 style="margin:0 0 4px">${isProvisional ? "⏳ Result abhi final nahi hai" : attempt?.passed ? "आप सफल रहे! 🎉" : "इस बार सफल नहीं हुए"}</h3>
+          <h3 style="margin:0 0 4px">${isProvisional ? "⏳ Result अभी final नहीं है" : attempt?.passed ? "आप सफल रहे! 🎉" : "इस बार सफल नहीं हुए"}</h3>
           <div style="font-size:27px; font-weight:900; color:var(--navy)">${attempt?.score} / ${attempt?.max_score} <span style="font-size:14px; color:var(--muted)">नंबर${isProvisional ? " (provisional)" : ""}</span></div>
           <p class="muted" style="margin:2px 0 0">${isProvisional ? `शिक्षक ${pendCount} लिखित उत्तर जाँचेंगे — उसके बाद score, percent और Pass/Fail final होगा।` : attempt?.passed ? "बहुत बढ़िया! ऐसे ही मेहनत जारी रखें।" : "कोई बात नहीं — सभी उत्तर देखकर सीखें और फिर प्रयास करें।"}</p>
         </div>
@@ -4665,7 +4668,7 @@ async function showResult(attemptId, test) {
     <div class="row" style="margin:12px 0">
       <button class="light" id="resBack">← Test List</button>
       ${!resultHidden && !error ? `<button class="gold" id="resAll">📖 View All Answers</button>` : ""}
-      ${!resultHidden ? `<button type="button" class="wa-btn" id="resWaShare" ${isProvisional ? "disabled title=\"Result final hone ke baad share karein\"" : ""}>📲 WhatsApp Report${isProvisional ? " (final result ke baad)" : ""}</button>` : ""}
+      ${!resultHidden ? `<button type="button" class="wa-btn" id="resWaShare" ${isProvisional ? "disabled title=\"Result final होने के बाद share करें\"" : ""}>📲 WhatsApp Report${isProvisional ? " (final result के बाद)" : ""}</button>` : ""}
       ${canRestart ? `<button class="gold" id="resRestart">🔁 Retake (${test.max_attempts ? `${submittedCount}/${test.max_attempts} attempts used` : "Unlimited attempts"})</button>` : ""}
     </div>
     ${resultHidden ? "" : (() => { const subs = myTestAttempts.filter(a => a.status !== "in_progress"); if (subs.length < 2) return ""; const bestA = subs.reduce((b, a) => (+a.percent || 0) > (+b.percent || 0) ? a : b); const firstA = subs[subs.length - 1]; return `<div class="card"><h3 style="margin-top:0">📊 पहला प्रयास (असली तैयारी): ${firstA.score}/${firstA.max_score} (${Math.round(+firstA.percent || 0)}%)</h3><p class="muted" style="margin:0 0 8px">🏆 Practice best: ${bestA.score}/${bestA.max_score} (${Math.round(+bestA.percent || 0)}%) — retake में उत्तर याद रहने से score बढ़ सकता है, इसलिए तैयारी का असली माप पहला प्रयास है।</p>${subs.map((a, i) => `<div class="drow"><span class="dl">${a.id === attemptId ? "यह attempt" + (isProvisional ? " ⏳ provisional" : "") : "Attempt " + (subs.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span class="dv">${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)${a.id === attemptId ? "" : ` <button type="button" class="light small" data-hist="${a.id}">Result</button>`}</span></div>`).join("")}</div>`; })()}
