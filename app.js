@@ -4143,6 +4143,7 @@ function questionImageURL(path) {
   const raw = String(path || "").trim();
   if (!raw) return "";
   if (/^https?:\/\//i.test(raw)) return safeLink(raw) || "";
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) return "";
   const clean = raw.replace(/^\/+/, "").replace(/^images\//, "");
   if (!clean || clean.includes("..")) return "";
   return `${SUPABASE_URL}/storage/v1/object/public/images/${clean.split("/").map(encodeURIComponent).join("/")}`;
