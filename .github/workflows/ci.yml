@@ -24,6 +24,9 @@ jobs:
       - name: Run JS syntax checks
         run: npm run test:syntax
 
+      - name: Run automated unit tests
+        run: npm test
+
       - name: Verify app.min.js is in sync with app.js
         run: |
           npm run build
@@ -51,7 +54,7 @@ jobs:
                 process.exit(1);
               }
             }
-            for (const mod of ["config.js", "js/csv.js", "js/media.js", "js/branding.js", "js/enhancements.js", "js/ai-format.js"]) {
+            for (const mod of ["config.js", "js/core.js", "js/csv.js", "js/media.js", "js/branding.js", "js/enhancements.js", "js/ai-format.js"]) {
               const re = new RegExp(mod.replace(".", "\\.") + "\\?v=\\d+");
               const a = (app.match(re) || [])[0];
               const s = (sw.match(re) || [])[0];

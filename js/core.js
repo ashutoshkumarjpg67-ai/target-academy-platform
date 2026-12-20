@@ -1,0 +1,82 @@
+/* Target Academy — Core Pure Helpers & Domain Utilities (Stage 3 modularisation).
+   Zero DOM / global state dependencies — directly unit-testable in Node.js. */
+
+export const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+export function istToday(nowMs = Date.now()) {
+  return new Date(nowMs + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+export function safeLink(u) {
+  const s = String(u == null ? "" : u).trim();
+  return /^https?:\/\/[^\s]+$/i.test(s) ? s : "";
+}
+
+export const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+export const periodLabel = (per) =>
+  String(per ?? "").replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(\d{4})\b/, "$1 $2");
+
+export const qtypeLabel = (t) =>
+  ({ mcq_single: "MCQ", mcq_multi: "MCQ (multi)", true_false: "True/False", fill_blank: "Fill in the blank", short: "Short answer", descriptive: "Long answer" }[t] || t || "");
+
+export function correctLabel(q) {
+  const a = Array.isArray(q?.correct_answer) ? q.correct_answer.map(String) : (q?.correct_answer == null ? [] : [String(q.correct_answer)]);
+  if (!a.length) return "\u2014";
+  if (q.qtype === "true_false") return a[0] === "true" ? "True" : "False";
+  const txt = a.join(", ");
+  return txt.length > 60 ? txt.slice(0, 60) + "\u2026" : txt;
+}
+
+export const firstErr = (...rs) => {
+  for (const r of rs) if (r && r.error) return r.error;
+  return null;
+};
+
+/* User-friendly Hindi error translator: keeps raw DB/constraint errors out of the UI. */
+export function friendlyErr(err) {
+  const m = String((err && err.message) || err || "");
+  if (/violates check constraint|check constraint/i.test(m)) return "मान सही नहीं है — कृपया संख्या या राशि दोबारा जाँचें";
+  if (/duplicate key|already exists/i.test(m)) return "यह जानकारी पहले से मौजूद है";
+  if (/foreign key/i.test(m)) return "चुनी गई कक्षा या विषय अब मौजूद नहीं है — पेज रिफ़्रेश करके दोबारा प्रयास करें";
+  if (/row-level security|permission denied|not allowed/i.test(m)) return "इस कार्य की अनुमति नहीं है";
+  if (/invalid input syntax|invalid uuid/i.test(m)) return "डेटा का फ़ॉर्मेट सही नहीं है — कृपया दोबारा जाँचें";
+  if (/failed to fetch|network|timeout/i.test(m)) return "इंटरनेट कनेक्शन की समस्या — नेटवर्क जाँचकर दोबारा प्रयास करें";
+  if (/url/i.test(m)) return "लिंक सही नहीं है — पूरा https:// वाला लिंक डालें";
+  return m || "कुछ गड़बड़ हो गई — कृपया दोबारा प्रयास करें";
+}
+
+/* Fill-in-the-blank normalization — matches PostgreSQL submit_attempt / reveal_answer logic. */
+export function normBlankAnswer(v) {
+  const raw = Array.isArray(v) ? (v[0] ?? "") : (v ?? "");
+  return String(raw).trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function checkFillBlank(answer, correctAnswer) {
+  const mine = normBlankAnswer(answer);
+  if (!mine) return false;
+  const accepted = Array.isArray(correctAnswer) ? correctAnswer : (correctAnswer == null ? [] : [correctAnswer]);
+  return accepted.some((k) => normBlankAnswer(k) === mine);
+}
+
+/* Deterministic A, B, C, D option ordering for Test Runner & Review. */
+export function sortOptions(opts) {
+  return (Array.isArray(opts) ? [...opts] : []).sort((a, b) => String(a?.key ?? "").localeCompare(String(b?.key ?? "")));
+}
+
+/* Safe question image URL builder: rejects non-http URI schemes and path traversal. */
+export function questionImageURL(path, supabaseUrl) {
+  const raw = String(path || "").trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) return safeLink(raw) || "";
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) return "";
+  const clean = raw.replace(/^\/+/, "").replace(/^images\//, "");
+  if (!clean || clean.includes("..")) return "";
+  return `${supabaseUrl}/storage/v1/object/public/images/${clean.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+/* Consistent Empty State component used across sections. */
+export function emptyStateHTML(icon, title, subtitle = "") {
+  return `<div class="empty-state"><div class="es-ic" aria-hidden="true">${icon}</div><div class="es-t">${esc(title)}</div>${subtitle ? `<div class="es-s">${esc(subtitle)}</div>` : ""}</div>`;
+}
