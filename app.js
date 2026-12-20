@@ -4312,12 +4312,23 @@ function reviewRowHTML(r) {
     ${r.explanation ? `<div class="expl-box">💡 <b>Explanation:</b> ${esc(r.explanation)}</div>` : ""}
   </div>`;
 }
+function reviewHasAnswer(r) {
+  const arr = Array.isArray(r.my_answer) ? r.my_answer : (r.my_answer !== null && r.my_answer !== undefined ? [r.my_answer] : []);
+  return arr.some(v => v !== null && v !== undefined && String(v).trim() !== "");
+}
 function drawReview() {
   const box = document.getElementById("revBox");
   if (!box || !revState) return;
   const { rows } = revState;
   const f = revState.filter;
-  const filtered = rows.filter(r => f === "all" ? true : f === "right" ? r.is_correct === true : f === "wrong" ? r.is_correct === false : r.is_correct === null);
+  const isPending = (r) => r.is_correct === null && reviewHasAnswer(r);
+  const isSkipped = (r) => !reviewHasAnswer(r);
+  const filtered = rows.filter(r =>
+    f === "all" ? true
+      : f === "right" ? r.is_correct === true
+      : f === "wrong" ? r.is_correct === false
+      : f === "skip" ? isSkipped(r)
+      : isPending(r));
   const pages = Math.max(1, Math.ceil(filtered.length / REV_PAGE));
   if (revState.page >= pages) revState.page = pages - 1;
   if (revState.page < 0) revState.page = 0;
@@ -4329,7 +4340,8 @@ function drawReview() {
         <button class="chip ${f === "all" ? "on" : ""}" data-rf="all">All (${rows.length})</button>
         <button class="chip ${f === "right" ? "on" : ""}" data-rf="right">✅ Correct (${cnt(r => r.is_correct === true)})</button>
         <button class="chip ${f === "wrong" ? "on" : ""}" data-rf="wrong">❌ Wrong (${cnt(r => r.is_correct === false)})</button>
-        ${cnt(r => r.is_correct === null) ? `<button class="chip ${f === "pending" ? "on" : ""}" data-rf="pending">⏳ Checking Pending (${cnt(r => r.is_correct === null)})</button>` : ""}
+        ${cnt(isSkipped) ? `<button class="chip ${f === "skip" ? "on" : ""}" data-rf="skip">⏭ Skipped (${cnt(isSkipped)})</button>` : ""}
+        ${cnt(isPending) ? `<button class="chip ${f === "pending" ? "on" : ""}" data-rf="pending">⏳ Checking Pending (${cnt(isPending)})</button>` : ""}
       </div>
       ${slice.map(reviewRowHTML).join("") || `<p class="muted">No questions in this filter.</p>`}
       <div class="row" style="margin-top:12px; justify-content:space-between; align-items:center">
