@@ -2505,7 +2505,7 @@ async function renderTests(force) {
   const groupedTests = () => {
     if (!filteredTests.length) {
       const selSub = testFilterSubj ? subById[testFilterSubj] : null;
-      return `<div class="card"><p class="muted" style="margin:0; text-align:center">${selSub ? `📭 ${esc(selSub.name)} me abhi koi test nahi hai — jald hi aayega.` : testSearch.trim() ? "🔍 कोई test नहीं मिला — naam dobara check karke search karein." : allTests.length ? "इस फ़िल्टर में कोई टेस्ट नहीं मिला।" : "अभी कोई टेस्ट उपलब्ध नहीं है।"}</p></div>`;
+      return `<div class="card"><p class="muted" style="margin:0; text-align:center">${testSearch.trim() ? `🔍 “${esc(testSearch.trim())}” ke liye koi test nahi mila — naam dobara check karke search karein.` : selSub ? `📭 ${esc(selSub.name)} me abhi koi test nahi hai — jald hi aayega.` : allTests.length ? "इस फ़िल्टर में कोई टेस्ट नहीं मिला।" : "अभी कोई टेस्ट उपलब्ध नहीं है।"}</p></div>`;
     }
     const classIds = [...new Set(filteredTests.map(t => t.class_id))];
     return classIds.map(cid => {
@@ -3057,7 +3057,7 @@ function confirmStartTest(test, myAttempts) {
     ${+test.negative_marking ? `<div class="drow"><span class="dl">Negative marking</span><span class="dv">−${test.negative_marking} हर गलत उत्तर पर</span></div>` : ""}
     ${expired ? `<p class="muted">⏰ आपका पिछला attempt समय खत्म होने से रुका था — शुरू करने पर वह पहले जमा (submit) हो जाएगा, फिर नया attempt मिलेगा।</p>`
       : live ? `<p class="muted">▶ आपका attempt पहले से चल रहा है — वहीं से आगे बढ़ेंगे, timer वही रहेगा।</p>`
-      : `<p class="muted">Timer <b>शुरू करें</b> दबाने के बाद ही चलेगा। प्रश्न skip कर सकते हैं, review के लिए mark कर सकते हैं, और उत्तर बाद में बदल सकते हैं।</p>`}
+      : `<p class="muted">Timer&nbsp;<b>शुरू करें</b>&nbsp;दबाने के बाद ही चलेगा। प्रश्न skip कर सकते हैं, review के लिए mark कर सकते हैं, और उत्तर बाद में बदल सकते हैं।</p>`}
     <button class="gold" id="csGo" style="width:100%; margin-top:10px">${expired ? "Submit Previous & Start New" : live ? "▶ Continue Test" : submitted.length ? "🔁 Start Retake" : "▶ Start Test"}</button>
     <button class="light" id="csCancel" style="width:100%; margin-top:8px">Cancel</button>
   </div>`;
