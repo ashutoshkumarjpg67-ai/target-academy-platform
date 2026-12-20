@@ -22,12 +22,22 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash"];
-const cors = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+const ALLOWED_ORIGINS = new Set([
+  "https://ashutoshkumarjpg67-ai.github.io",
+  "http://localhost:3000",
+  "http://localhost:5173",
+  "http://localhost:8000",
+  "http://127.0.0.1:8000",
+]);
+const corsFor = (req: Request) => {
+  const origin = req.headers.get("Origin") || "";
+  return {
+    "Access-Control-Allow-Origin": ALLOWED_ORIGINS.has(origin) ? origin : "https://ashutoshkumarjpg67-ai.github.io",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
 };
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
 const YT_RE = /(?:youtube\.com\/(?:watch\?[^#]*v=|shorts\/|embed\/|live\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/;
 
@@ -40,7 +50,10 @@ const VERIFY_ATTEMPT_MS = 30_000; // per-attempt cap for the text-only verify
 
 async function discoverModels(key: string): Promise<string[]> {
   try {
-    const lr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${key}`);
+    const lr = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+      headers: { "x-goog-api-key": key },
+      signal: AbortSignal.timeout(8_000),
+    });
     if (lr.ok) {
       const lj = await lr.json();
       const found = (lj.models || [])
@@ -143,10 +156,10 @@ async function callGeminiJson(
   apiVersion = "v1beta",
 ): Promise<unknown> {
   const resp = await fetch(
-    `https://generativelanguage.googleapis.com/${apiVersion}/models/${model}:generateContent?key=${key}`,
+    `https://generativelanguage.googleapis.com/${apiVersion}/models/${model}:generateContent`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
       signal: AbortSignal.timeout(Math.max(1000, timeoutMs)),
       body: JSON.stringify({
         contents: [{ parts }],
@@ -345,6 +358,9 @@ const LANG_RULES: Record<string, string> = {
 };
 
 Deno.serve(async (req) => {
+  const cors = corsFor(req);
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     const authHeader = req.headers.get("Authorization") || "";
@@ -615,6 +631,8 @@ Deno.serve(async (req) => {
 
     return json({ payload });
   } catch (e) {
-    return json({ error: String(e) }, 500);
+    console.error("[video-study] error:", e);
+    const msg = e instanceof Error && e.message.startsWith("AI error:") ? "AI service is temporarily unavailable. Please try again." : "Internal server error";
+    return json({ error: msg }, 500);
   }
 });

@@ -1,0 +1,58 @@
+name: CI Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run JS syntax checks
+        run: npm run test:syntax
+
+      - name: Verify app.min.js is in sync with app.js
+        run: |
+          npm run build
+          git diff --exit-code app.min.js
+
+      - name: Verify Supabase Edge Functions TypeScript syntax
+        run: |
+          for fn in supabase/functions/*/index.ts; do
+            npx --yes esbuild@0.27.0 "$fn" --format=esm --target=es2022 --outfile="/tmp/$(basename "$(dirname "$fn")").js"
+          done
+
+      - name: Verify asset version parity between index.html and sw.js
+        run: |
+          node -e '
+            const fs = require("fs");
+            const html = fs.readFileSync("index.html", "utf8");
+            const sw = fs.readFileSync("sw.js", "utf8");
+            for (const asset of ["styles.css", "app.min.js", "config.js", "js/enhancements.js"]) {
+              const re = new RegExp(asset.replace(".", "\\.") + "\\?v=\\d+");
+              const h = (html.match(re) || [])[0];
+              const s = (sw.match(re) || [])[0];
+              if (!h || h !== s) {
+                console.error("Version mismatch for", asset, { html: h, sw: s });
+                process.exit(1);
+              }
+            }
+            const css = fs.readFileSync("styles.css", "utf8");
+            const opens = (css.match(/\{/g) || []).length;
+            const closes = (css.match(/\}/g) || []).length;
+            if (opens !== closes) {
+              console.error("Unbalanced braces in styles.css:", opens, closes);
+              process.exit(1);
+            }
+            console.log("Asset parity & CSS checks passed.");
+          '
