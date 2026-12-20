@@ -3501,7 +3501,7 @@ async function previewTest(test) {
   if (tqErr) { showLoadError("👁 Preview", () => previewTest(test), tqErr); return; }
   const ids = (tqs || []).map(x => x.question_id);
   if (!ids.length) { $app.innerHTML = `<div class="card"><p>This test has no questions yet.</p><button class="light" id="pv_back">← Back to Tests</button></div>`; document.getElementById("pv_back").onclick = () => { tab = "tests"; renderShell(); }; return; }
-  const { data: qs, error: qsErr } = await sb.from("questions").select("id,question_text,options,correct_answer,explanation,qtype,marks,ta_match_layout").in("id", ids);
+  const { data: qs, error: qsErr } = await sb.from("questions").select("id,question_text,image_path,options,correct_answer,explanation,qtype,marks,ta_match_layout").in("id", ids);
   if (qsErr) { showLoadError("👁 Preview", () => previewTest(test), qsErr); return; }
   const byId = {}; (qs || []).forEach(q => byId[q.id] = q);
   const tqMarks = {}; (tqs || []).forEach(x => { if (x.marks != null) tqMarks[x.question_id] = x.marks; });
@@ -3521,6 +3521,7 @@ async function previewTest(test) {
         return `<div class="card">
         <div class="t">Question ${i + 1}. Match the following — ${esc(matchLabel(q))}</div>
         <div class="s">${esc(q.qtype)} • ${q.marks} marks • Match layout</div>
+        ${questionImageHTML(q.image_path)}
         ${opts.map((o, oi) => `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; border:1.5px solid ${corr.includes(String(o.key)) ? "var(--green, #1a9e54)" : "#e3e8f2"}; background:${corr.includes(String(o.key)) ? "#e9f9f0" : "#fff"}"><b>(${"abcdefgh"[oi] || esc(String(o.key).toLowerCase())})</b> ${esc(o.text)} ${corr.includes(String(o.key)) ? "✅" : ""}</div>`).join("")}
         ${q.explanation ? `<p class="muted" style="margin-top:8px">💡 ${esc(q.explanation)}</p>` : ""}
       </div>`;
@@ -3528,6 +3529,7 @@ async function previewTest(test) {
       return `<div class="card">
         <div class="t">Question ${i + 1}. ${esc(q.question_text)}</div>
         <div class="s">${esc(q.qtype)} • ${q.marks} marks</div>
+        ${questionImageHTML(q.image_path)}
         ${opts.length ? opts.map(o => `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; border:1.5px solid ${corr.includes(String(o.key)) ? "var(--green, #1a9e54)" : "#e3e8f2"}; background:${corr.includes(String(o.key)) ? "#e9f9f0" : "#fff"}"><b>${esc(o.key)}.</b> ${esc(o.text)} ${corr.includes(String(o.key)) ? "✅" : ""}</div>`).join("")
           : (corr.length ? `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:#e9f9f0; border:1.5px solid var(--green, #1a9e54)"><b>Answer:</b> ${esc(corr.join(", "))}</div>` : "")}
         ${q.explanation ? `<p class="muted" style="margin-top:8px">💡 ${esc(q.explanation)}</p>` : ""}
@@ -4012,11 +4014,25 @@ function explHTML(fb, { showRightText = false } = {}) {
     : "❌ <b>Wrong answer</b> — the correct answer is shown in green above.";
   return `<div class="expl-box">${head}${fb.explanation ? `<br>💡 <b>Explanation:</b> ${esc(fb.explanation)}` : ""}</div>`;
 }
+function questionImageURL(path) {
+  const raw = String(path || "").trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) return safeLink(raw) || "";
+  const clean = raw.replace(/^\/+/, "").replace(/^images\//, "");
+  if (!clean || clean.includes("..")) return "";
+  return `${SUPABASE_URL}/storage/v1/object/public/images/${clean.split("/").map(encodeURIComponent).join("/")}`;
+}
+function questionImageHTML(path) {
+  const url = questionImageURL(path);
+  if (!url) return "";
+  return `<div class="q-img-wrap"><img class="q-img" src="${esc(url)}" alt="Question diagram" loading="lazy" data-zoom="${esc(url)}" onerror="this.closest('.q-img-wrap').innerHTML='<div class=&quot;muted&quot; style=&quot;font-size:12px&quot;>🖼️ चित्र लोड नहीं हो पाया</div>'"></div>`;
+}
 function qBlockHTML(q, n) {
   const fb = (run.test.instant_feedback && run.feedback) ? run.feedback.get(q.question_id) : null;
   const curArr = (run.answers.get(q.question_id) || []).map(String);
   const cur = curArr[0];
   const opts = Array.isArray(q.options) ? q.options : [];
+  const imgHTML = questionImageHTML(q.image_path);
   if (q.qtype === "mcq_single" || q.qtype === "mcq_multi" || q.qtype === "true_false") {
     const keyLabel = (o, oi) => esc(o.key === "true" ? "✓" : o.key === "false" ? "✗" : ("ABCDEFGH"[oi] || o.key));
     let body;
@@ -4027,7 +4043,7 @@ function qBlockHTML(q, n) {
       body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${curArr.includes(String(o.key)) ? "sel" : ""}" data-optq="${q.question_id}" data-opt="${esc(o.key)}"><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>`;
     }
     const hint = q.qtype === "mcq_multi" ? `<p class="muted" style="margin:4px 0">Select all correct answers</p>` : "";
-    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)} <span class="qmarks">[${q.marks}]</span></div>${hint}${body}</div>`;
+    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)} <span class="qmarks">[${q.marks}]</span></div>${imgHTML}${hint}${body}</div>`;
   }
   if (q.qtype === "fill_blank") {
     const parts = String(q.question_text).split(/_____+/);
@@ -4036,9 +4052,9 @@ function qBlockHTML(q, n) {
     // Old questions without _____ still get an answer box at the end.
     const sentence = parts.length > 1 ? parts.map(p => esc(p)).join(blankIn) : `${esc(q.question_text)} ${blankIn}`;
     const chkBtn = run.test.instant_feedback ? `<div style="margin-top:8px"><button type="button" class="light small" data-fillchk="${q.question_id}">✓ उत्तर जाँचें</button></div>` : "";
-    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${sentence} <span class="qmarks">[${q.marks}]</span></div>${chkBtn}${fb ? explHTML(fb, { showRightText: true }) : ""}</div>`;
+    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${sentence} <span class="qmarks">[${q.marks}]</span></div>${imgHTML}${chkBtn}${fb ? explHTML(fb, { showRightText: true }) : ""}</div>`;
   }
-  return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)} <span class="qmarks">[${q.marks}]</span></div>
+  return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)} <span class="qmarks">[${q.marks}]</span></div>${imgHTML}
     <textarea data-textq="${q.question_id}" placeholder="Write your answer here">${esc(cur ?? "")}</textarea>
     <p class="muted" style="margin:4px 0 0">The teacher will check this answer.</p></div>`;
 }
@@ -4048,6 +4064,7 @@ function matchRowHTML(q, n) {
   const opts = Array.isArray(q.options) ? q.options : [];
   return `<div class="qblock mrow" id="qq-${q.question_id}" data-n="${n}">
     <div class="mlabel"><span class="qno">${n}.</span> ${esc(matchLabel(q))}</div>
+    ${questionImageHTML(q.image_path)}
     <select data-matchq="${q.question_id}" class="${fb ? (fb.is_correct ? "mok" : "mbad") : ""}">
       <option value="">Choose</option>
       ${opts.map((o, oi) => `<option value="${esc(o.key)}" ${String(cur) === String(o.key) ? "selected" : ""}>(${"abcdefgh"[oi] || esc(String(o.key).toLowerCase())}) ${esc(o.text)}</option>`).join("")}
@@ -4368,6 +4385,7 @@ function reviewRowHTML(r) {
   const partial = reviewIsPartial(r);
   return `<div style="padding:14px 0; border-bottom:1px solid var(--line)">
     <div style="font-weight:700">Q${r._i + 1}. ${esc(r.question_text)}</div>
+    ${questionImageHTML(r.image_path)}
     <div style="margin-top:6px">
       ${!mineArr.length ? `<span class="pill">Not Attempted</span>` : r.is_correct === null ? `<span class="pill gold">Teacher Will Check</span>` : r.is_correct ? `<span class="pill green">✅ Correct • +${r.marks_awarded} marks</span>` : partial ? `<span class="pill gold">🟡 Partial • +${r.marks_awarded}${r.q_marks ? `/${r.q_marks}` : ""} marks</span>` : `<span class="pill red">❌ Wrong • ${r.marks_awarded} marks</span>`}
     </div>
