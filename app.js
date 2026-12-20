@@ -2843,6 +2843,8 @@ async function renderGrading() {
       <div style="margin-top:10px; font-weight:700">Q. ${esc(r.question_text)}</div>
       ${Array.isArray(r.options) && r.options.length ? `<div style="margin-top:8px">${r.options.map(o => `<div style="padding:8px 10px; border-radius:10px; border:1.5px solid #e3e8f2; margin-top:6px"><b>${esc(o.key)}.</b> ${esc(o.text)}</div>`).join("")}</div>` : ""}
       <div style="margin-top:10px; padding:10px 12px; border-radius:10px; background:#fdf6d8; border:1.5px solid var(--gold)"><b>Student ka jawab:</b> ${esc(gradeAnsText(r.my_answer))}</div>
+      ${r.model_answer ? `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:#e8f7ee; border:1.5px solid var(--ok)"><b>Model answer:</b> ${esc(gradeAnsText(r.model_answer))}</div>` : `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:#fdecec; border:1.5px solid var(--bad)"><b>⚠️ Model answer set nahi hai</b> — apne vivek se marks dein aur Question Bank me model answer jod dein।</div>`}
+      ${r.explanation ? `<div class="expl-box">💡 <b>Explanation:</b> ${esc(r.explanation)}</div>` : ""}
       <div class="row" style="margin-top:12px; gap:8px; flex-wrap:wrap; align-items:center">
         <input type="number" id="gr-marks-${i}" min="0" max="${r.q_marks}" step="0.5" value="${r.is_correct !== null ? r.marks_awarded : r.q_marks}" style="width:110px">
         <span class="muted">/ ${r.q_marks} marks</span>
@@ -3708,20 +3710,22 @@ async function showResult(attemptId, test) {
   }
   const fmtDur43 = (s) => { s = Math.max(0, Math.round(+s || 0)); if (s > 86400) return "1 din se zyada (test beech me chhodkar baad me pura kiya)"; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60; if (h) return `${h} घंटे${m ? ` ${m} मिनट` : ""}`; return m ? (ss ? `${m} मिनट ${ss} सेकंड` : `${m} मिनट`) : `${ss} सेकंड`; };
   const pct = attempt ? +attempt.percent || 0 : 0;
+  const pendCount = cntR ? cntR.pend : 0;
+  const isProvisional = pendCount > 0;
   const C = 2 * Math.PI * 44;
   $app.innerHTML = `
     <div class="card">
       <div class="ring-wrap" style="flex-wrap:wrap">
-        <div class="trophy-c ${attempt?.passed ? "" : "fail"}">${attempt?.passed ? "🏆" : "💪"}</div>
+        <div class="trophy-c ${isProvisional ? "" : attempt?.passed ? "" : "fail"}">${isProvisional ? "⏳" : attempt?.passed ? "🏆" : "💪"}</div>
         <div style="flex:1; min-width:170px">
-          <h3 style="margin:0 0 4px">${cntR && cntR.pend ? "⏳ Checking pending hai" : attempt?.passed ? "आप सफल रहे! 🎉" : "इस बार सफल नहीं हुए"}</h3>
-          <div style="font-size:27px; font-weight:900; color:var(--navy)">${attempt?.score} / ${attempt?.max_score} <span style="font-size:14px; color:var(--muted)">नंबर</span></div>
-          <p class="muted" style="margin:2px 0 0">${attempt?.passed ? "बहुत बढ़िया! ऐसे ही मेहनत जारी रखें।" : "कोई बात नहीं — सभी उत्तर देखकर सीखें और फिर प्रयास करें।"}</p>
+          <h3 style="margin:0 0 4px">${isProvisional ? "⏳ Result abhi final nahi hai" : attempt?.passed ? "आप सफल रहे! 🎉" : "इस बार सफल नहीं हुए"}</h3>
+          <div style="font-size:27px; font-weight:900; color:var(--navy)">${attempt?.score} / ${attempt?.max_score} <span style="font-size:14px; color:var(--muted)">नंबर${isProvisional ? " (provisional)" : ""}</span></div>
+          <p class="muted" style="margin:2px 0 0">${isProvisional ? `शिक्षक ${pendCount} लिखित उत्तर जाँचेंगे — उसके बाद score, percent और Pass/Fail final होगा।` : attempt?.passed ? "बहुत बढ़िया! ऐसे ही मेहनत जारी रखें।" : "कोई बात नहीं — सभी उत्तर देखकर सीखें और फिर प्रयास करें।"}</p>
         </div>
         <div class="ring">
           <svg width="104" height="104"><circle cx="52" cy="52" r="44" stroke="#e6ecf6" stroke-width="10" fill="none"/>
-          <circle cx="52" cy="52" r="44" stroke="${attempt?.passed ? "#0e9f6e" : "#d64541"}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C - (C * pct) / 100}"/></svg>
-          <div class="ring-c">${pct}%<br><span style="font-size:11px; color:var(--muted)">${attempt?.passed ? "PASS ✅" : "FAIL ❌"}</span></div>
+          <circle cx="52" cy="52" r="44" stroke="${isProvisional ? "#d9a400" : attempt?.passed ? "#0e9f6e" : "#d64541"}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C - (C * pct) / 100}"/></svg>
+          <div class="ring-c">${pct}%<br><span style="font-size:11px; color:var(--muted)">${isProvisional ? "PENDING ⏳" : attempt?.passed ? "PASS ✅" : "FAIL ❌"}</span></div>
         </div>
       </div>
     </div>
@@ -3748,10 +3752,10 @@ async function showResult(attemptId, test) {
     <div class="row" style="margin:12px 0">
       <button class="light" id="resBack">← Test List</button>
       ${!error ? `<button class="gold" id="resAll">📖 View All Answers</button>` : ""}
-      <button type="button" class="wa-btn" id="resWaShare">📲 WhatsApp Report</button>
+      <button type="button" class="wa-btn" id="resWaShare" ${isProvisional ? "disabled title=\"Result final hone ke baad share karein\"" : ""}>📲 WhatsApp Report${isProvisional ? " (final result ke baad)" : ""}</button>
       ${canRestart ? `<button class="gold" id="resRestart">🔁 Retake (${test.max_attempts ? `${submittedCount}/${test.max_attempts} attempts used` : "Unlimited attempts"})</button>` : ""}
     </div>
-    ${(() => { const subs = myTestAttempts.filter(a => a.status !== "in_progress"); if (subs.length < 2) return ""; const bestA = subs.reduce((b, a) => (+a.percent || 0) > (+b.percent || 0) ? a : b); return `<div class="card"><h3 style="margin-top:0">🏆 सबसे अच्छा स्कोर: ${bestA.score}/${bestA.max_score} (${Math.round(+bestA.percent || 0)}%)</h3>${subs.map((a, i) => `<div class="drow"><span class="dl">${a.id === attemptId ? "यह attempt" : "Attempt " + (subs.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span class="dv">${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)${a.id === attemptId ? "" : ` <button type="button" class="light small" data-hist="${a.id}">Result</button>`}</span></div>`).join("")}</div>`; })()}
+    ${(() => { const subs = myTestAttempts.filter(a => a.status !== "in_progress"); if (subs.length < 2) return ""; const bestA = subs.reduce((b, a) => (+a.percent || 0) > (+b.percent || 0) ? a : b); return `<div class="card"><h3 style="margin-top:0">🏆 सबसे अच्छा स्कोर: ${bestA.score}/${bestA.max_score} (${Math.round(+bestA.percent || 0)}%)</h3>${subs.map((a, i) => `<div class="drow"><span class="dl">${a.id === attemptId ? "यह attempt" + (isProvisional ? " ⏳ provisional" : "") : "Attempt " + (subs.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span class="dv">${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)${a.id === attemptId ? "" : ` <button type="button" class="light small" data-hist="${a.id}">Result</button>`}</span></div>`).join("")}</div>`; })()}
     ${error ? `<div class="card"><p>${/not released|still running/i.test(error.message || "") ? "\u0928\u0924\u0940\u091c\u093e \u0905\u092d\u0940 \u091c\u093e\u0930\u0940 \u0928\u0939\u0940\u0902 \u0939\u0941\u0906 \u2014 \u0925\u094b\u0921\u093c\u0940 \u0926\u0947\u0930 \u092c\u093e\u0926 \u0926\u0947\u0916\u0947\u0902\u0964" : "A detailed review is not available right now."} <span class="muted" style="font-size:12px">(${esc(error.message)})</span></p></div>`
     : `<div id="revBox"></div>`}
     <button class="light" id="resBack2" style="width:100%">← Back to Test List</button>`;
