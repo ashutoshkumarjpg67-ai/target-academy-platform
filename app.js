@@ -69,6 +69,10 @@ function linkLabelsSoon() {
 let tab = "home";
 let doubtDraft = "", hwDrafts = {}, tutorDraft = ""; // v99: drafts re-render par bachein
 let lastTab = null, navFromPop = false, curView = "tab"; // back-button (history) support
+// v100: sub-page (Fees/Homework/...) ka back button wahin le jaye jahan
+// se khula tha — Profile se khula to Profile, Home se khula to Home.
+const BACK_TABS = ["live", "homework", "fees", "doubts", "top", "notif", "attendance", "timetable"];
+let tabOrigin = "home";
 let revState = null; // result-review paging state
 const REV_PAGE = 20;
 
@@ -490,10 +494,10 @@ function setPageHead() {
   const h = TABHEAD[tab];
   if (h) {
     ph.className = "pagehead";
-    const showBack = ["live", "homework", "fees", "doubts", "top", "notif", "attendance", "timetable"].includes(tab);
+    const showBack = BACK_TABS.includes(tab);
     ph.innerHTML = `${showBack ? `<button type="button" class="ph-back" id="phBack" aria-label="Back">‹</button>` : ""}<div class="ph-ic">${h[0]}</div><div style="min-width:0"><div class="ph-t">${h[1]}</div><div class="ph-s">${h[2]}</div></div>`;
     const bb = document.getElementById("phBack");
-    if (bb) bb.onclick = () => { tab = "home"; renderShell(); };
+    if (bb) bb.onclick = () => { tab = (tabOrigin && tabOrigin !== tab) ? tabOrigin : "home"; renderShell(); };
   } else ph.className = "hidden";
 }
 function hidePageHead() {
@@ -503,6 +507,10 @@ function hidePageHead() {
 function renderShell() {
   if (lastTab === null) { try { history.replaceState({ tab }, ""); } catch (e) {} }
   else if (tab !== lastTab && !navFromPop) { try { history.pushState({ tab }, ""); } catch (e) {} }
+  // v100: origin yaad rakho. Sub-page se doosre sub-page par jaane par
+  // origin nahi badalta (warna back loop ban jata); main section
+  // (Home/Profile/More/...) se khulne par wahi origin banta hai.
+  if (lastTab !== null && tab !== lastTab && !navFromPop && BACK_TABS.includes(tab) && !BACK_TABS.includes(lastTab)) tabOrigin = lastTab;
   lastTab = tab; navFromPop = false; curView = "tab";
   if (tab !== "manage") qEditId = null; // v98: stale edit state tab chhodne par saaf
   const tabs = [
@@ -524,7 +532,9 @@ function renderShell() {
   ];
   const staffBarIds = staffBar.map(([id]) => id);
   // v99: sub-section (live/homework/fees/...) par sahi parent tab highlight
-  const navParent = { live: "home", homework: "home", attendance: "home", top: "home", notif: "home", timetable: "home", fees: "profile", doubts: "profile", more: "profile", studio: "profile" }[tab] || tab;
+  // v100: back-wale sub-page par highlight bhi origin (Home/Profile) ka.
+  const navParent = (BACK_TABS.includes(tab) && ["home", "profile"].includes(tabOrigin)) ? tabOrigin
+    : { live: "home", homework: "home", attendance: "home", top: "home", notif: "home", timetable: "home", fees: "profile", doubts: "profile", more: "profile", studio: "profile" }[tab] || tab;
   const navHTML = !isStaff()
     ? [["home", "🏠", "Home"], ["study", "📚", "Study"], ["tests", "📝", "Tests"], ["tutor", "🤖", "AI Tutor"], ["profile", "👤", "Profile"]].map(([id, ic, label]) => `<button data-tab="${id}" class="${navParent === id ? "active" : ""}"><span class="ic">${ic}</span>${label}</button>`).join("")
     : staffBar.map(([id, ic, label]) => `<button data-tab="${id}" class="${tab === id || (id === "more" && !staffBarIds.includes(tab)) ? "active" : ""}"><span class="ic">${ic}</span>${label}</button>`).join("");
@@ -681,6 +691,7 @@ async function renderHome() {
       .sort((a, b) => (a.starts_at ? new Date(a.starts_at).getTime() : Infinity) - (b.starts_at ? new Date(b.starts_at).getTime() : Infinity));
     const nextTest = upcoming[0] || null;
     const feeDue = (feeRecs || []).reduce((s, r) => s + Math.max(0, +r.amount - +r.paid_amount), 0);
+    const hasFeeRecs = (feeRecs || []).length > 0; // v100: record hi nahi to "₹0 कोई बकाया नहीं" jhootha signal hai
     const mySubIds = new Set((subs || []).map(s => s.assignment_id));
     const hwPending = (assigns || []).filter(a => enrolledIds.includes(a.class_id) && !mySubIds.has(a.id)).length;
     const recent = (attempts || []).slice(0, 3);
@@ -734,7 +745,7 @@ async function renderHome() {
         <div class="stile" data-go="timetable"><span class="si2" style="background:#e8f0fe">📅</span><div class="sl">आज की क्लास</div><div class="sv">${todayTT.length ? todayTT.length + " क्लास" : "कोई नहीं"}</div><div class="ssub">${todayTT.length ? esc(subById[todayTT[0].subject_id]?.name || "क्लास") + " • " + String(todayTT[0].starts_at || "").slice(0, 5) : "आज कोई क्लास नहीं है"}</div></div>
         <div class="stile" data-go="tests"><span class="si2" style="background:#eeecfc">📝</span><div class="sl">अगली परीक्षा</div><div class="sv">${nextTest ? (nextTest.starts_at ? new Date(nextTest.starts_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" }) : "तैयार है") : "—"}</div><div class="ssub">${nextTest ? esc(nextTest.title) : "कोई आगामी टेस्ट नहीं"}</div></div>
         <div class="stile" data-go="attendance"><span class="si2" style="background:#e6f7f0">✅</span><div class="sl">उपस्थिति</div><div class="sv">${attPct === null ? "—" : attPct + "%"}</div><div class="ssub">${attTotal ? attPresent + "/" + attTotal + " दिन उपस्थित" : "अभी रिकॉर्ड नहीं"}</div></div>
-        <div class="stile" data-go="fees"><span class="si2" style="background:#fef3c7">₹</span><div class="sl">फ़ीस स्थिति</div><div class="sv">${feeDue > 0 ? "₹" + feeDue.toLocaleString("en-IN") : "₹0"}</div><div class="ssub" style="color:${feeDue > 0 ? "var(--bad)" : "var(--ok)"}; font-weight:800">${feeDue > 0 ? "बकाया है" : "कोई बकाया नहीं 🎉"}</div></div>
+        <div class="stile" data-go="fees"><span class="si2" style="background:#fef3c7">₹</span><div class="sl">फ़ीस स्थिति</div><div class="sv">${!hasFeeRecs ? "—" : feeDue > 0 ? "₹" + feeDue.toLocaleString("en-IN") : "₹0"}</div><div class="ssub" style="color:${!hasFeeRecs ? "var(--muted)" : feeDue > 0 ? "var(--bad)" : "var(--ok)"}; font-weight:800">${!hasFeeRecs ? "फ़ीस रिकॉर्ड नहीं" : feeDue > 0 ? "बकाया है" : "कोई बकाया नहीं 🎉"}</div></div>
       </div>
       <div class="card"><h3>🏆 हाल के परिणाम</h3>
         ${recent.length ? recent.map(a => { const t = testById[a.test_id]; return `<div class="frow"><div class="fic" style="background:${a.passed ? "#e6f7f0" : "#fee2e2"}">${a.passed ? "🏆" : "📝"}</div>
@@ -767,7 +778,9 @@ async function renderHome() {
       tab = "study";
       renderShell();
     });
-    $app.querySelectorAll('[data-go="study"]').forEach(el => el.addEventListener("click", () => { studyTab = "notes"; studyLesson = null; }));
+    // v100: View All = saaf Study (Notes tab, koi purana subject/class/
+    // search filter nahi) — subject card wala filter yahan nahi chipkega.
+    $app.querySelectorAll('[data-go="study"]').forEach(el => el.addEventListener("click", () => { studyTab = "notes"; studyLesson = null; studySubjId = null; studyChapId = null; studyClassId = null; studyQuery = ""; }));
     document.getElementById("dashHead").onclick = () => { tab = "profile"; renderShell(); };
     const waHome = document.getElementById("homeWaReport");
     if (waHome) waHome.onclick = () => {
@@ -2176,10 +2189,13 @@ async function renderStudy(force) {
   }
   // ---- Student Study (Phase 1 redesign — design photo 4) ----
   if (!isStaff()) {
-    // v99: filter pehle validate karo, list baad me — warna dropdown
-    // "सभी" dikhata tha aur list purane filter par rehti thi.
-    if (studySubjId && ![...myNotes, ...myMats].some(x => x.subject_id === studySubjId)) { studySubjId = null; studyChapId = null; }
-    if (studyChapId && ![...myNotes, ...myMats].some(x => x.chapter_id === studyChapId)) studyChapId = null;
+    // v100: filter sirf tab reset karo jab subject/chapter asal me
+    // maujood hi na ho. Content na hona reset ki wajah NAHI hai — Home
+    // se Biology card dabane par filter Biology hi rehna chahiye, chahe
+    // uske notes abhi khaali hon (pehle yahi reset "सभी" kar deta tha).
+    const selSubj = studySubjId ? (subjects || []).find(s => s.id === studySubjId) : null;
+    if (studySubjId && (!selSubj || (studyClassId && selSubj.class_id !== studyClassId))) { studySubjId = null; studyChapId = null; }
+    if (studyChapId && !(chapters || []).some(c => c.id === studyChapId && (!studySubjId || c.subject_id === studySubjId))) studyChapId = null;
     const inSubj = (x) => !studySubjId || x.subject_id === studySubjId;
     const inChap = (x) => !studyChapId || x.chapter_id === studyChapId;
     const fNotes = myNotes.filter(inSubj).filter(inChap);
@@ -2211,13 +2227,23 @@ async function renderStudy(force) {
       </div>`;
     };
     const recentProg = (prog || []).filter(p => p.last_opened_at).sort((a, b) => new Date(b.last_opened_at) - new Date(a.last_opened_at)).slice(0, 3);
-    const recentItems = recentProg.map(p => { const src = p.item_type === "note" ? (notes || []).find(n => n.id === p.item_id) : (materials || []).find(m => m.id === p.item_id); return src ? { ...src, _t: p.item_type } : null; }).filter(Boolean);
-    const hasContentSubj = new Set([...myNotes, ...myMats].map(x => x.subject_id).filter(Boolean));
-    const hasContentChap = new Set([...myNotes, ...myMats].map(x => x.chapter_id).filter(Boolean));
-    const subjOpts = (subjects || []).filter(s => (!studyClassId || s.class_id === studyClassId) && hasContentSubj.has(s.id));
-    const chapOpts = (chapters || []).filter(c => (!studySubjId || c.subject_id === studySubjId) && hasContentChap.has(c.id));
-    if (studySubjId && !subjOpts.some(s => s.id === studySubjId)) studySubjId = null;
-    if (studyChapId && !chapOpts.some(c => c.id === studyChapId)) studyChapId = null;
+    const recentItems = recentProg.map(p => { const src = p.item_type === "note" ? (notes || []).find(n => n.id === p.item_id) : (materials || []).find(m => m.id === p.item_id); return src ? { ...src, _t: p.item_type } : null; }).filter(Boolean).filter(inSubj);
+    // v100: dropdown me class ke SAARE subjects (sirf content wale nahi) —
+    // warna Biology jaisa khaali subject chuna hi nahi ja sakta tha.
+    const subjOpts = (subjects || []).filter(s => !studyClassId || s.class_id === studyClassId);
+    const chapOpts = (chapters || []).filter(c => !studySubjId || c.subject_id === studySubjId);
+    const tabNoun = { notes: "notes", pdf: "PDF", worksheet: "worksheet", videos: "videos", more: "material" }[studyTab] || "material";
+    const emptyMsg = studySubjId
+      ? `${esc(subName(studySubjId))} में अभी ${tabNoun} नहीं हैं — जल्द आएँगे।`
+      : studyTab === "worksheet" ? "अभी कोई वर्कशीट नहीं है — जल्द आएगी।" : "इस श्रेणी में अभी कुछ नहीं है — जल्द आएगा।";
+    const progressHTML = subjOpts.map(s => {
+          const si = [...(notes || []).filter(n => n.subject_id === s.id && inClass(n)).map(n => ({ ...n, type: "note" })), ...(materials || []).filter(m => m.subject_id === s.id && inClass(m)).map(m => ({ ...m, type: "material" }))];
+          if (!si.length) return "";
+          const sd = si.filter(x => isDone(x.type, x.id)).length;
+          const p = Math.round((sd / si.length) * 100);
+          const st = subjStyle(s.name);
+          return `<div class="subj" style="margin-bottom:8px"><div class="sic" style="background:${st.c}">${st.i}</div><div style="flex:1"><div class="st">${esc(s.name)}</div><div class="ss">${sd}/${si.length} पढ़ा</div><div class="bar"><div style="width:${p}%; background:${st.c}"></div></div></div><div class="sp">${p}%</div></div>`;
+        }).join("");
     $app.innerHTML = `
       <div class="searchbar"><span>🔍</span><input id="studyQ" placeholder="नोट्स, PDF, विषय खोजें…" value="${esc(studyQuery)}"><button class="small gold" id="studyGo">Search</button></div>
       <div class="seg-tabs">
@@ -2230,17 +2256,10 @@ async function renderStudy(force) {
       </div>
       ${recentItems.length && !qLow && studyTab === "notes" ? `<div class="card"><h3>🕘 हाल में देखे गए</h3>${recentItems.map(x => rowHTML(x, true)).join("")}</div>` : ""}
       <div class="card"><h3>${{notes:"📗 Notes",pdf:"📕 PDF",worksheet:"📝 Worksheets",videos:"🎬 Videos",more:"📚 More Material"}[studyTab] || "📚 Material"} (${tabList.length})</h3>
-        ${tabList.map(x => rowHTML(x)).join("") || `<p class="muted" style="margin:0">${studyTab === "worksheet" ? "अभी कोई वर्कशीट नहीं है — जल्द आएगी।" : "इस श्रेणी में अभी कुछ नहीं है — जल्द आएगा।"}</p>`}
+        ${tabList.map(x => rowHTML(x)).join("") || `<p class="muted" style="margin:0">${emptyMsg}</p>`}
       </div>
       <div class="card"><h3>📊 विषयों में मेरी प्रगति</h3>
-        ${subjOpts.map(s => {
-          const si = [...(notes || []).filter(n => n.subject_id === s.id && inClass(n)).map(n => ({ ...n, type: "note" })), ...(materials || []).filter(m => m.subject_id === s.id && inClass(m)).map(m => ({ ...m, type: "material" }))];
-          if (!si.length) return "";
-          const sd = si.filter(x => isDone(x.type, x.id)).length;
-          const p = Math.round((sd / si.length) * 100);
-          const st = subjStyle(s.name);
-          return `<div class="subj" style="margin-bottom:8px"><div class="sic" style="background:${st.c}">${st.i}</div><div style="flex:1"><div class="st">${esc(s.name)}</div><div class="ss">${sd}/${si.length} पढ़ा</div><div class="bar"><div style="width:${p}%; background:${st.c}"></div></div></div><div class="sp">${p}%</div></div>`;
-        }).join("") || `<p class="muted" style="margin:0">अभी कोई विषय नहीं है।</p>`}
+        ${progressHTML || `<p class="muted" style="margin:0">${studySubjId ? `${esc(subName(studySubjId))} में अभी notes/material नहीं हैं — आते ही प्रगति यहाँ दिखेगी।` : "अभी notes/material नहीं हैं — आते ही प्रगति यहाँ दिखेगी।"}</p>`}
       </div>`;
     document.getElementById("fCls").onchange = (e) => { studyClassId = e.target.value ? +e.target.value : null; studySubjId = null; studyChapId = null; renderStudy(); };
     document.getElementById("fSubj").onchange = (e) => { studySubjId = e.target.value ? +e.target.value : null; studyChapId = null; renderStudy(); };
@@ -2255,7 +2274,10 @@ async function renderStudy(force) {
       const src = type === "note" ? (notes || []).find(n => n.id === +id) : (materials || []).find(m => m.id === +id);
       if (!src) return;
       if (type === "material" && (src.kind === "video_link" || ytIdOf(src.external_url))) { studyLesson = src.id; renderStudy(); return; }
-      if (src.body) { const b = document.getElementById("sbody-" + id); if (b) { const show = b.classList.contains("hidden"); b.classList.toggle("hidden", !show); b.innerHTML = ""; if (show) { const cb = document.createElement("button"); cb.type = "button"; cb.className = "light small sbody-close"; cb.textContent = "✕ Close"; cb.onclick = (ev) => { ev.stopPropagation(); b.classList.add("hidden"); b.innerHTML = ""; }; const tx = document.createElement("div"); tx.textContent = src.body; b.append(cb, tx); b.scrollIntoView({ behavior: "smooth", block: "nearest" }); } } return; }
+      // v100: khulne par note ke TOP (title + Close button) par scroll
+      // karo — pehle poori body par "nearest" scroll top ko paar kar
+      // jata tha aur Close button upar chhup jata tha.
+      if (src.body) { const b = document.getElementById("sbody-" + id); if (b) { const show = b.classList.contains("hidden"); b.classList.toggle("hidden", !show); b.innerHTML = ""; if (show) { const cb = document.createElement("button"); cb.type = "button"; cb.className = "light small sbody-close"; cb.textContent = "✕ Close"; cb.onclick = (ev) => { ev.stopPropagation(); b.classList.add("hidden"); b.innerHTML = ""; }; const tx = document.createElement("div"); tx.textContent = src.body; b.append(cb, tx); (el.closest(".sitem") || b).scrollIntoView({ behavior: "smooth", block: "start" }); } } return; }
       if (src.file_path) { openStoredFile(type === "note" ? "notes-files" : "materials", src.file_path); return; }
       if (src.external_url) openSafeLink(src.external_url);
     });
@@ -2520,22 +2542,26 @@ async function renderFeesStudent() {
         <div class="prog fee-bar"><div style="width:${pct}%; background:${bal === 0 ? "var(--ok)" : "linear-gradient(90deg,var(--accent),var(--gold))"}"></div></div>
       </div>`;
     };
+    // v100: zero records par ₹0 totals / 0% bilkul mat dikhao — "All
+    // Paid" jaisa jhootha signal milta tha. Sirf saaf khaali haal.
     $app.innerHTML = `
       <div class="card fee-summary">
+        ${recs.length ? `
         <div class="fee-sum-head">
           <div>
             <div class="muted" style="font-size:12px; font-weight:700">कुल बकाया • Total Due</div>
             <div class="due-big" style="color:${totalDue > 0 ? "var(--bad)" : "var(--ok)"}">₹${Math.max(0, totalDue).toLocaleString("en-IN")}</div>
           </div>
-          <span class="pill ${totalDue > 0 ? "red" : recs.length ? "green" : "grey"}">${totalDue > 0 ? "Due" : recs.length ? "All Paid 🎉" : "कोई रिकॉर्ड नहीं"}</span>
+          <span class="pill ${totalDue > 0 ? "red" : "green"}">${totalDue > 0 ? "Due" : "All Paid 🎉"}</span>
         </div>
         <div class="stats" style="margin-top:12px">
           <div class="stat"><div class="n">₹${grandStud.toLocaleString("en-IN")}</div><div class="l">कुल फ़ीस</div></div>
           <div class="stat"><div class="n" style="color:var(--ok)">₹${totalPaid.toLocaleString("en-IN")}</div><div class="l">जमा हो गई</div></div>
           <div class="stat"><div class="n">${paidPct}%</div><div class="l">पूरा हुआ</div></div>
         </div>
-        <div class="prog" style="margin-top:12px"><div style="width:${paidPct}%"></div></div>
-        ${!recs.length ? `<p class="muted" style="margin:10px 0 0; font-weight:700">अभी कोई फ़ीस रिकॉर्ड नहीं है — फ़ीस बनते ही यहाँ दिखेगी।</p>` : ""}
+        <div class="prog" style="margin-top:12px"><div style="width:${paidPct}%"></div></div>`
+        : `<div class="fee-sum-head"><div style="font-weight:800">💰 फ़ीस • Fees</div><span class="pill grey">कोई रिकॉर्ड नहीं</span></div>
+        <p class="muted" style="margin:10px 0 0; font-weight:700">अभी कोई फ़ीस रिकॉर्ड नहीं है — फ़ीस बनते ही यहाँ दिखेगी।</p>`}
         ${totalCredit > 0 ? `<p style="margin:10px 0 0; font-weight:700; color:var(--ok)">💚 ज़्यादा जमा (credit): ₹${totalCredit.toLocaleString("en-IN")} — ये अगली फ़ीस में समायोजित होगा, Academy से पक्का कर लें।</p>` : ""}
         ${nextDue ? `<p class="muted" style="margin:10px 0 0; font-weight:700">📅 अगली देय तिथि: ${new Date(nextDue.due_date + "T00:00:00").toLocaleDateString("hi-IN", { day: "numeric", month: "long", year: "numeric" })}</p>` : ""}
       </div>
@@ -2569,15 +2595,15 @@ async function renderFeesStudent() {
 
   $app.innerHTML = `
     <div class="card"><h3>💰 ${profile.role === "parent" ? "Children's Fees" : "My Fees"}</h3>
-      <div class="stats">
+      ${recs.length ? `<div class="stats">
         <div class="stat"><div class="si" style="background:#e2f4ec">✅</div><div class="n">₹${totalPaid.toLocaleString("en-IN")}</div><div class="l">Total Collected</div></div>
         <div class="stat"><div class="si" style="background:#fdecea">⏳</div><div class="n">₹${totalDue.toLocaleString("en-IN")}</div><div class="l">Total Due</div></div>
         <div class="stat"><div class="si" style="background:#e8f1fe">🧾</div><div class="n">${recs.length}</div><div class="l">Records</div></div>
-      </div>
+      </div>` : ""}
       ${totalDue > 0 ? `<p style="color:var(--bad); font-weight:700">⚠️ ₹${totalDue.toLocaleString("en-IN")} is due — please pay it at the academy.</p>` : recs.length ? `<p style="font-weight:700; color:var(--ok)">No dues 🎉</p>` : `<p class="muted" style="font-weight:700">अभी कोई फ़ीस रिकॉर्ड नहीं है।</p>`}
       ${totalCredit > 0 ? `<p style="font-weight:700; color:var(--ok)">💚 ज़्यादा जमा (credit): ₹${totalCredit.toLocaleString("en-IN")}</p>` : ""}
     </div>
-    ${ledgerCard}
+    ${recs.length ? ledgerCard : ""}
     ${Object.keys(byClass).length ? Object.entries(byClass).map(([cid, list]) => `
       <div class="card"><h3>🎓 ${esc(clsName(+cid))}</h3>
         ${list.map(r => `<div class="item"><div>

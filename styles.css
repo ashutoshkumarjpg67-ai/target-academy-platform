@@ -777,7 +777,7 @@ input[type="checkbox"],input[type="radio"]{
 .lesson-video{position:relative; padding-top:56.25%; background:#000}
 .lesson-video iframe{position:absolute; inset:0; width:100%; height:100%; border:0}
 .note-body{white-space:pre-wrap; line-height:1.7; font-size:15px; margin-top:8px; color:var(--ink); overflow-wrap:anywhere}
-.sitem{flex-wrap:wrap}
+.sitem{flex-wrap:wrap; scroll-margin-top:78px} /* v100: note khulne par sticky topbar ke neeche title+Close dikhe */
 .sbody{flex:1 1 100%; width:100%; min-width:0; box-sizing:border-box; background:var(--surface-muted,#f8fafc); border:1px solid var(--line,#e5e7eb); border-radius:12px; padding:12px 14px}
 .sbody .sbody-close{display:block; margin:0 0 8px auto}
 .subj-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:10px}
