@@ -2938,13 +2938,13 @@ async function renderTests(force) {
         </div>
       </div>
       <div class="test-chips">
-        <span class="tchip">⏱ ${isUnlimitedTime(t.duration_minutes) ? "Unlimited time" : `${t.duration_minutes} min`}</span>
-        <span class="tchip">🎯 ${t.total_marks} marks</span>
+        <span class="tchip">⏱ ${isUnlimitedTime(t.duration_minutes) ? "Unlimited" : `${t.duration_minutes}m`}</span>
+        <span class="tchip">🎯 ${t.total_marks} अंक</span>
         ${t.instant_feedback ? `<span class="tchip tchip-acc">⚡ Practice</span>` : ""}
-        ${!t.max_attempts ? `<span class="tchip">♾️ Unlimited attempts</span>` : `<span class="tchip">🔁 Max ${t.max_attempts}</span>`}
-        ${+t.negative_marking ? `<span class="tchip tchip-bad">−${t.negative_marking} Neg</span>` : ""}
+        ${!t.max_attempts ? `<span class="tchip">♾️ Unlimited</span>` : `<span class="tchip">🔁 Max ${t.max_attempts}</span>`}
+        ${+t.negative_marking ? `<span class="tchip tchip-bad">−${t.negative_marking}</span>` : ""}
       </div>
-      ${live && !isStaff() ? `<div class="test-score" style="background:var(--goldsoft); border:1.5px solid var(--gold); border-radius:10px; padding:8px 10px; margin-top:8px; white-space:normal; overflow:visible; overflow-wrap:anywhere; line-height:1.5">⏳ <b>एक attempt चल रहा है</b> — Continue दबाकर वहीं से आगे बढ़ें, या saved answers submit करें।${latest ? " नीचे पुराना result है।" : ""}</div>` : ""}
+      ${live && !isStaff() ? `<div class="test-live-note">⏳ अधूरा प्रयास जारी है — Continue से आगे बढ़ें या सेव उत्तर सबमिट करें।</div>` : ""}
       ${latest && !isStaff() && ((t.result_release === "manual" && !t.results_released) || (t.result_release === "after_end" && t.ends_at && Date.now() < new Date(t.ends_at).getTime())) ? `<div class="test-score"><span class="muted">Result अभी जारी नहीं हुआ — जारी होते ही score और explanation दिखेगा।</span></div>` : latest ? `<div class="test-score">
         <div class="test-sc-row">
           <span>🏆 सर्वश्रेष्ठ स्कोर: <b>${best.score}/${best.max_score}</b> (${Math.round(+best.percent || 0)}%)${latest.id !== best.id ? ` <span class="muted">• आख़िरी प्रयास: ${latest.score}/${latest.max_score} (${pct}%)</span>` : ""}</span>
@@ -2979,7 +2979,9 @@ async function renderTests(force) {
   const groupedTests = () => {
     if (!filteredTests.length) {
       const selSub = testFilterSubj ? subById[testFilterSubj] : null;
-      return `<div class="card"><p class="muted m-0 ta-center">${testSearch.trim() ? `🔍 “${esc(testSearch.trim())}” के लिए कोई test नहीं मिला — नाम दोबारा जाँचकर search करें।` : selSub ? `📭 ${esc(selSub.name)} में अभी कोई test नहीं है — जल्द ही आएगा।` : allTests.length ? "इस फ़िल्टर में कोई टेस्ट नहीं मिला।" : "अभी कोई टेस्ट उपलब्ध नहीं है।"}</p></div>`;
+      const eTitle = testSearch.trim() ? `“${testSearch.trim()}” के लिए कोई टेस्ट नहीं मिला` : selSub ? `${selSub.name} में अभी कोई टेस्ट नहीं है` : allTests.length ? "इस फ़िल्टर में कोई टेस्ट नहीं" : "अभी कोई टेस्ट उपलब्ध नहीं";
+      const eSub = testSearch.trim() ? "नाम बदलकर या फ़िल्टर हटाकर देखें।" : "नए टेस्ट जुड़ते ही यहाँ दिखेंगे।";
+      return `<div class="card">${emptyStateHTML("📝", eTitle, eSub)}</div>`;
     }
     const classIds = [...new Set(filteredTests.map(t => t.class_id))];
     return classIds.map(cid => {
@@ -3009,13 +3011,7 @@ async function renderTests(force) {
 
   $app.innerHTML = `
     <div class="card fee-summary">
-      <div class="fee-sum-head">
-        <div>
-          <h3 class="m-0">📝 ${isStaff() ? "टेस्ट हब • Tests Hub" : "मेरे टेस्ट • My Tests"}</h3>
-          <p class="muted mt-4 txt-sm">${isStaff() ? "टेस्ट बनाएँ, पब्लिश करें और छात्रों के रिज़ल्ट एक जगह देखें" : "अध्याय व विषय के अनुसार व्यवस्थित टेस्ट — अभ्यास करें और स्कोर बढ़ाएँ"}</p>
-        </div>
-      </div>
-      <div class="stats mt-md">
+      <div class="stats">
         ${isStaff() ? `
           <div class="stat"><div class="si t-blue">📝</div><div class="n">${totalCount}</div><div class="l">कुल टेस्ट</div></div>
           <div class="stat"><div class="si t-green">🟢</div><div class="n txt-ok">${pubCount}</div><div class="l">Live</div></div>
@@ -3059,10 +3055,10 @@ async function renderTests(force) {
       <div id="tResults"></div>
     ` : `
       <div class="card">
-        <h3>➕ नया टेस्ट बनाएँ • Create Test</h3>
-        <label>टेस्ट का नाम • Test Name</label><input id="t_title" placeholder="e.g. Science — Chapter 5 Test">
+        <h3>➕ नया टेस्ट बनाएँ</h3>
+        <label>टेस्ट का नाम</label><input id="t_title" placeholder="जैसे — Science Chapter 5 Test">
         <div class="row">
-          <div><label>कक्षा • Class</label><select id="t_class">${myClasses.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></div>
+          <div><label>कक्षा</label><select id="t_class">${myClasses.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></div>
           <div><label>समय (मिनट, 0 = Unlimited)</label><input id="t_dur" type="number" value="0" min="0"></div>
         </div>
         <div class="row">
@@ -3074,8 +3070,8 @@ async function renderTests(force) {
           <div><label>🕒 Start time (optional)</label><input id="t_start" type="datetime-local"></div>
           <div><label>🕒 End time (optional)</label><input id="t_end" type="datetime-local"></div>
         </div>
-        <label class="checkrow"><input type="checkbox" id="t_instant" checked><span><b>⚡ Practice Mode</b> — उत्तर चुनते ही सही/गलत और व्याख्या तुरंत दिखेगी</span></label>
-        <label class="checkrow"><input type="checkbox" id="t_shuffle" checked><span><b>🔀 Shuffle Questions</b> — har student ko sawal alag kram me milenge</span></label>
+        <label class="checkrow"><input type="checkbox" id="t_instant" checked><span><b>⚡ Practice Mode</b> — तुरंत सही/गलत व व्याख्या</span></label>
+        <label class="checkrow"><input type="checkbox" id="t_shuffle" checked><span><b>🔀 Shuffle</b> — हर छात्र को अलग क्रम में प्रश्न</span></label>
         <label>Result Release</label><select id="t_release"><option value="immediate">Immediately after submit</option><option value="manual">Manually (Release Results button)</option><option value="after_end">After test end time</option></select>
         <div class="v45-head mt-md">
           <label style="margin:0">प्रश्न चुनें (Question Bank)</label>
@@ -4065,9 +4061,9 @@ async function confirmSubmit() {
   const n = runAnsweredCount(), total = run.qs.length;
   const marked = run.review ? run.review.size : 0;
   if (!await taConfirm(n === 0
-    ? "Submit with no answers?\n\n⚠️ Score 0 hoga aur ye attempt band ho jayega."
-    : `Submit the test?\n\nAnswered: ${n} of ${total}${n < total ? `\n⚠️ ${total - n} question(s) are still unanswered.` : ""}${marked ? `\n🔖 ${marked} question(s) review ke liye marked hain — submit ke baad unhe badal nahi sakenge.` : ""}\n\nYou will not be able to change answers after this.`,
-    { title: "✅ Submit Test", okText: "✅ हाँ, Submit करें" })) return;
+    ? "बिना कोई उत्तर दिए सबमिट करें?\n\n⚠️ स्कोर 0 रहेगा और यह प्रयास बंद हो जाएगा।"
+    : `टेस्ट सबमिट करें?\n\nउत्तर दिए: ${n} / ${total}${n < total ? `\n⚠️ ${total - n} प्रश्न अभी बाकी हैं।` : ""}${marked ? `\n🔖 ${marked} प्रश्न रिव्यू के लिए चिह्नित हैं।` : ""}\n\nसबमिट के बाद उत्तर नहीं बदले जा सकेंगे।`,
+    { title: "✅ टेस्ट सबमिट करें", okText: "✅ हाँ, Submit करें" })) return;
   submitting = true;
   const btn = document.getElementById("finalSubmit");
   if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving & Submitting…"; }
@@ -4307,18 +4303,23 @@ function renderRun() {
   $app.innerHTML = `
     ${runHeadHTML()}
     <div class="card qcard">
-      <p class="muted run-hint">${test.instant_feedback
-        ? "⚡ <b>Practice Mode:</b> उत्तर चुनते ही ✅ सही / ❌ गलत + व्याख्या यहीं दिखेगी — उत्तर बदल भी सकते हैं। Fill-in और लिखित उत्तर लिखते ही save हो जाते हैं।"
-        : "उत्तर अपने आप save होते रहते हैं। ✅ सही / ❌ गलत और 💡 व्याख्या Submit करने के बाद परिणाम में दिखेगी।"}</p>
+      <div class="run-mode-bar">
+        <span class="pill ${test.instant_feedback ? "blue" : "grey"}">${test.instant_feedback ? "⚡ Practice Mode" : "📝 Exam Mode"}</span>
+        <span class="muted txt-xs">${test.instant_feedback ? "तुरंत व्याख्या" : "ऑटो-सेव चालू"}</span>
+      </div>
       ${block}
-      <label class="checkrow markrow"><input type="checkbox" id="markRev" ${run.review.has(q.question_id) ? "checked" : ""}><span>Mark for Review</span></label>
+      <label class="checkrow markrow"><input type="checkbox" id="markRev" ${run.review.has(q.question_id) ? "checked" : ""}><span>🔖 रिव्यू के लिए चिह्नित करें</span></label>
     </div>
-    <div class="run-nav">
-      <button class="light" id="qPrev" ${run.idx === 0 ? "disabled" : ""}>← Back</button>
-      <button class="light" id="qPal">🔢 Question List</button>
-      ${last ? "" : `<button class="light" id="qSkip">⏭ Skip</button>`}
-      ${last ? `<button class="gold" id="qReview">Review →</button>` : `<button class="gold" id="qNext">Next →</button>`}
-      <button class="light" id="qSaveExit">💾 Save & Exit</button>
+    <div class="run-nav-stack">
+      <div class="run-nav-row">
+        <button class="light" id="qPrev" ${run.idx === 0 ? "disabled" : ""}>← पिछला</button>
+        ${last ? `<button class="gold" id="qReview">📋 रिव्यू व सबमिट →</button>` : `<button class="gold" id="qNext">अगला →</button>`}
+      </div>
+      <div class="run-nav-row run-nav-sub">
+        <button class="light" id="qPal">🔢 सूची (${n}/${total})</button>
+        ${last ? "" : `<button class="light" id="qSkip">⏭ छोड़ें</button>`}
+        <button class="light" id="qSaveExit">💾 Save & Exit</button>
+      </div>
     </div>
     <div class="pal-overlay hidden" id="palOverlay">
       <div class="pal-sheet">
@@ -4342,7 +4343,7 @@ function renderRun() {
   const saveExit = document.getElementById("qSaveExit");
   if (saveExit) saveExit.onclick = async () => {
     if (!run || saveExit.disabled) return;
-    const ok = await taConfirm("Test save karke bahar jayein?\n\nसभी उत्तर सर्वर पर सुरक्षित सेव होंगे — Continue दबाकर किसी भी डिवाइस से यहीं से आगे बढ़ सकते हैं।", { okText: "💾 हाँ, Save & Exit" });
+    const ok = await taConfirm("टेस्ट सेव करके बाहर निकलें?\n\nसभी उत्तर सर्वर पर सुरक्षित रहेंगे — बाद में Continue दबाकर यहीं से जारी रख सकते हैं।", { okText: "💾 हाँ, Save & Exit" });
     if (!ok || !run) return;
     const prevTxt = saveExit.textContent;
     saveExit.disabled = true;
@@ -4573,7 +4574,7 @@ async function showResult(attemptId, test) {
       pend: rows.filter(r => r.is_correct === null && reviewHasAnswer(r)).length,
     };
   }
-  const fmtDur43 = (s) => { s = Math.max(0, Math.round(+s || 0)); if (s > 86400) return "1 din se zyada (test beech me chhodkar baad me pura kiya)"; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60; if (h) return `${h} घंटे${m ? ` ${m} मिनट` : ""}`; return m ? (ss ? `${m} मिनट ${ss} सेकंड` : `${m} मिनट`) : `${ss} सेकंड`; };
+  const fmtDur43 = (s) => { s = Math.max(0, Math.round(+s || 0)); if (s > 86400) return "1 दिन से अधिक (बीच में रोककर पूरा किया)"; const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60; if (h) return `${h} घंटे${m ? ` ${m} मिनट` : ""}`; return m ? (ss ? `${m} मिनट ${ss} सेकंड` : `${m} मिनट`) : `${ss} सेकंड`; };
   const pct = attempt ? +attempt.percent || 0 : 0;
   const pendCount = cntR ? cntR.pend : 0;
   const isProvisional = pendCount > 0;
@@ -4600,7 +4601,7 @@ async function showResult(attemptId, test) {
           <p class="muted" style="margin:2px 0 0">${isProvisional ? `शिक्षक ${pendCount} लिखित उत्तर जाँचेंगे — उसके बाद score, percent और Pass/Fail final होगा।` : attempt?.passed ? "बहुत बढ़िया! ऐसे ही मेहनत जारी रखें।" : "कोई बात नहीं — सभी उत्तर देखकर सीखें और फिर प्रयास करें।"}</p>
         </div>
         <div class="ring">
-          <svg width="104" height="104"><circle cx="52" cy="52" r="44" stroke="#e6ecf6" stroke-width="10" fill="none"/>
+          <svg width="104" height="104"><circle cx="52" cy="52" r="44" stroke="var(--line)" stroke-width="10" fill="none"/>
           <circle cx="52" cy="52" r="44" stroke="${isProvisional ? "#d9a400" : attempt?.passed ? "#0e9f6e" : "#d64541"}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C - (C * pct) / 100}"/></svg>
           <div class="ring-c">${pct}%<br><span style="font-size:11px; color:var(--muted)">${isProvisional ? "PENDING ⏳" : attempt?.passed ? "PASS ✅" : "FAIL ❌"}</span></div>
         </div>
@@ -4623,15 +4624,15 @@ async function showResult(attemptId, test) {
       ${cntR.pend ? `<p class="muted mt-10">⏳ ${cntR.pend} लिखित उत्तर शिक्षक जाँचेंगे — ऊपर का score, percent और Pass/Fail अभी final नहीं है, जाँच के बाद बदल सकता है।</p>` : ""}
     </div>` : ""}
     ${!resultHidden && !isStaff() && cntR && (cntR.wrong > 0 || cntR.skip > 0) ? `<div class="card booster-card">
-      <h3 class="mt-0">🤖 AI Weak-Topic Booster</h3>
-      <p class="mt-0 mb-12">आपके ${cntR.wrong} गलत और ${cntR.skip} छूटे हुए सवालों के कॉन्सेप्ट को AI Tutor से आसान हिंदी में तुरंत समझें और याद करने की ट्रिक पाएं।</p>
-      <button type="button" id="resBoostAI" style="width:100%">🚀 Understand Weak Topics (AI Tutor)</button>
+      <h3 class="mt-0">✨ AI कमज़ोर विषय सुधार</h3>
+      <p class="muted mt-0 mb-12">${cntR.wrong} गलत व ${cntR.skip} छूटे प्रश्नों को आसान हिंदी में समझें।</p>
+      <button type="button" class="w-full" id="resBoostAI">🚀 AI Tutor से समझें</button>
     </div>` : ""}
-    <div class="row" style="margin:12px 0">
-      <button class="light" id="resBack">← Test List</button>
-      ${!resultHidden && !error ? `<button class="gold" id="resAll">📖 View All Answers</button>` : ""}
-      ${!resultHidden ? `<button type="button" class="wa-btn" id="resWaShare" ${isProvisional ? "disabled title=\"Result final होने के बाद share करें\"" : ""}>📲 WhatsApp Report${isProvisional ? " (final result के बाद)" : ""}</button>` : ""}
-      ${canRestart ? `<button class="gold" id="resRestart">🔁 Retake (${test.max_attempts ? `${submittedCount}/${test.max_attempts} attempts used` : "Unlimited attempts"})</button>` : ""}
+    <div class="row mt-md mb-12">
+      <button class="light" id="resBack">← टेस्ट सूची</button>
+      ${!resultHidden && !error ? `<button class="gold" id="resAll">📖 सभी उत्तर देखें</button>` : ""}
+      ${!resultHidden ? `<button type="button" class="wa-btn" id="resWaShare" ${isProvisional ? "disabled title=\"परिणाम फ़ाइनल होने के बाद शेयर करें\"" : ""}>📲 WhatsApp${isProvisional ? " (लंबित)" : ""}</button>` : ""}
+      ${canRestart ? `<button class="gold" id="resRestart">🔁 फिर से दें${test.max_attempts ? ` (${submittedCount}/${test.max_attempts})` : ""}</button>` : ""}
     </div>
     ${resultHidden ? "" : (() => { const subs = myTestAttempts.filter(a => a.status !== "in_progress"); if (subs.length < 2) return ""; const bestA = subs.reduce((b, a) => (+a.percent || 0) > (+b.percent || 0) ? a : b); const firstA = subs[subs.length - 1]; return `<div class="card"><h3 class="mt-0">📊 पहला प्रयास (असली तैयारी): ${firstA.score}/${firstA.max_score} (${Math.round(+firstA.percent || 0)}%)</h3><p class="muted mt-0 mb-8">🏆 Practice best: ${bestA.score}/${bestA.max_score} (${Math.round(+bestA.percent || 0)}%) — retake में उत्तर याद रहने से score बढ़ सकता है, इसलिए तैयारी का असली माप पहला प्रयास है।</p>${subs.map((a, i) => `<div class="drow"><span class="dl">${a.id === attemptId ? "यह attempt" + (isProvisional ? " ⏳ provisional" : "") : "Attempt " + (subs.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span class="dv">${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)${a.id === attemptId ? "" : ` <button type="button" class="light small" data-hist="${a.id}">Result</button>`}</span></div>`).join("")}</div>`; })()}
     ${resultHidden ? "" : error ? `<div class="card"><p>${/not released|still running/i.test(error.message || "") ? "\u0928\u0924\u0940\u091c\u093e \u0905\u092d\u0940 \u091c\u093e\u0930\u0940 \u0928\u0939\u0940\u0902 \u0939\u0941\u0906 \u2014 \u0925\u094b\u0921\u093c\u0940 \u0926\u0947\u0930 \u092c\u093e\u0926 \u0926\u0947\u0916\u0947\u0902\u0964" : "A detailed review is not available right now."} <span class="muted txt-xs">(${esc(error.message)})</span></p></div>`
