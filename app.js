@@ -5232,6 +5232,7 @@ async function renderTutor() {
       </div>
       <input type="file" id="tutorPhotoFile" accept="image/*" style="display:none">
     </form>`;
+  if (tutorChat.length) requestAnimationFrame(() => { const rows = document.querySelectorAll("#tutorMsgs .chatrow"); const last = rows[rows.length - 1]; if (last) last.scrollIntoView({ behavior: "smooth", block: "end" }); });
   const send = async (text) => {
     const q = (text || "").trim();
     const photo = tutorPhoto;
