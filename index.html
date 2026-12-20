@@ -6,18 +6,18 @@
 <title>Target Academy — Learning Platform</title>
 <meta name="description" content="Target Academy Coaching Centre, Manikpur, Gopalganj — notes, study material, online tests and results for students.">
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#5a4bda">
+<meta name="theme-color" content="#4f46e5">
 <link rel="icon" href="icon.svg?v=31">
 <link rel="preconnect" href="https://atdynurhryjqawvqhvan.supabase.co">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;700;800&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="styles.css?v=96">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="styles.css?v=97">
 <script>
 try{
   if(localStorage.getItem("ta_theme")==="dark"){
     document.documentElement.setAttribute("data-theme","dark");
-    var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content","#0b0f19");
+    var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content","#0b1120");
   }
   if(sessionStorage.getItem("ta_splashed")==="1")document.documentElement.classList.add("ta-no-splash");
 }catch(_){}
@@ -80,7 +80,7 @@ try{
   const btn=document.getElementById("themeBtn");
   const meta=document.querySelector('meta[name="theme-color"]');
   if(!btn)return;
-  const sync=()=>{const d=document.documentElement.getAttribute("data-theme")==="dark";const ic=btn.querySelector(".u-ic"),lb=btn.querySelector(".u-lb");if(ic)ic.textContent=d?"☀️":"🌙";if(lb)lb.textContent=d?"Light":"Dark";if(!ic&&!lb)btn.textContent=d?"☀️":"🌙";btn.title=d?"Switch to Light Mode":"Switch to Dark Mode";if(meta)meta.setAttribute("content",d?"#0b0f19":"#5a4bda");};
+  const sync=()=>{const d=document.documentElement.getAttribute("data-theme")==="dark";const ic=btn.querySelector(".u-ic"),lb=btn.querySelector(".u-lb");if(ic)ic.textContent=d?"☀️":"🌙";if(lb)lb.textContent=d?"Light":"Dark";if(!ic&&!lb)btn.textContent=d?"☀️":"🌙";btn.title=d?"Switch to Light Mode":"Switch to Dark Mode";if(meta)meta.setAttribute("content",d?"#0b1120":"#4f46e5");};
   sync();
   btn.addEventListener("click",()=>{
     const next=document.documentElement.getAttribute("data-theme")==="dark"?"light":"dark";
@@ -94,7 +94,7 @@ try{
 <link rel="modulepreload" href="vendor/supabase-2.89.0.js">
 <link rel="modulepreload" href="config.js?v=16">
 <link rel="modulepreload" href="js/enhancements.js?v=4">
-<script type="module" src="app.min.js?v=109"></script>
+<script type="module" src="app.min.js?v=110"></script>
 
   </div>
 </div>

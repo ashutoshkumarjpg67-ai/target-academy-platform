@@ -1232,24 +1232,178 @@ input[type="checkbox"],input[type="radio"]{
 .q-img-wrap{margin:10px 0}
 .q-img{display:block; max-width:100%; max-height:280px; width:auto; height:auto; object-fit:contain; border-radius:10px; border:1px solid var(--line,#e3e8f2); background:var(--card,#fff); cursor:zoom-in}
 @media (max-width:600px){.q-img{max-height:220px}}
-.card-ok{background:var(--ok-soft); border-color:rgba(5,150,105,.35); color:var(--ink)}
-.card-warn{background:var(--goldsoft); border-color:rgba(245,158,11,.4); color:var(--ink)}
+/* ==========================================================================
+   v110 PROFESSIONAL DESIGN SYSTEM OVERHAUL
+   Unified typography, calibrated spacing, restrained elevation, high-contrast
+   button hierarchy, smooth screen transitions, clean auth chrome, and
+   theme-aware semantic tint + utility classes.
+   ========================================================================== */
 
-/* v109 EdTech Design System Polish */
-#sidenav button.active{position:relative}
-#sidenav button.active::before{content:""; position:absolute; left:0; top:8px; bottom:8px; width:3.5px; border-radius:0 4px 4px 0; background:var(--accent)}
-#tabbar button{position:relative}
-#tabbar button.active::before{content:""; position:absolute; top:0; left:24%; right:24%; height:3px; border-radius:0 0 4px 4px; background:var(--accent)}
-.auth-card{border-radius:var(--r-xl); box-shadow:var(--shadow)}
-.sv,.stat .n,.due-big,.fee-amts{font-variant-numeric:tabular-nums}
-.option{min-height:48px}
+:root{
+  --space-xs:6px; --space-sm:10px; --space-md:16px; --space-lg:22px;
+  --accent:#4f46e5;
+  --accent2:#4338ca;
+  --accent-soft:#eef2ff;
+  --shadow-xs:0 1px 2px rgba(15,23,42,.05);
+  --shadow-sm:0 1px 3px rgba(15,23,42,.06), 0 1px 2px rgba(15,23,42,.03);
+  --shadow:0 8px 20px -6px rgba(15,23,42,.08), 0 2px 4px rgba(15,23,42,.04);
+
+  /* Semantic icon/surface tints (Light) */
+  --tint-indigo:#eef2ff; --tint-indigo-fg:#4338ca;
+  --tint-blue:#eff6ff;   --tint-blue-fg:#1d4ed8;
+  --tint-green:#ecfdf5;  --tint-green-fg:#047857;
+  --tint-amber:#fffbeb;  --tint-amber-fg:#b45309;
+  --tint-red:#fef2f2;    --tint-red-fg:#b91c1c;
+  --tint-purple:#f5f3ff; --tint-purple-fg:#6d28d9;
+}
+[data-theme="dark"]{
+  --bg:#0b1120;
+  --card:#111827;
+  --card2:#1a2234;
+  --line:#243047;
+  --line-strong:#364663;
+  --accent:#6366f1;
+  --accent2:#4f46e5;
+  --accent-soft:rgba(99,102,241,.16);
+
+  /* Semantic icon/surface tints (Dark — calm, high-contrast, never neon) */
+  --tint-indigo:rgba(99,102,241,.16);  --tint-indigo-fg:#c7d2fe;
+  --tint-blue:rgba(59,130,246,.16);    --tint-blue-fg:#bfdbfe;
+  --tint-green:rgba(16,185,129,.16);   --tint-green-fg:#a7f3d0;
+  --tint-amber:rgba(245,158,11,.16);   --tint-amber-fg:#fde68a;
+  --tint-red:rgba(239,68,68,.16);      --tint-red-fg:#fecaca;
+  --tint-purple:rgba(139,92,246,.16);  --tint-purple-fg:#ddd6fe;
+}
+
+/* 1. Unified Typography & Calibrated Weight Hierarchy (No mixed Georgia serif) */
+.sp-by,.ab-by{
+  font-family:var(--font); font-style:normal; font-weight:500;
+  letter-spacing:.01em;
+}
+.ab-name{font-size:22px; font-weight:800; letter-spacing:-.025em; margin:0; color:var(--ink)}
+.ab-sub{font-size:12px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin-top:4px}
+.ab-by{font-size:13px; color:var(--muted); margin-top:3px}
+.brand-name{font-weight:700; letter-spacing:-.02em}
+.brand-sub{font-weight:500}
+.card h3{font-size:15.5px; font-weight:700; letter-spacing:-.015em; margin:0 0 14px}
+.card h4{font-size:14px; font-weight:700; letter-spacing:-.01em}
+.ph-t{font-size:16.5px; font-weight:700; letter-spacing:-.015em}
+.ph-s{font-size:12.5px; font-weight:500}
+.pw-sec-title{font-size:15px; font-weight:700; letter-spacing:-.015em}
+.pw-hero-name{font-size:18.5px; font-weight:700; letter-spacing:-.02em}
+.ft,.hub-t,.at,.st-t{font-size:14.5px; font-weight:600}
+.fs,.hub-d,.as,.st-s{font-size:12.5px; font-weight:400}
+label{font-size:13px; font-weight:600; letter-spacing:0; color:var(--ink2); margin:12px 0 6px}
+.pill,.badge,.chip{font-weight:600; padding:3px 10px; font-size:12px}
+.sv,.stat .n,.due-big,.fee-amts{font-variant-numeric:tabular-nums; letter-spacing:-.02em}
+
+/* 2. Remove Loud Template Stripes & Muddy Glows; Standardize Card Rhythm */
+.card{
+  padding:18px 20px; margin-bottom:14px;
+  border-radius:16px; border:1px solid var(--line);
+  box-shadow:var(--shadow-sm);
+}
+@media (max-width:600px){ .card{padding:16px} }
+#pagehead{
+  border-left:1px solid var(--line);
+  border-radius:16px; padding:14px 18px;
+  box-shadow:var(--shadow-xs);
+}
+.pw-subj-card::before,.streak-card::before{display:none}
+.pol-sec{border-top:1px solid var(--line)}
+.pw-subj-card{border-radius:14px; padding:13px 14px}
+.pw-subj-ic{box-shadow:none; font-size:18px; border-radius:11px}
+
+/* 3. Clean Auth Mode — Eliminate Duplicate Topbar Branding */
+body.auth-mode #topbar{
+  position:relative; background:transparent; border-bottom:0;
+  padding:14px 20px 0;
+}
+body.auth-mode #topbar .brand{visibility:hidden; pointer-events:none}
+.auth-wrap{max-width:430px; margin:6px auto 32px}
+.auth-brand{margin-bottom:20px}
+.auth-logo{width:64px; height:64px; border-radius:18px; box-shadow:var(--shadow-sm); margin-bottom:12px; border:1px solid var(--line)}
+.auth-card{padding:26px 24px; border-radius:20px; box-shadow:var(--shadow)}
+@media (max-width:480px){ .auth-card{padding:22px 18px} }
+
+/* 4. Crisp 3-Tier Button Hierarchy & Visibility */
+button{
+  min-height:42px; padding:10px 16px; border-radius:11px;
+  font-size:14px; font-weight:600; letter-spacing:-.005em;
+  background:var(--accent); color:#ffffff;
+  box-shadow:0 1px 2px rgba(15,23,42,.14), inset 0 1px 0 rgba(255,255,255,.15);
+  transition:background .15s, border-color .15s, color .15s, transform .1s, box-shadow .15s;
+}
+button:hover{background:var(--accent2); box-shadow:0 2px 6px rgba(15,23,42,.16)}
+button.gold{
+  background:var(--accent); color:#ffffff;
+  box-shadow:0 1px 2px rgba(15,23,42,.14), inset 0 1px 0 rgba(255,255,255,.15);
+}
+button.gold:hover{background:var(--accent2); filter:none}
+button.light,button.ghost{
+  background:var(--card); color:var(--ink);
+  border:1px solid var(--line-strong);
+  box-shadow:var(--shadow-xs);
+}
+button.light:hover,button.ghost:hover{
+  background:var(--card2); color:var(--ink); border-color:var(--accent);
+}
+button.btn-outline{
+  background:transparent; color:var(--accent);
+  border:1.5px solid var(--line-strong); box-shadow:none;
+}
+button.btn-outline:hover{background:var(--accent-soft); border-color:var(--accent)}
+button.small{min-height:36px; padding:7px 13px; font-size:13px; border-radius:10px}
+button.wa-btn{box-shadow:0 1px 2px rgba(15,23,42,.14)}
+input,select,textarea{
+  border-radius:11px; border:1px solid var(--line-strong);
+  background:var(--card); font-size:14.5px;
+}
+input:hover,select:hover,textarea:hover{border-color:var(--muted)}
+input:focus,select:focus,textarea:focus{border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft)}
+
+/* 5. Smooth Navigation Transitions & Crisp Active Indicators */
+@keyframes taFadeIn{from{opacity:0; transform:translateY(5px)}to{opacity:1; transform:none}}
+#app > *,#pagehead:not(.hidden){animation:taFadeIn .18s ease-out both}
+#sidenav button{font-weight:600; border-radius:10px; padding:10px 12px}
+#sidenav button.active{position:relative; font-weight:700}
+#sidenav button.active::before{content:""; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius:0 3px 3px 0; background:var(--accent)}
+#tabbar{box-shadow:0 -1px 0 var(--line)}
+#tabbar button{position:relative; font-weight:600; border-radius:10px}
+#tabbar button.active{font-weight:700}
+#tabbar button.active::before{content:""; position:absolute; top:0; left:24%; right:24%; height:2.5px; border-radius:0 0 3px 3px; background:var(--accent)}
+.option{min-height:48px; border-radius:12px}
 @media (hover:hover){
   .pw-subj-card:hover,.pw-hub-item:hover,.stile:hover,.fee-card:hover,.test-card:hover{
     transform:translateY(-1px);
     box-shadow:var(--shadow);
   }
 }
-[data-theme="dark"] .pw-hub-ic,[data-theme="dark"] .stile .si2,[data-theme="dark"] .qa .qi,[data-theme="dark"] .stat .si,[data-theme="dark"] .fic,[data-theme="dark"] .hic,[data-theme="dark"] .ai{
-  filter:saturate(.85) brightness(.88);
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);
-}
+
+/* 6. Theme-Aware Semantic Icon Tints (Replaces 85+ hardcoded hex inline styles) */
+.t-indigo{background:var(--tint-indigo) !important; color:var(--tint-indigo-fg) !important}
+.t-blue{background:var(--tint-blue) !important; color:var(--tint-blue-fg) !important}
+.t-green{background:var(--tint-green) !important; color:var(--tint-green-fg) !important}
+.t-amber{background:var(--tint-amber) !important; color:var(--tint-amber-fg) !important}
+.t-red{background:var(--tint-red) !important; color:var(--tint-red-fg) !important}
+.t-purple{background:var(--tint-purple) !important; color:var(--tint-purple-fg) !important}
+[data-theme="dark"] .stile .si2,[data-theme="dark"] .fic,[data-theme="dark"] .hic,[data-theme="dark"] .ai{color:var(--ink)}
+
+/* 7. Clean Layout & Text Utilities (Replaces repetitive inline styles in app.js) */
+.w-full{width:100%}
+.m-0{margin:0}
+.mt-xs{margin-top:6px}
+.mt-sm{margin-top:8px}
+.mt-10{margin-top:10px}
+.mt-md{margin-top:12px}
+.mb-10{margin-bottom:10px}
+.flex-1{flex:1}
+.flex-1-min{flex:1; min-width:0}
+.txt-ok{color:var(--ok)}
+.txt-bad{color:var(--bad)}
+.txt-bad-b{color:var(--bad); font-weight:700}
+.txt-sm{font-size:12.5px}
+.txt-md{font-size:14px}
+.ta-right{text-align:right}
+.card-ok{background:var(--ok-soft); border-color:rgba(5,150,105,.32); color:var(--ink)}
+.card-warn{background:var(--goldsoft); border-color:rgba(245,158,11,.38); color:var(--ink)}
