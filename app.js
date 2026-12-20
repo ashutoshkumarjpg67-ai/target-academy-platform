@@ -3315,19 +3315,21 @@ async function renderTests(force) {
       const qById = {}; (qrows || []).forEach(q => { qById[q.id] = q; });
       const effMarks = (qid) => tqMarkById[qid] != null ? tqMarkById[qid] : (+(qById[qid]?.marks) || 0);
       const curDur = isUnlimitedTime(t.duration_minutes) ? 0 : (+t.duration_minutes || 0);
+      const isPub = t.status === "published";
       const clsSubs = (subjects || []).filter(s => s.class_id === t.class_id);
       panel.innerHTML = `<div style="border:1px solid var(--line,#e5e7eb); border-radius:12px; padding:12px">
         <b>✏️ Test Edit</b>
         <label>Test का नाम</label>
         <input id="teTitle-${t.id}" value="${esc(t.title)}">
         <div class="row" style="margin-top:6px">
-          <div><label>समय (मिनट, 0 = Unlimited)</label><input id="teDur-${t.id}" type="number" min="0" max="10080" value="${curDur}"></div>
+          <div><label>समय (मिनट, 0 = Unlimited)${isPub ? " 🔒" : ""}</label><input id="teDur-${t.id}" type="number" min="0" max="10080" value="${isPub ? 0 : curDur}" ${isPub ? "disabled" : ""}></div>
           <div><label>Pass %</label><input id="tePass-${t.id}" type="number" min="0" max="100" value="${t.passing_percent ?? 33}"></div>
         </div>
         <div class="row" style="margin-top:6px">
           <div><label>Negative Marking</label><input id="teNeg-${t.id}" type="number" min="0" step="0.25" value="${t.negative_marking ?? 0}"></div>
-          <div><label>Max Attempts (0 = Unlimited)</label><input id="teMax-${t.id}" type="number" min="0" value="${t.max_attempts ?? 0}"></div>
+          <div><label>Max Attempts (0 = Unlimited)${isPub ? " 🔒" : ""}</label><input id="teMax-${t.id}" type="number" min="0" value="${isPub ? 0 : (t.max_attempts ?? 0)}" ${isPub ? "disabled" : ""}></div>
         </div>
+        ${isPub ? `<p class="muted" style="font-size:12px; margin:4px 0 0">♾️ Published test नियम: Unlimited time (99999) और Unlimited attempts (0) सुरक्षित रहेंगे।</p>` : ""}
         <div class="row" style="margin-top:6px">
           <div><label>🕒 Start time (optional)</label><input id="teStart-${t.id}" type="datetime-local" value="${esc(toLocalDT(t.starts_at))}"></div>
           <div><label>🕒 End time (optional)</label><input id="teEnd-${t.id}" type="datetime-local" value="${esc(toLocalDT(t.ends_at))}"></div>
@@ -3363,8 +3365,10 @@ async function renderTests(force) {
         const maxV = document.getElementById("teMax-" + t.id).value.trim();
         const stV = document.getElementById("teStart-" + t.id).value;
         const enV = document.getElementById("teEnd-" + t.id).value;
-        const durN = durV === "" ? 0 : Number(durV), passN = passV === "" ? 33 : Number(passV);
-        const negN = negV === "" ? 0 : Number(negV), maxN = maxV === "" ? 0 : Number(maxV);
+        const durN = isPub ? 0 : (durV === "" ? 0 : Number(durV));
+        const passN = passV === "" ? 33 : Number(passV);
+        const negN = negV === "" ? 0 : Number(negV);
+        const maxN = isPub ? 0 : (maxV === "" ? 0 : Number(maxV));
         if (!title) { if (errEl) errEl.textContent = "Test का नाम खाली नहीं हो सकता"; return; }
         if (!Number.isInteger(durN) || durN < 0 || durN > 10080) { if (errEl) errEl.textContent = "समय पूरा number रखें (0 = Unlimited)"; return; }
         if (!Number.isFinite(passN) || passN < 0 || passN > 100) { if (errEl) errEl.textContent = "Pass % 0 से 100 के बीच रखें"; return; }
@@ -3373,10 +3377,10 @@ async function renderTests(force) {
         if (stV && enV && new Date(enV) <= new Date(stV)) { if (errEl) errEl.textContent = "End time, Start time के बाद होना चाहिए"; return; }
         const { data: upd, error } = await withBusy(ev.currentTarget, () => sb.from("tests").update({
           title,
-          duration_minutes: durN === 0 ? 99999 : durN,
+          duration_minutes: isPub || durN === 0 ? 99999 : durN,
           passing_percent: passN,
           negative_marking: negN,
-          max_attempts: maxN,
+          max_attempts: isPub ? 0 : maxN,
           starts_at: stV ? new Date(stV).toISOString() : null,
           ends_at: enV ? new Date(enV).toISOString() : null,
         }).eq("id", t.id).select("id")) || {};
