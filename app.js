@@ -1820,7 +1820,7 @@ async function renderQBank(subjects, chapters) {
       else if (q.qtype === "mcq_single" && corrArr.length !== 1) unsafe = "एक से ज़्यादा सही जवाब दर्ज हैं";
     } else if (q.qtype === "true_false" && (corrArr.length !== 1 || !["true", "false"].includes(corrArr[0]))) unsafe = "True/False जवाब असामान्य है";
     else if ((q.qtype === "fill_blank" || q.qtype === "short" || q.qtype === "descriptive") && corrArr.length !== 1) unsafe = "एक से ज़्यादा जवाब दर्ज हैं — बाकी खो जाएँगे";
-    if (unsafe) { toast("⛔ ये question यहाँ से edit नहीं होगा: " + unsafe + "। Save करने से key/options बिगड़ सकते हैं — BAT को बताएँ, सुरक्षित तरीके से ठीक होगा।", 7000); return; }
+    if (unsafe) { toast("⛔ ये question यहाँ से edit नहीं होगा: " + unsafe + "। Save करने से key/options बिगड़ सकते हैं — कृपया एडमिन से संपर्क करें।", 7000); return; }
     qEditId = q.id; qEditReturnY = window.scrollY;
     typeSel.value = ["mcq_single","mcq_multi","true_false","fill_blank","short","descriptive"].includes(q.qtype) ? q.qtype : "mcq_single";
     syncQ();
@@ -2153,7 +2153,7 @@ async function renderUsers() {
       };
       const { data: savedP, error: e3 } = await sb.from("profiles").update(details).eq("id", newId).select("id");
       if (e3) partial = (partial ? partial + "; " : "") + "details save नहीं हुए (" + friendlyErr(e3) + ") — Users list में Edit से भर दें";
-      else if (!savedP || !savedP.length) partial = (partial ? partial + "; " : "") + "profile row नहीं मिला — details save नहीं हुए, BAT को बताएँ";
+      else if (!savedP || !savedP.length) partial = (partial ? partial + "; " : "") + "profile row नहीं मिला — विवरण सेव नहीं हो पाए, कृपया एडमिन को सूचित करें";
       const { data: clsN } = classId ? await sb.from("classes").select("name").eq("id", +classId).single() : { data: null };
       const nres = await notifyUsers([newId], "welcome", "🎉 Welcome to Target Academy!",
         `Your account has been created${clsN?.name ? ` and you have got admission in ${clsN.name}` : ""}. Here you will find Notes, Tests, Homework and Fees — everything in one place. Best wishes for your studies! 📚`);
