@@ -3,12 +3,12 @@
 // 2) Fast network-first (2.5s timeout) for index.html so users get updates quickly
 //    without ever waiting on slow mobile data.
 // 3) Web Push notifications for announcements, homework, live classes & tests.
-const CACHE_NAME = "ta-shell-v98";
+const CACHE_NAME = "ta-shell-v99";
 const SHELL_ASSETS = [
   "./",
   "index.html",
-  "styles.css?v=87",
-  "app.min.js?v=98",
+  "styles.css?v=88",
+  "app.min.js?v=99",
   "config.js?v=16",
   "vendor/supabase-2.89.0.js",
   "icon.svg?v=31",
