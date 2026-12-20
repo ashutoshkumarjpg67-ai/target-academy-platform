@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -32,18 +35,28 @@ jobs:
             npx --yes esbuild@0.27.0 "$fn" --format=esm --target=es2022 --outfile="/tmp/$(basename "$(dirname "$fn")").js"
           done
 
-      - name: Verify asset version parity between index.html and sw.js
+      - name: Verify asset version parity, CSS balance, and hygiene
         run: |
           node -e '
             const fs = require("fs");
             const html = fs.readFileSync("index.html", "utf8");
             const sw = fs.readFileSync("sw.js", "utf8");
+            const app = fs.readFileSync("app.js", "utf8");
             for (const asset of ["styles.css", "app.min.js", "config.js", "js/enhancements.js"]) {
               const re = new RegExp(asset.replace(".", "\\.") + "\\?v=\\d+");
               const h = (html.match(re) || [])[0];
               const s = (sw.match(re) || [])[0];
               if (!h || h !== s) {
-                console.error("Version mismatch for", asset, { html: h, sw: s });
+                console.error("index.html/sw.js version mismatch for", asset, { html: h, sw: s });
+                process.exit(1);
+              }
+            }
+            for (const mod of ["config.js", "js/csv.js", "js/media.js", "js/branding.js", "js/enhancements.js", "js/ai-format.js"]) {
+              const re = new RegExp(mod.replace(".", "\\.") + "\\?v=\\d+");
+              const a = (app.match(re) || [])[0];
+              const s = (sw.match(re) || [])[0];
+              if (!a || a !== s) {
+                console.error("app.js/sw.js version mismatch for", mod, { app: a, sw: s });
                 process.exit(1);
               }
             }
@@ -54,5 +67,9 @@ jobs:
               console.error("Unbalanced braces in styles.css:", opens, closes);
               process.exit(1);
             }
-            console.log("Asset parity & CSS checks passed.");
+            if (/\bBAT\b/.test(app)) {
+              console.error("Internal BAT placeholder found in app.js");
+              process.exit(1);
+            }
+            console.log("Asset parity, CSS & hygiene checks passed.");
           '
