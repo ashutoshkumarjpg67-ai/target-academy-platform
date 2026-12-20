@@ -355,8 +355,7 @@ function renderAuth(mode = "login") {
       <div class="auth-brand">
         <img src="icon.svg?v=31" alt="Target Academy logo" class="auth-logo brand-logo" data-zoom="icon.svg?v=31">
         <h1 class="ab-name">Target Academy</h1>
-        <div class="ab-sub">Coaching Centre • Manikpur, Gopalganj</div>
-        <div class="ab-by">By Ashutosh Kumar</div>
+        <div class="ab-sub">Manikpur, Gopalganj</div>
       </div>
       <div class="card auth-card">
         <h3 class="auth-h">${mode === "login" ? "लॉगिन करें" : "नया खाता बनाएँ"}</h3>
@@ -366,12 +365,12 @@ function renderAuth(mode = "login") {
         <input id="f_email" type="email" autocomplete="email" placeholder="you@example.com">
         <label>पासवर्ड</label>
         <div class="pw-wrap"><input id="f_pass" type="password" autocomplete="${mode === "login" ? "current-password" : "new-password"}" placeholder="••••••••"><button type="button" class="pw-eye" id="pwEye" aria-label="Show password">👁️</button></div>
-        ${mode === "login" ? `<div class="auth-row"><span class="muted txt-sm">इस फ़ोन पर लॉगिन याद रहेगा</span><button type="button" class="link" id="authForgot">Forgot Password?</button></div>` : ""}
+        ${mode === "login" ? `<div class="auth-row"><span class="muted txt-sm">लॉगिन याद रहेगा</span><button type="button" class="link" id="authForgot">पासवर्ड भूल गए?</button></div>` : ""}
         <div class="error" id="authErr"></div>
         <button class="gold w-full" id="authGo">${mode === "login" ? "Login" : "Create Account"}</button>
         <div class="auth-or"><span>या</span></div>
-        <button type="button" class="btn-outline w-full" id="authSwap">${mode === "login" ? "Create Account" : "Already have an account? Login"}</button>
-        <p class="muted mt-md">नया खाता छात्र के रूप में बनता है। शिक्षक/एडमिन की भूमिका Academy द्वारा दी जाती है।</p>
+        <button type="button" class="btn-outline w-full" id="authSwap">${mode === "login" ? "Create Account" : "लॉगिन करें"}</button>
+        <p class="muted mt-md ta-center txt-xs">नया खाता छात्र के रूप में बनेगा।</p>
       </div>
     </div>`;
   applyBrandLogo();
@@ -509,20 +508,20 @@ async function refreshMyClasses() {
 
 /* ---------------- Shell + tabs ---------------- */
 const TABHEAD = {
-  study: ["📚", "स्टडी मटेरियल • Study Material", "नोट्स, PDF और वीडियो — आपकी कक्षाओं के लिए"],
-  tests: ["📝", "टेस्ट • Tests", "आपकी कक्षाओं के अभ्यास टेस्ट और परीक्षाएँ"],
-  fees: ["💰", "फ़ीस • Fees", "फ़ीस रिकॉर्ड और भुगतान"],
-  doubts: ["❓", "Doubts • सवाल-जवाब", "सवाल पूछें — शिक्षक और AI जवाब देंगे"],
-  tutor: ["🤖", "AI Tutor • AI शिक्षक", "कुछ भी सीखें, कदम-दर-कदम"],
-  live: ["📺", "Live Class • लाइव क्लास", "आने वाली लाइव कक्षाएँ"],
-  top: ["🏆", "Leaderboard • मेरिट सूची", "Academy के टॉप छात्र"],
-  homework: ["📒", "होमवर्क • Homework", "शिक्षकों के दिए हुए काम"],
-  attendance: ["✅", "उपस्थिति • Attendance", "उपस्थिति रिकॉर्ड"],
-  timetable: ["🗓️", "समय-सारणी • Timetable", "कक्षा की समय-सारणी"],
-  notif: ["🔔", "सूचनाएँ • Notifications", "सभी ताज़ा जानकारी"],
-  manage: ["🛠️", "प्रबंध • Manage", "कक्षाएँ, विषय, प्रश्न, टेस्ट और मटेरियल"],
-  users: ["👥", "उपयोगकर्ता • Users", "छात्र, शिक्षक और कक्षा नामांकन"],
-  studio: ["🎬", "Video Studio • वीडियो स्टूडियो", "YouTube पाठ से नोट्स और MCQ बनाएँ"],
+  study: ["📚", "स्टडी मटेरियल", "नोट्स, PDF व वीडियो"],
+  tests: ["📝", "टेस्ट", "अभ्यास व परीक्षाएँ"],
+  fees: ["💰", "फ़ीस", "रिकॉर्ड व भुगतान"],
+  doubts: ["❓", "Doubts", "सवाल-जवाब"],
+  tutor: ["✨", "AI Tutor", "कदम-दर-कदम समझें"],
+  live: ["📺", "Live Class", "ऑनलाइन कक्षाएँ"],
+  top: ["🏆", "Leaderboard", "टॉप छात्र"],
+  homework: ["📒", "होमवर्क", "आज के कार्य"],
+  attendance: ["✅", "उपस्थिति", "दैनिक रिकॉर्ड"],
+  timetable: ["🗓️", "समय-सारणी", "कक्षा का समय"],
+  notif: ["🔔", "सूचनाएँ", "ताज़ा अपडेट"],
+  manage: ["🛠️", "प्रबंध", "कक्षा, विषय व प्रश्न"],
+  users: ["👥", "उपयोगकर्ता", "छात्र व शिक्षक"],
+  studio: ["🎬", "Video Studio", "YouTube → नोट्स व MCQ"],
 };
 function setPageHead() {
   const ph = document.getElementById("pagehead");
@@ -748,10 +747,10 @@ async function renderHome() {
         </div>
         <span class="pw-hero-chev">›</span>
       </div>
-      ${(() => { const la = (liveAtts || []).find(a => testById[a.test_id]); if (!la) return ""; const lt = testById[la.test_id]; return `<div class="card" style="background:var(--goldsoft); border:1.5px solid var(--gold)"><div style="font-weight:800">⏳ अधूरा test है — Continue करें?</div><div class="muted" style="margin:4px 0 10px">${esc(lt.title)} — आपके saved answers सुरक्षित हैं, वहीं से आगे बढ़ेंगे।</div><button type="button" class="gold" data-resume-test="${lt.id}">▶ Continue Test</button></div>`; })()}
+      ${(() => { const la = (liveAtts || []).find(a => testById[a.test_id]); if (!la) return ""; const lt = testById[la.test_id]; return `<div class="card card-warn"><div class="resume-row"><div class="flex-1-min"><div class="fw-700">⏳ अधूरा टेस्ट</div><div class="muted mt-4">${esc(lt.title)}</div></div><button type="button" class="gold small" data-resume-test="${lt.id}">▶ जारी रखें</button></div></div>`; })()}
       ${mySubjList.length ? `
         <div class="pw-sec-head">
-          <div class="pw-sec-title">📚 मेरे विषय • My Subjects</div>
+          <div class="pw-sec-title">मेरे विषय</div>
           <button type="button" class="pw-sec-more" data-go="study">View All ›</button>
         </div>
         <div class="pw-subj-grid">
@@ -761,13 +760,13 @@ async function renderHome() {
               <div class="pw-subj-ic">${st.i}</div>
               <div class="pw-subj-info">
                 <div class="pw-subj-name">${esc(s.name)}</div>
-                <div class="pw-subj-sub">नोट्स व PDF ›</div>
               </div>
+              <span class="pw-subj-chev" aria-hidden="true">›</span>
             </div>`;
           }).join("")}
         </div>` : ""}
       <div class="pw-sec-head">
-        <div class="pw-sec-title">⚡ त्वरित सेवाएँ • Quick Hub</div>
+        <div class="pw-sec-title">त्वरित सेवाएँ</div>
       </div>
       <div class="pw-hub-grid">
         <div class="pw-hub-item" data-go="tutor"><div class="pw-hub-ic t-indigo">🤖</div><div class="pw-hub-lbl">AI Tutor</div></div>
@@ -780,10 +779,10 @@ async function renderHome() {
       ${examCdHTML()}
       ${streakCardHTML(me.id, { attemptsCount: attemptedIds.size, attPresent })}
       <div class="stile-grid">
-        <div class="stile" data-go="timetable"><span class="si2 t-blue">📅</span><div class="sl">आज की क्लास</div><div class="sv">${todayTT.length ? todayTT.length + " क्लास" : "कोई नहीं"}</div><div class="ssub">${todayTT.length ? esc(subById[todayTT[0].subject_id]?.name || "क्लास") + " • " + String(todayTT[0].starts_at || "").slice(0, 5) : "आज कोई क्लास नहीं है"}</div></div>
-        <div class="stile" data-go="tests"><span class="si2 t-indigo">📝</span><div class="sl">अगली परीक्षा</div><div class="sv">${nextTest ? (nextTest.starts_at ? new Date(nextTest.starts_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" }) : "तैयार है") : "—"}</div><div class="ssub">${nextTest ? esc(nextTest.title) : "कोई आगामी टेस्ट नहीं"}</div></div>
-        <div class="stile" data-go="attendance"><span class="si2 t-green">✅</span><div class="sl">उपस्थिति</div><div class="sv">${attPct === null ? "—" : attPct + "%"}</div><div class="ssub">${attTotal ? attPresent + "/" + attTotal + " दिन उपस्थित" : "अभी रिकॉर्ड नहीं"}</div></div>
-        <div class="stile" data-go="fees"><span class="si2 t-amber">₹</span><div class="sl">फ़ीस स्थिति</div><div class="sv">${!hasFeeRecs ? "—" : feeDue > 0 ? "₹" + feeDue.toLocaleString("en-IN") : "₹0"}</div><div class="ssub" style="color:${!hasFeeRecs ? "var(--muted)" : feeDue > 0 ? "var(--bad)" : "var(--ok)"}; font-weight:800">${!hasFeeRecs ? "फ़ीस रिकॉर्ड नहीं" : feeDue > 0 ? "बकाया है" : "कोई बकाया नहीं 🎉"}</div></div>
+        <div class="stile" data-go="timetable"><span class="si2 t-blue">📅</span><div class="sl">आज की क्लास</div><div class="sv">${todayTT.length ? todayTT.length : "0"}</div><div class="ssub">${todayTT.length ? esc(subById[todayTT[0].subject_id]?.name || "क्लास") + " • " + String(todayTT[0].starts_at || "").slice(0, 5) : "आज खाली"}</div></div>
+        <div class="stile" data-go="tests"><span class="si2 t-indigo">📝</span><div class="sl">टेस्ट</div><div class="sv">${nextTest ? (nextTest.starts_at ? new Date(nextTest.starts_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" }) : "तैयार") : "—"}</div><div class="ssub">${nextTest ? esc(nextTest.title) : "सब पूरे"}</div></div>
+        <div class="stile" data-go="attendance"><span class="si2 t-green">✅</span><div class="sl">उपस्थिति</div><div class="sv">${attPct === null ? "—" : attPct + "%"}</div><div class="ssub">${attTotal ? attPresent + "/" + attTotal + " दिन" : "रिकॉर्ड नहीं"}</div></div>
+        <div class="stile" data-go="fees"><span class="si2 t-amber">₹</span><div class="sl">फ़ीस</div><div class="sv">${!hasFeeRecs ? "—" : feeDue > 0 ? "₹" + feeDue.toLocaleString("en-IN") : "₹0"}</div><div class="ssub" style="color:${!hasFeeRecs ? "var(--muted)" : feeDue > 0 ? "var(--bad)" : "var(--ok)"}; font-weight:700">${!hasFeeRecs ? "रिकॉर्ड नहीं" : feeDue > 0 ? "बकाया" : "क्लियर ✓"}</div></div>
       </div>
       <div class="card"><h3>🏆 हाल के परिणाम</h3>
         ${recent.length ? recent.map(a => { const t = testById[a.test_id]; return `<div class="frow"><div class="fic" style="background:${a.passed ? "#e6f7f0" : "#fee2e2"}">${a.passed ? "🏆" : "📝"}</div>
@@ -924,13 +923,13 @@ async function renderHome() {
       </div></div>
     <div class="card"><h3>📌 आज का काम</h3>
       <div class="frow" data-go="doubts" style="cursor:pointer"><div class="fic t-red">❓</div>
-        <div class="flex-1"><div class="ft">जवाब बाकी Doubts</div><div class="fs">छात्रों के सवाल जिन्हें आपका जवाब चाहिए</div></div>
+        <div class="flex-1"><div class="ft">Doubts</div><div class="fs">जवाब बाकी</div></div>
         <span class="pill ${dc ? "red" : "green"}">${dc ?? 0}</span></div>
       <div class="frow" data-go="fees" style="cursor:pointer"><div class="fic t-green">💰</div>
-        <div class="flex-1"><div class="ft">इस माह की फ़ीस वसूली</div><div class="fs">पूरा विवरण फ़ीस सेक्शन में देखें</div></div>
+        <div class="flex-1"><div class="ft">फ़ीस वसूली</div><div class="fs">इस माह</div></div>
         <span class="pill green">₹${monthFees.toLocaleString("en-IN")}</span></div>
       <div class="frow" data-go="live" style="cursor:pointer"><div class="fic t-blue">📺</div>
-        <div class="flex-1"><div class="ft">आने वाली Live Classes</div><div class="fs">${(sLives || []).length ? "अगली: " + esc(sLives[0].title) : "कोई तय नहीं है"}</div></div>
+        <div class="flex-1"><div class="ft">Live Classes</div><div class="fs">${(sLives || []).length ? esc(sLives[0].title) : "कोई तय नहीं"}</div></div>
         <span class="pill gold">${(sLives || []).length}</span></div>
     </div>
     ${(sLives || []).length ? `<div class="card"><h3>📺 Live Classes</h3>
@@ -942,7 +941,7 @@ async function renderHome() {
       ${(recentUsers || []).map(u => `<div class="act"><div class="ai t-blue">👤</div>
         <div><div class="at">नया खाता: ${esc(u.full_name)} (${esc(roleName(u.role))})</div>
         <div class="as">${new Date(u.created_at).toLocaleString("en-IN")}</div></div></div>`).join("")}
-      ${(recentAttempts || []).map(a => `<div class="act"><div class="ai" style="background:${a.passed ? "#e2f4ec" : "#fdecea"}">📝</div>
+      ${(recentAttempts || []).map(a => `<div class="act"><div class="ai ${a.passed ? "t-green" : "t-red"}">📝</div>
         <div><div class="at">${esc(nameOf(a.student_id))} ने टेस्ट दिया — ${a.score}/${a.max_score} (${a.percent}%)</div>
         <div class="as">${new Date(a.submitted_at).toLocaleString("en-IN")}</div></div></div>`).join("")}
       ${(recentFees || []).map(r => `<div class="act"><div class="ai t-green">💰</div>
@@ -953,9 +952,9 @@ async function renderHome() {
       ${!(recentUsers || []).length && !(recentAttempts || []).length && !(recentFees || []).length ? `<p class="muted">अभी कोई गतिविधि नहीं है।</p>` : ""}
     </div>
     <div class="card"><h3>🧭 सभी सेवाएँ</h3>
-      <div class="hubrow" data-go="top"><span class="hic t-amber">🏆</span><span class="hub-tx"><span class="hub-t">Leaderboard</span><span class="hub-d">Academy के टॉप छात्र और परिणाम</span></span><span class="arr">›</span></div>
-      <div class="hubrow" data-go="tests"><span class="hic t-red">📊</span><span class="hub-tx"><span class="hub-t">Test Results</span><span class="hub-d">किसी भी टेस्ट के नतीजे देखें</span></span><span class="arr">›</span></div>
-      <div class="hubrow" data-go="more"><span class="hic t-blue">☰</span><span class="hub-tx"><span class="hub-t">All Sections & Account</span><span class="hub-d">Video Studio, प्रबंध, सूचनाएँ — सब कुछ एक जगह</span></span><span class="arr">›</span></div>
+      <div class="hubrow" data-go="top"><span class="hic t-amber">🏆</span><span class="hub-tx"><span class="hub-t">Leaderboard</span><span class="hub-d">टॉप छात्र</span></span><span class="arr">›</span></div>
+      <div class="hubrow" data-go="tests"><span class="hic t-red">📊</span><span class="hub-tx"><span class="hub-t">Test Results</span><span class="hub-d">सभी परिणाम</span></span><span class="arr">›</span></div>
+      <div class="hubrow" data-go="more"><span class="hic t-blue">☰</span><span class="hub-tx"><span class="hub-t">सभी सेवाएँ</span><span class="hub-d">Video Studio, प्रबंध व सेटिंग्स</span></span><span class="arr">›</span></div>
     </div>`;
   wireQA();
   const hq2 = document.getElementById("homeQ");
@@ -984,7 +983,7 @@ async function renderManage() {
     ${profile.role === "admin" ? `
     <div class="card pol-sec">
       <h3>🏫 Coaching Logo</h3>
-      <p class="muted mt-0 mb-10">This logo shows in the app header, on the login screen and on the opening (splash) screen. Upload a clear, square image — it is compressed automatically before upload. (The installed app's home-screen icon stays the default one.)</p>
+      <p class="muted mt-0 mb-10">हेडर व लॉगिन पर दिखने वाला वर्गाकार लोगो (अपने आप कंप्रेस होगा)।</p>
       <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap">
         <img class="brand-logo" src="icon.svg?v=31" alt="Coaching logo" style="width:72px; height:72px; border-radius:16px; object-fit:cover; border:2px solid var(--gold); background:var(--navy)" loading="lazy" decoding="async">
         <div style="flex:1; min-width:210px">
@@ -5403,28 +5402,27 @@ async function renderTutor() {
   $app.innerHTML = `
   <div class="tut-wrap">
     <div class="tut-scroll">
-    <div class="card tut-hero">
+    <div class="card tut-hero${tutorChat.length ? " tut-compact" : ""}">
       <div class="tut-top">
         <div class="tut-av-lg">✨</div>
         <div class="flex-1-min">
-          <div class="tut-title">Target AI Tutor</div>
-          <div class="tut-sub">कोई भी सवाल लिखें, बोलकर पूछें 🎤 या कॉपी/किताब की फ़ोटो 📷 भेजें</div>
-          <div class="muted" style="font-size:12px; margin-top:2px">⚠️ AI का जवाब गलत भी हो सकता है — पक्का करने के लिए किताब/Sir से मिलाएँ।</div>
+          <div class="tut-title">AI Tutor</div>
+          <div class="tut-sub">लिखें, बोलें 🎤 या फ़ोटो 📷 भेजें</div>
         </div>
-        ${tutorChat.length ? `<button type="button" class="light small" id="tutorClear">🧹 Clear</button>` : ""}
+        ${tutorChat.length ? `<button type="button" class="light small" id="tutorClear">🧹 Clear</button>` : `<span class="pill grey" title="AI जवाब किताब/सर से मिलाएँ">⚠️ किताब से मिलाएँ</span>`}
       </div>
       <div class="seg-tabs tut-modes">
         <button type="button" class="${tutorMode === "normal" ? "on" : ""}" data-tmode="normal">🎓 Normal</button>
         <button type="button" class="${tutorMode === "easy" ? "on" : ""}" data-tmode="easy">🪜 Easy</button>
         <button type="button" class="${tutorMode === "exam" ? "on" : ""}" data-tmode="exam">📝 Exam</button>
       </div>
-      ${tutorChat.length ? "" : `<div class="tut-grid">${chips.map(c => `<button type="button" class="tut-sug" data-tchip="${esc(c.q)}"><span class="tut-sic">${c.ic}</span><span class="tut-st">${esc(c.t)}</span></button>`).join("")}</div>`}
-      ${!isStaff() && tutorWeak.length ? `<div class="tut-sec"><div class="tut-sec-l">🎯 मेरे कमज़ोर अध्याय — टैप करके समझें</div><div class="tut-pills">${tutorWeak.map(w => `<button type="button" class="tut-pill" data-tweak="${esc(w.name)}">🎯 ${esc(w.name)}</button>`).join("")}</div></div>` : ""}
+      ${tutorChat.length ? "" : `<div class="tut-grid">${chips.map(c => `<button type="button" class="tut-sug" data-tchip="${esc(c.q)}"><span class="tut-sic">${c.ic}</span><span class="tut-st">${esc(c.t)}</span></button>`).join("")}</div>
+      ${!isStaff() && tutorWeak.length ? `<div class="tut-sec"><div class="tut-sec-l">🎯 कमज़ोर अध्याय</div><div class="tut-pills">${tutorWeak.map(w => `<button type="button" class="tut-pill" data-tweak="${esc(w.name)}">${esc(w.name)}</button>`).join("")}</div></div>` : ""}
       <div class="tut-pills mt-10">
         <button type="button" class="tut-pill" data-tfill="मेरे लिए रोज़ का पढ़ने का Plan बनाओ">📌 Study Plan</button>
         <button type="button" class="tut-pill" data-tfill="मुझे याद करने के आसान तरीके बताओ">🧠 Memory Tips</button>
         <button type="button" class="tut-pill" data-tfill="परीक्षा में उत्तर लिखने की शैली समझाओ">✍️ Answer Writing</button>
-      </div>
+      </div>`}
     </div>
     <div id="tutorMsgs" class="tut-msgs">${tutorChat.map((m, i) => bubble(m, i)).join("")}${tutorBusy ? `<div class="chatrow ai-row"><div class="tut-av">✨</div><div class="bubble ai tut-typing"><span class="tdot"></span><span class="tdot"></span><span class="tdot"></span></div></div>` : ""}</div>
     </div>
@@ -6386,10 +6384,13 @@ async function renderStudio() {
   const fmtD = (iso) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   $app.innerHTML = `
     ${studioPending ? `<div class="card card-warn"><b>⚠️ एक बना हुआ मटेरियल सेव नहीं हो पाया था:</b> ${esc(studioPending.video_title || "YouTube Video")}<div class="row mt-10"><button class="gold small" id="vs_retry_save">Retry Save</button><button class="light small" id="vs_drop_pending">Discard</button></div></div>` : ""}
-    <div class="card"><h3>🎬 Video Studio — Notes & Questions from a Video</h3>
-      ${isStaff()
-        ? `<p class="muted" style="margin:0 0 6px">Paste a YouTube lesson link. The AI will watch the video and prepare chapter-wise notes, MCQs, short &amp; long questions and flashcards. Every MCQ answer is double-checked by a second AI pass — doubtful ones are flagged 🚩 for you to verify.</p>`
-        : `<p class="muted" style="margin:0 0 6px">अपनी पढ़ाई के लिए किसी भी YouTube पाठ का लिंक डालें — AI वीडियो देखकर आपके लिए नोट्स, MCQ, लघु व दीर्घ उत्तरीय प्रश्न और फ़्लैशकार्ड तैयार कर देगा। हर MCQ की दूसरी AI जाँच होती है (संदिग्ध प्रश्न 🚩 से चिह्नित रहेंगे)। यह मटेरियल केवल <b>आपकी निजी लाइब्रेरी</b> में रहेगा। दैनिक सीमा: <b>5 वीडियो</b>।</p>`}
+    <div class="card"><h3>🎬 Video Studio</h3>
+      <div class="pill-strip">
+        <span class="pill blue">📄 नोट्स</span>
+        <span class="pill green">📝 MCQ + AI जाँच</span>
+        <span class="pill gold">🃏 फ़्लैशकार्ड</span>
+        ${isStaff() ? "" : `<span class="pill grey">🔒 निजी लाइब्रेरी • 5/दिन</span>`}
+      </div>
       <label>YouTube Video Link</label><input id="vs_url" placeholder="https://www.youtube.com/watch?v=…">
       <label>Class</label><select id="vs_class">${myClasses.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
       <label>Subject</label><select id="vs_subject"><option value="">— None —</option></select>
