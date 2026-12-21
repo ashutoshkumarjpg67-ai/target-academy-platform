@@ -78,6 +78,24 @@ Deno.serve(async (req) => {
     );
     const { data: userData, error: userErr } = await userClient.auth.getUser();
     if (userErr || !userData?.user) return json({ error: "login required" }, 401);
+
+    // Test chalte hue AI madad band (cheating rokna) — wahi guard jo
+    // ask-tutor me hai. Student ka in_progress attempt pichhle 24 ghante
+    // me shuru hua ho to jawab nahi, cached ai_answer bhi nahi.
+    // Staff par ye rok nahi hai. Purana saved attempt (24h se purana) par
+    // madad khuli rahegi taaki padhai na ruke.
+    const usage0 = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+    const { data: prof } = await usage0.from("profiles").select("role").eq("id", userData.user.id).maybeSingle();
+    if (prof?.role === "student") {
+      const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+      const { data: live } = await usage0.from("test_attempts").select("id")
+        .eq("student_id", userData.user.id).eq("status", "in_progress")
+        .gte("started_at", since).limit(1);
+      if (live && live.length) {
+        return json({ error: "Test ke dauran AI madad band hai — pehle test submit karo, phir puchho." }, 403);
+      }
+    }
+
     const { data: doubt, error: readErr } = await userClient
       .from("doubts")
       .select("id, question_text, subject_id, ai_answer")
