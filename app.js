@@ -2841,9 +2841,9 @@ async function renderTests(force, filterOnly = false) {
   const testsQ = isStaff()
     ? sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at,passing_percent,result_release,results_released,shuffle_questions").neq("status", "archived").order("created_at", { ascending: false })
     : testClsQ(sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at,passing_percent,result_release,results_released,shuffle_questions").eq("status", "published").order("created_at", { ascending: false }));
-  let tests, myAttempts, subjects, chapters;
+  let tests, myAttempts, subjects, chapters, pendingAttemptIds;
   if (useCache) {
-    ({ tests, myAttempts, subjects, chapters } = testsDataCache);
+    ({ tests, myAttempts, subjects, chapters, pendingAttemptIds } = testsDataCache);
   } else {
     const testsRes = await Promise.all([
       testsQ,
@@ -2854,7 +2854,22 @@ async function renderTests(force, filterOnly = false) {
     if (firstErr(testsRes[0], testsRes[1], testsRes[2])) { showLoadError("📝 Tests", () => renderTests(true)); return; }
     tests = testsRes[0].data; myAttempts = testsRes[1].data;
     subjects = testsRes[2].data; chapters = testsRes[3].data;
-    testsDataCache = { t: Date.now(), tests, myAttempts, subjects, chapters };
+    // v120: jin submitted attempts ke likhit jawabon ki jaanch baaki hai
+    // (is_correct null + jawab diya hai) unke card par 0/95 ki jagah
+    // "जाँच बाक़ी" dikhega — result screen jaisa hi.
+    pendingAttemptIds = new Set();
+    if (!isStaff()) {
+      try {
+        const subIds = (myAttempts || []).filter(a => a.status !== "in_progress").map(a => a.id);
+        if (subIds.length) {
+          const { data: pendRows } = await sb.from("attempt_responses")
+            .select("attempt_id").in("attempt_id", subIds)
+            .is("is_correct", null).not("answer", "is", null);
+          (pendRows || []).forEach(r => pendingAttemptIds.add(r.attempt_id));
+        }
+      } catch (_) { /* pending na mile to purana score hi dikhega */ }
+    }
+    testsDataCache = { t: Date.now(), tests, myAttempts, subjects, chapters, pendingAttemptIds };
   }
   const attemptsOf = (tid) => (myAttempts || []).filter(a => a.test_id === tid);
   const chapSortOf = (t) => {
@@ -2946,7 +2961,7 @@ async function renderTests(force, filterOnly = false) {
         ${+t.negative_marking ? `<span class="tchip tchip-bad">−${t.negative_marking}</span>` : ""}
       </div>
       ${live && !isStaff() ? `<div class="test-live-note">⏳ अधूरा प्रयास जारी है — Continue से आगे बढ़ें या सेव उत्तर सबमिट करें।</div>` : ""}
-      ${latest && !isStaff() && ((t.result_release === "manual" && !t.results_released) || (t.result_release === "after_end" && t.ends_at && Date.now() < new Date(t.ends_at).getTime())) ? `<div class="test-score"><span class="muted">Result अभी जारी नहीं हुआ — जारी होते ही score और explanation दिखेगा।</span></div>` : latest ? `<div class="test-score">
+      ${latest && !isStaff() && ((t.result_release === "manual" && !t.results_released) || (t.result_release === "after_end" && t.ends_at && Date.now() < new Date(t.ends_at).getTime())) ? `<div class="test-score"><span class="muted">Result अभी जारी नहीं हुआ — जारी होते ही score और explanation दिखेगा।</span></div>` : latest && pendingAttemptIds && pendingAttemptIds.has(best.id) ? `<div class="test-score"><span>⏳ <b>जाँच बाक़ी है</b> — लिखित उत्तरों की जाँच के बाद score final होगा, ये zero नहीं है।</span></div>` : latest ? `<div class="test-score">
         <div class="test-sc-row">
           <span>🏆 सर्वश्रेष्ठ स्कोर: <b>${best.score}/${best.max_score}</b> (${Math.round(+best.percent || 0)}%)${latest.id !== best.id ? ` <span class="muted">• आख़िरी प्रयास: ${latest.score}/${latest.max_score} (${pct}%)</span>` : ""}</span>
           <span class="pill ${best.passed ? "green" : "red"}">${best.passed ? "Pass ✅" : "Retry 💪"}</span>
@@ -5501,10 +5516,27 @@ async function photoToBase64(file, maxDim = 1024) {
 /* AI answer formatter moved to js/ai-format.js (Stage 2 modularisation). */
 
 async function renderTutor() {
-  // v119: test chalte hue AI Tutor band — jawab puchhkar cheating rokna
-  if (!isStaff() && window.__taRunActive) {
-    toast("🔒 Test ke dauran AI Tutor band hai — pehle test submit karo", 5000);
-    tab = "tests"; renderShell(); return;
+  // v119/v120: test chalte hue AI Tutor band — jawab puchhkar cheating rokna.
+  // Sirf run-screen flag kaafi nahi: browser Back se test list/home par
+  // jaakar bhi tutor khul jata tha jabki attempt incomplete tha. Server
+  // (ask-tutor) wala hi niyam yahan bhi: pichhle 24 ghante me shuru hua
+  // in_progress attempt ho to tutor na khule; 24h se purana saved attempt
+  // padhai na roke.
+  if (!isStaff()) {
+    let testLive = !!window.__taRunActive;
+    if (!testLive) {
+      try {
+        const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+        const { data: liveAtt } = await sb.from("test_attempts").select("id")
+          .eq("student_id", me.id).eq("status", "in_progress")
+          .gte("started_at", since).limit(1);
+        testLive = !!(liveAtt && liveAtt.length);
+      } catch (_) { /* query fail ho to server 403 rokega hi */ }
+    }
+    if (testLive) {
+      toast("🔒 Test ke dauran AI Tutor band hai — pehle test submit karo", 5000);
+      tab = "tests"; renderShell(); return;
+    }
   }
   if (!isStaff() && !tutorWeakLoaded) {
     tutorWeakLoaded = true;
