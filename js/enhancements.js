@@ -143,6 +143,7 @@ export function shareWhatsAppReport(info = {}) {
 
 /* ---------- v75: Cloud TTS (Gemini voice via Supabase Edge Function "tts") ---------- */
 const _ttsCache = new Map();
+const _ttsInflight = new Map();
 function pcmToWavBlob(b64, rate = 24000) {
   const bin = atob(b64), len = bin.length;
   const buf = new ArrayBuffer(44 + len), v = new DataView(buf);
@@ -155,15 +156,29 @@ function pcmToWavBlob(b64, rate = 24000) {
   for (let i = 0; i < len; i++) u8[i] = bin.charCodeAt(i);
   return new Blob([buf], { type: "audio/wav" });
 }
-export async function cloudTTS(sb, text, voice = "Kore") {
+export async function cloudTTS(sb, text, voice = "Kore", { timeoutMs = 15000 } = {}) {
   const key = voice + "|" + text;
   if (_ttsCache.has(key)) return _ttsCache.get(key);
-  const { data, error } = await sb.functions.invoke("tts", { body: { text, voice } });
-  if (error || !data || !data.audio) throw new Error((data && data.error) || (error && error.message) || "tts failed");
-  const url = URL.createObjectURL(pcmToWavBlob(data.audio, data.sampleRate || 24000));
-  if (_ttsCache.size >= 12) { const first = _ttsCache.keys().next().value; try { URL.revokeObjectURL(_ttsCache.get(first)); } catch (_) {} _ttsCache.delete(first); }
-  _ttsCache.set(key, url);
-  return url;
+  if (_ttsInflight.has(key)) return _ttsInflight.get(key);
+  let timer = null;
+  const p = (async () => {
+    try {
+      const { data, error } = await Promise.race([
+        sb.functions.invoke("tts", { body: { text, voice } }),
+        new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("tts-timeout")), timeoutMs); }),
+      ]);
+      if (error || !data || !data.audio) throw new Error((data && data.error) || (error && error.message) || "tts failed");
+      const url = URL.createObjectURL(pcmToWavBlob(data.audio, data.sampleRate || 24000));
+      if (_ttsCache.size >= 20) { const first = _ttsCache.keys().next().value; try { URL.revokeObjectURL(_ttsCache.get(first)); } catch (_) {} _ttsCache.delete(first); }
+      _ttsCache.set(key, url);
+      return url;
+    } finally {
+      if (timer) clearTimeout(timer);
+      _ttsInflight.delete(key);
+    }
+  })();
+  _ttsInflight.set(key, p);
+  return p;
 }
 
 /* ---------- v75: Offline snapshots (last seen screen readable without internet) ---------- */

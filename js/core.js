@@ -161,5 +161,66 @@ export function createTTLStore(nowFn = () => Date.now()) {
   };
 }
 
+/* Split AI response text into sentence-aligned chunks for fast chunked TTS playback.
+   Chunk 0 is kept short (default 180 chars) so audio starts in ~2-3s while remaining
+   chunks prefetch in parallel in the background. */
+export function splitTTSChunks(text, firstMax = 180, restMax = 380) {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+  if (clean.length <= firstMax) return [clean];
+  const sentences = clean.match(/[^।.!?\n]+[।.!?\n]*/g) || [clean];
+  const chunks = [];
+  let cur = "";
+  const limit = () => (chunks.length === 0 ? firstMax : restMax);
+  const pushHard = (s) => {
+    let rem = s.trim();
+    while (rem.length > limit()) {
+      const cap = limit();
+      let cut = rem.lastIndexOf(" ", cap);
+      if (cut < Math.floor(cap * 0.45)) cut = cap;
+      chunks.push(rem.slice(0, cut).trim());
+      rem = rem.slice(cut).trim();
+    }
+    if (rem) cur = rem;
+  };
+  for (const raw of sentences) {
+    const seg = raw.trim();
+    if (!seg) continue;
+    if (!cur) {
+      if (seg.length > limit()) pushHard(seg);
+      else cur = seg;
+    } else if ((cur + " " + seg).length <= limit()) {
+      cur = cur + " " + seg;
+    } else {
+      chunks.push(cur);
+      cur = "";
+      if (seg.length > limit()) pushHard(seg);
+      else cur = seg;
+    }
+  }
+  if (cur) chunks.push(cur);
+  return chunks.filter(Boolean);
+}
+
+/* Parse incremental Server-Sent Events (SSE) buffer into JSON payload objects + leftover tail. */
+export function parseSSEBuffer(buffer) {
+  const events = [];
+  let rest = String(buffer || "");
+  let nl = rest.indexOf("\n");
+  while (nl !== -1) {
+    const line = rest.slice(0, nl).trim();
+    rest = rest.slice(nl + 1);
+    if (line.startsWith("data:")) {
+      const raw = line.slice(5).trim();
+      if (raw && raw !== "[DONE]") {
+        try { events.push(JSON.parse(raw)); } catch (_) { /* ignore partial/malformed frame */ }
+      }
+    }
+    nl = rest.indexOf("\n");
+  }
+  return { events, rest };
+}
+
+
 
 

@@ -24,6 +24,8 @@ import {
   formatPayNote,
   computeFeeStatus,
   createTTLStore,
+  splitTTSChunks,
+  parseSSEBuffer,
 } from "../js/core.js";
 import { aiHTML, aiMath } from "../js/ai-format.js";
 import { subscribeRealtime, unsubscribeRealtime } from "../js/enhancements.js";
@@ -241,6 +243,32 @@ test("createTTLStore coalesces concurrent requests, respects TTL, skips errors, 
   store.clear();
   assert.equal(store.size(), 0);
 });
+
+test("splitTTSChunks splits Hindi and English answers with a short first chunk for fast audio startup", () => {
+  assert.deepEqual(splitTTSChunks("   "), []);
+  assert.deepEqual(splitTTSChunks("छोटा जवाब।"), ["छोटा जवाब।"]);
+  const longHi =
+    "प्रकाश का अपवर्तन तब होता है जब प्रकाश की किरण एक माध्यम से दूसरे माध्यम में जाती है। " +
+    "जब प्रकाश हवा से पानी में जाता है तो वह अभिलंब की ओर झुक जाता है। " +
+    "उदाहरण के लिए पानी के गिलास में रखी पेंसिल मुड़ी हुई दिखाई देती है। " +
+    "इसका सूत्र स्नेल के नियम से दिया जाता है।";
+  const chunks = splitTTSChunks(longHi, 140, 260);
+  assert.ok(chunks.length >= 2, "Should split long answer into >= 2 chunks");
+  assert.ok(chunks[0].length <= 140, `First chunk too long: ${chunks[0].length}`);
+  assert.ok(chunks[0].endsWith("।"), "First chunk should break cleanly at Devanagari purna viram");
+  assert.ok(chunks.every((c) => c.length <= 260));
+});
+
+test("parseSSEBuffer extracts incremental JSON SSE frames and preserves incomplete trailing bytes", () => {
+  const step1 = parseSSEBuffer('data: {"t":"नमस्ते "}\n\ndata: {"t":"छात्र');
+  assert.deepEqual(step1.events, [{ t: "नमस्ते " }]);
+  assert.equal(step1.rest, 'data: {"t":"छात्र');
+
+  const step2 = parseSSEBuffer(step1.rest + '!"}\n\ndata: [DONE]\n\ndata: {"done":true}\n\n');
+  assert.deepEqual(step2.events, [{ t: "छात्र!" }, { done: true }]);
+  assert.equal(step2.rest, "");
+});
+
 
 
 

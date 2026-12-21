@@ -2054,4 +2054,30 @@ button,a,input,select,textarea,summary,
   }
 }
 
+/* ==========================================================================
+   v125 AI TURBO STREAMING & NON-BLOCKING DOUBT AI STYLES
+   ========================================================================== */
+.tut-stream-cur{
+  display:inline-block; width:2px; height:1.05em; margin-left:3px;
+  vertical-align:-2px; background:var(--accent); border-radius:2px;
+  animation:taBlink .85s steps(2, start) infinite;
+}
+@keyframes taBlink{ 0%,49%{opacity:1} 50%,100%{opacity:0} }
+.tut-stop{
+  background:var(--bad-bg) !important; color:var(--bad) !important;
+  border:1px solid var(--bad-bd) !important;
+}
+.ai-pending-box{
+  margin-top:10px; padding:10px 12px; border-radius:12px;
+  background:var(--accent-soft); border:1px dashed var(--accent-bd);
+  color:var(--accent); font-size:13px; font-weight:600;
+  display:flex; align-items:center; gap:8px;
+}
+.ai-pending-dot{
+  width:8px; height:8px; border-radius:50%; background:var(--accent);
+  animation:taPulseDot 1s ease-in-out infinite;
+}
+@keyframes taPulseDot{ 0%,100%{transform:scale(.8);opacity:.5} 50%{transform:scale(1.25);opacity:1} }
+
+
 
