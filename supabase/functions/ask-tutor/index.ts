@@ -91,6 +91,22 @@ Deno.serve(async (req) => {
     if (!q && hasImage) q = "Is photo me diye gaye sawaal ko samjhao aur uska jawab batao.";
     if (!q) return json({ error: "question required" }, 400);
 
+    // v119: test chalte hue AI Tutor band (cheating rokna). Student ka
+    // in_progress attempt pichhle 24 ghante me shuru hua ho to jawab nahi.
+    // Staff par ye rok nahi hai. Purana saved attempt (24h se purana) par
+    // tutor khula rahega taaki padhai na ruke.
+    const usage0 = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+    const { data: prof } = await usage0.from("profiles").select("role").eq("id", userData.user.id).maybeSingle();
+    if (prof?.role === "student") {
+      const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+      const { data: live } = await usage0.from("test_attempts").select("id")
+        .eq("student_id", userData.user.id).eq("status", "in_progress")
+        .gte("started_at", since).limit(1);
+      if (live && live.length) {
+        return json({ error: "Test ke dauran AI Tutor band hai — pehle test submit karo, phir puchho." }, 403);
+      }
+    }
+
     const key = Deno.env.get("GEMINI_API_KEY");
     if (!key) return json({ error: "AI key not configured" }, 500);
     const usage = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });

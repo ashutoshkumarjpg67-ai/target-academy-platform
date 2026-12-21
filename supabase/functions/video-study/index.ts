@@ -388,6 +388,21 @@ Deno.serve(async (req) => {
     if (!staff && !(personal && prof.role === "student")) {
       return json({ error: "staff only — Video Studio is for teachers" }, 403);
     }
+    // Test chalte hue AI madad band (cheating rokna) — wahi guard jo
+    // ask-tutor me hai. Student ka in_progress attempt pichhle 24 ghante
+    // me shuru hua ho to study pack nahi banega. Staff par ye rok nahi
+    // hai. Purana saved attempt (24h se purana) par madad khuli rahegi
+    // taaki padhai na ruke.
+    if (prof.role === "student") {
+      const usage0 = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+      const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+      const { data: live } = await usage0.from("test_attempts").select("id")
+        .eq("student_id", userData.user.id).eq("status", "in_progress")
+        .gte("started_at", since).limit(1);
+      if (live && live.length) {
+        return json({ error: "Test ke dauran AI madad band hai — pehle test submit karo, phir puchho." }, 403);
+      }
+    }
     if (personal && !staff) {
       const PERSONAL_DAILY_LIMIT = 5;
       const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);

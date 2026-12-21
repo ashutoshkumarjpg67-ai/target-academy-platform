@@ -866,7 +866,6 @@ input[type="checkbox"],input[type="radio"]{
 .qblock:last-child{border-bottom:0}
 .qcard .qblock{border-bottom:0; padding:4px 0}
 .qline{font-size:16px; font-weight:700; line-height:1.6; margin-bottom:10px; color:var(--ink)}
-.qmarks{color:var(--muted); font-weight:700; font-size:12.5px}
 .option{
   display:flex; align-items:flex-start; gap:11px;
   padding:12px 14px; margin:8px 0;
@@ -1697,3 +1696,20 @@ details.test-group[open] > .fee-list{animation:taPageRise .2s ease-out both}
     transition-duration:.01ms !important;
   }
 }
+
+/* v117 layout fixes */
+.run-nav-row{flex-wrap:wrap}
+.run-nav-row button{flex:1 1 0; min-width:0; white-space:normal; overflow-wrap:anywhere; line-height:1.25}
+.run-nav-sub button{flex:1 1 30%}
+.run-head-top{display:flex; gap:10px; align-items:flex-start; flex-wrap:wrap}
+.run-title,.run-meta{overflow-wrap:anywhere; white-space:normal}
+.timer-pill{flex:0 0 auto}
+.ph-t,.ph-s{white-space:normal; overflow-wrap:anywhere}
+@media (hover:none){ .option:hover{border-color:var(--line-strong); background:var(--card)} .option.sel:hover{background:var(--accent-soft); border-color:var(--accent)} .option.right:hover{background:var(--ok-soft); border-color:var(--ok)} .option.wrong:hover{background:var(--bad-soft); border-color:var(--bad)} }
+#toast{bottom:auto; top:calc(12px + env(safe-area-inset-top)); max-width:min(92vw,480px)}
+@media (min-width:900px){ #toast{bottom:auto; top:18px} }
+html,body{overflow-x:clip; max-width:100%}
+#topbar .brand{min-width:0; flex:1 1 auto}
+#topbar .brand-name,#topbar .brand-sub{white-space:normal; overflow:visible; text-overflow:clip}
+.top-actions{flex:0 0 auto}
+@media (max-width:480px){ .top-actions .u-lb{display:none} }

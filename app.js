@@ -74,7 +74,7 @@ window.addEventListener("popstate", (e) => {
   if (!profile) return;
   if (run) {
     try { history.pushState({ view: "run" }, ""); } catch (err) {}
-    taConfirm("टेस्ट अभी चल रहा है — क्या आप इसे छोड़कर टेस्ट सूची पर जाना चाहते हैं? आपके सेव किए गए उत्तर सुरक्षित रहेंगे और आप बाद में 'Continue' से जारी रख सकते हैं।", { okText: "हाँ, टेस्ट सूची पर जाएँ" }).then((ok) => {
+    taConfirm("टेस्ट अभी चल रहा है — क्या आप इसे छोड़कर टेस्ट सूची पर जाना चाहते हैं? आपके सेव किए गए उत्तर सुरक्षित रहेंगे और आप बाद में 'Continue' से जारी रख सकते हैं।", { okText: "Yes, Go to Test List" }).then((ok) => {
       if (ok && run) { clearInterval(run.timer); run = null; window.__taRunActive = false; tab = "tests"; renderShell(); }
     });
     return;
@@ -99,7 +99,7 @@ function taConfirm(message, opts = {}) {
     ov.innerHTML = `<div class="pal-sheet" role="alertdialog" aria-modal="true">
       <div class="pal-head"><b>${esc(opts.title || "पक्का करें • Confirm")}</b></div>
       <p style="white-space:pre-line; line-height:1.6; margin:14px 0">${esc(message)}</p>
-      <button class="gold w-full" data-tac-ok>${esc(opts.okText || "✅ हाँ, आगे बढ़ें")}</button>
+      <button class="gold w-full" data-tac-ok>${esc(opts.okText || "✅ Yes, Continue")}</button>
       <button class="light w-full mt-sm" data-tac-cancel>${esc(opts.cancelText || "Cancel")}</button>
     </div>`;
     document.body.appendChild(ov);
@@ -118,7 +118,7 @@ function taPrompt(message, def = "", opts = {}) {
       <div class="pal-head"><b>${esc(opts.title || "लिखें • Enter")}</b></div>
       <p style="white-space:pre-line; line-height:1.6; margin:14px 0 8px">${esc(message)}</p>
       ${opts.multiline ? `<textarea data-tap-in rows="4" style="width:100%"></textarea>` : `<input data-tap-in style="width:100%" ${opts.type ? `type="${esc(opts.type)}"` : ""}>`}
-      <button class="gold w-full mt-10" data-tap-ok>${esc(opts.okText || "✅ ठीक है")}</button>
+      <button class="gold w-full mt-10" data-tap-ok>${esc(opts.okText || "✅ OK")}</button>
       <button class="light w-full mt-sm" data-tap-cancel>Cancel</button>
     </div>`;
     document.body.appendChild(ov);
@@ -219,7 +219,7 @@ async function subjectNameOf(subjectId) {
   return sj ? sj.name + (sj.name_hi && sj.name_hi.trim().toLowerCase() !== sj.name.trim().toLowerCase() ? " \u2022 " + sj.name_hi : "") : "";
 }
 function showLoadError(title, retryFn, err) {
-  $app.innerHTML = `<div class="card"><h3>${esc(title)}</h3><p class="muted">डेटा लोड नहीं हो पाया — इंटरनेट जाँचकर दोबारा प्रयास करें। यह खाली सूची नहीं है।${err ? `<br><span class="txt-sm">कारण: ${esc(friendlyErr(err))}</span>` : ""}</p><button class="gold w-full" id="loadRetry">दोबारा प्रयास करें</button></div>`;
+  $app.innerHTML = `<div class="card"><h3>${esc(title)}</h3><p class="muted">डेटा लोड नहीं हो पाया — इंटरनेट जाँचकर दोबारा प्रयास करें। यह खाली सूची नहीं है।${err ? `<br><span class="txt-sm">कारण: ${esc(friendlyErr(err))}</span>` : ""}</p><button class="gold w-full" id="loadRetry">Try Again</button></div>`;
   const b = document.getElementById("loadRetry"); if (b) b.onclick = retryFn;
 }
 const aiQuotaHit = (err) => !!err && err.context && err.context.status === 429;
@@ -289,7 +289,7 @@ async function refreshBell() {
 /* ---------------- Phone push (Web Push, v20) ---------------- */
 if ("serviceWorker" in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.register("sw.js").then((reg) => { try { reg.update(); } catch (e) {} }).catch(() => {}); // v118: naya SW turant check (reload niyam wahi)
   // v90 (M13): naya version aaye to batao; test ke beech reload kabhi nahi.
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (!hadController || window.__taReloaded) return;
@@ -365,11 +365,11 @@ function renderAuth(mode = "login") {
         <input id="f_email" type="email" autocomplete="email" placeholder="you@example.com">
         <label>पासवर्ड</label>
         <div class="pw-wrap"><input id="f_pass" type="password" autocomplete="${mode === "login" ? "current-password" : "new-password"}" placeholder="••••••••"><button type="button" class="pw-eye" id="pwEye" aria-label="Show password">👁️</button></div>
-        ${mode === "login" ? `<div class="auth-row"><span class="muted txt-sm">लॉगिन याद रहेगा</span><button type="button" class="link" id="authForgot">पासवर्ड भूल गए?</button></div>` : ""}
+        ${mode === "login" ? `<div class="auth-row"><span class="muted txt-sm">लॉगिन याद रहेगा</span><button type="button" class="link" id="authForgot">Forgot Password?</button></div>` : ""}
         <div class="error" id="authErr"></div>
         <button class="gold w-full" id="authGo">${mode === "login" ? "Login" : "Create Account"}</button>
         <div class="auth-or"><span>या</span></div>
-        <button type="button" class="btn-outline w-full" id="authSwap">${mode === "login" ? "Create Account" : "लॉगिन करें"}</button>
+        <button type="button" class="btn-outline w-full" id="authSwap">${mode === "login" ? "Create Account" : "Login"}</button>
         <p class="muted mt-md ta-center txt-xs">नया खाता छात्र के रूप में बनेगा।</p>
       </div>
     </div>`;
@@ -447,7 +447,7 @@ async function boot() {
       return;
     }
     $logout.classList.remove("hidden");
-    $app.innerHTML = `<div class="card"><h3>Profile not found</h3><p class="muted">इस खाते की प्रोफ़ाइल नहीं मिली। कृपया Academy से संपर्क करें या दूसरे खाते से लॉगिन करें।</p><button class="gold mt-sm" id="pnfLogout">🚪 Logout / फिर से लॉगिन करें</button></div>`;
+    $app.innerHTML = `<div class="card"><h3>Profile not found</h3><p class="muted">इस खाते की प्रोफ़ाइल नहीं मिली। कृपया Academy से संपर्क करें या दूसरे खाते से लॉगिन करें।</p><button class="gold mt-sm" id="pnfLogout">🚪 Logout / Login Again</button></div>`;
     const b = document.getElementById("pnfLogout");
     if (b) b.onclick = async () => { await sb.auth.signOut(); location.reload(); };
     return;
@@ -732,7 +732,7 @@ async function renderHome() {
     const mySubIds = new Set((subs || []).map(s => s.assignment_id));
     const hwPending = (assigns || []).filter(a => enrolledIds.includes(a.class_id) && !mySubIds.has(a.id)).length;
     const recent = (attempts || []).slice(0, 3);
-    const pillFor = (p) => p >= 75 ? `<span class="pill green">Excellent</span>` : p >= 50 ? `<span class="pill green">Good</span>` : p >= 33 ? `<span class="pill gold">Fair</span>` : `<span class="pill red">Keep Practising</span>`;
+    const pillFor = (p) => p >= 75 ? `<span class="pill green">Excellent</span>` : p >= 50 ? `<span class="pill green">Good</span>` : p >= 40 ? `<span class="pill gold">Fair</span>` : `<span class="pill red">Keep Practising</span>`;
 
     const mySubjList = (subjects || []).filter(s => enrolledIds.includes(s.class_id));
     $app.innerHTML = `
@@ -748,7 +748,7 @@ async function renderHome() {
         </div>
         <span class="pw-hero-chev">›</span>
       </div>
-      ${(() => { const la = (liveAtts || []).find(a => testById[a.test_id]); if (!la) return ""; const lt = testById[la.test_id]; return `<div class="card card-warn"><div class="resume-row"><div class="flex-1-min"><div class="fw-700">⏳ अधूरा टेस्ट</div><div class="muted mt-4">${esc(lt.title)}</div></div><button type="button" class="gold small" data-resume-test="${lt.id}">▶ जारी रखें</button></div></div>`; })()}
+      ${(() => { const la = (liveAtts || []).find(a => testById[a.test_id]); if (!la) return ""; const lt = testById[la.test_id]; return `<div class="card card-warn"><div class="resume-row"><div class="flex-1-min"><div class="fw-700">⏳ अधूरा टेस्ट</div><div class="muted mt-4">${esc(lt.title)}</div></div><button type="button" class="gold small" data-resume-test="${lt.id}">▶ Continue</button></div></div>`; })()}
       ${mySubjList.length ? `
         <div class="pw-sec-head">
           <div class="pw-sec-title">मेरे विषय</div>
@@ -800,8 +800,8 @@ async function renderHome() {
           ${isLive ? `<button class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">Coming Soon</span>`}</div>`; }).join("")}
       </div>` : ""}
       <div class="card"><h3>📢 अपडेट व सूचनाएँ</h3>
-        <div class="hubrow" data-nav="homework"><span class="hic t-green">📒</span><span class="hub-tx"><span class="hub-t">Homework</span><span class="hub-d">${hwPending ? hwPending + " होमवर्क करना बाकी है" : "सारा होमवर्क पूरा है 🎉"}</span></span>${hwPending ? `<span class="pill gold">${hwPending} बाकी</span>` : ""}<span class="arr">›</span></div>
-        ${(anns || []).slice(0, 2).map(a => `<div class="hubrow" data-nav="notif"><span class="hic t-amber">📢</span><span class="hub-tx"><span class="hub-t">${esc(a.title)}</span><span class="hub-d">${new Date(a.created_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}${a.body ? " • " + esc(a.body) : ""}</span></span><span class="pill ${annCatMeta[annCatOf(a)].pill}">${annCatOf(a)}</span><span class="arr">›</span></div>`).join("")}
+        <div class="hubrow" data-nav="homework"><span class="hic t-green">📒</span><span class="hub-tx"><span class="hub-t">Homework</span><span class="hub-d">${hwPending ? hwPending + " होमवर्क करना बाकी है" : "सारा होमवर्क पूरा है 🎉"}</span></span>${hwPending ? `<span class="pill gold">${hwPending} pending</span>` : ""}<span class="arr">›</span></div>
+        ${(anns || []).slice(0, 2).map(a => `<div class="hubrow" data-nav="notif"><span class="hic t-amber">📢</span><span class="hub-tx"><span class="hub-t">${esc(a.title)}</span><span class="hub-d">${new Date(a.created_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}${a.body ? " • " + esc(a.body) : ""}</span></span><span class="pill ${annCatMeta[annCatOf(a)].pill}">${ANN_CAT_EN[annCatOf(a)] || annCatOf(a)}</span><span class="arr">›</span></div>`).join("")}
         ${!hwPending && !(anns || []).length ? `<p class="muted mt-4">कोई नया अपडेट नहीं है।</p>` : ""}
       </div>`;
     wireQA();
@@ -949,7 +949,7 @@ async function renderHome() {
         <div><div class="at">${esc(nameOf(r.student_id))} — फ़ीस ₹${(+r.paid_amount || 0).toLocaleString("en-IN")} / ₹${(+r.amount || 0).toLocaleString("en-IN")} (${esc(r.fee_type || "")} • ${esc(periodLabel(r.period || ""))})</div>
         <div class="as">${new Date(r.created_at).toLocaleString("en-IN")}</div></div></div>`).join("")}
       ${(anns || []).map(a => `<div class="act"><div class="ai t-amber">📢</div>
-        <div class="flex-1"><div class="at">${esc(a.title)}</div><div class="as">${esc(a.body || "")}</div></div><span class="pill ${annCatMeta[annCatOf(a)].pill}">${annCatOf(a)}</span></div>`).join("")}
+        <div class="flex-1"><div class="at">${esc(a.title)}</div><div class="as">${esc(a.body || "")}</div></div><span class="pill ${annCatMeta[annCatOf(a)].pill}">${ANN_CAT_EN[annCatOf(a)] || annCatOf(a)}</span></div>`).join("")}
       ${!(recentUsers || []).length && !(recentAttempts || []).length && !(recentFees || []).length ? `<p class="muted">अभी कोई गतिविधि नहीं है।</p>` : ""}
     </div>
     <div class="card"><h3>🧭 सभी सेवाएँ</h3>
@@ -1173,7 +1173,7 @@ async function renderManage() {
       recipIds = (studs || []).map(p => p.id);
     }
     const targetName = annClassId ? ((classes || []).find(c => c.id === annClassId) || {}).name || "चुनी कक्षा" : "सभी छात्र";
-    if (!(await taConfirm(`"${title}"\n\nये notice ${targetName} (${recipIds.length} लोगों) को जाएगा। भेजने के बाद edit/delete नहीं होगा।\n\nपक्का भेजें?`, { okText: "📢 हाँ, भेजें" }))) return;
+    if (!(await taConfirm(`"${title}"\n\nये notice ${targetName} (${recipIds.length} लोगों) को जाएगा। भेजने के बाद edit/delete नहीं होगा।\n\nपक्का भेजें?`, { okText: "📢 Yes, Send" }))) return;
     const { error } = await withBusy(document.getElementById("annBtn"), () => sb.from("announcements").insert({ author_id: me.id, class_id: annClassId, title, body, category: annCategory })) || {};
     if (error) { err.textContent = friendlyErr(error); return; }
     const nres = await notifyUsers(recipIds, "announcement", "📢 " + title, body);
@@ -1239,7 +1239,7 @@ async function renderFees(retryingPage = false) {
   const istYear = Number(todayIST.slice(0, 4)) || new Date().getFullYear();
   const sessionLabel = `Session ${istYear}-${String(istYear + 1).slice(-2)}`;
 
-  // v116: Fees data is NEVER cached — always live from Supabase so new students,
+  // v122: Fees data is NEVER cached — always live from Supabase so new students,
   // class changes, rates, payments, and totals reflect instantaneously.
   const [plansRes, enrRes, pageRes, sumRes, cntRes, delRes] = await Promise.all([
     sb.from("fee_plans").select("class_id,fee_type,amount"),
@@ -1273,7 +1273,8 @@ async function renderFees(retryingPage = false) {
   const enrAll = enrRes.data || [];
   const recs = pageRes.data || [];
   const deletedRecs = delRes.data || [];
-  const feeErr = pageRes.error || sumRes.error ? friendlyErr(pageRes.error || sumRes.error) : "";
+  const firstFeeErr = pageRes.error || sumRes.error || plansRes.error || enrRes.error || delRes.error;
+  const feeErr = firstFeeErr ? friendlyErr(firstFeeErr) : "";
   const sm = (sumRes.data && sumRes.data[0]) || {
     paid: 0, due: 0, month_paid: 0, record_count: 0, unpaid_count: 0, partial_count: 0, paid_count: 0,
   };
@@ -1290,7 +1291,7 @@ async function renderFees(retryingPage = false) {
   const cntFiltered = cntRes && !cntRes.error && cntRes.data != null ? +cntRes.data : cntAll;
   const totalPages = Math.max(1, Math.ceil(cntFiltered / FEE_PAGE_SIZE));
 
-  // v116: Auto-recover if deleting/paying the last item on Page N makes current page empty.
+  // v122: Auto-recover if deleting/paying the last item on Page N makes current page empty.
   if (feePage > totalPages - 1) {
     feePage = Math.max(0, totalPages - 1);
     if (!retryingPage && cntFiltered > 0 && recs.length === 0) {
@@ -1579,7 +1580,7 @@ async function renderFees(retryingPage = false) {
     </div>
 
     ${feeAdminTab === "records" ? `
-      ${feeErr ? `<div class="card"><p class="txt-bad-b m-0">⚠️ ${esc(feeErr)}</p></div>` : ""}
+      ${feeErr ? `<div class="card"><p class="txt-bad-b m-0">⚠️ ${esc(feeErr)}<br><span class="muted txt-xs">इंटरनेट जाँचकर पेज दोबारा खोलें — यह खाली लिस्ट नहीं है।</span></p></div>` : ""}
       <div class="card fee-toolbar">
         <div class="fee-filter-row">
           <input type="search" id="feeSearchIn" value="${esc(feeSearch)}" placeholder="🔍 छात्र, महीना, प्रकार या कक्षा खोजें…">
@@ -2238,7 +2239,7 @@ async function renderQBank(subjects, chapters) {
         <div class="s">${esc(qtypeLabel(q.qtype))} • ${esc(subName(q.subject_id))} • ${plural(q.marks, "mark", "marks")} • सही जवाब: ${esc(correctLabel(q))}</div></div>
         <span style="display:flex;gap:6px"><button class="light small" data-qedit="${q.id}">✏️ Edit</button><button class="danger small" data-qdel="${q.id}">✕</button></span></div>`).join("") || `<p class="muted">कोई प्रश्न नहीं मिला।</p>`}
       </div>
-      ${(qs || []).length >= qBankLimit ? `<button class="light w-full mt-10" id="q_more">Load More Questions (${qBankLimit} दिख रहे हैं)</button>` : ""}
+      ${(qs || []).length >= qBankLimit ? `<button class="light w-full mt-10" id="q_more">Load More Questions (${qBankLimit} shown)</button>` : ""}
     </div>`;
   const qMore = document.getElementById("q_more");
   if (qMore) qMore.onclick = () => { qBankLimit += 50; renderQBank(subjects, chapters); };
@@ -2347,7 +2348,7 @@ async function renderQBank(subjects, chapters) {
     document.getElementById("q_cancel_edit").classList.remove("hidden");
     const banner = document.getElementById("q_edit_banner");
     banner.classList.remove("hidden");
-    banner.innerHTML = "✏️ <b>Edit हो रहा है:</b> " + esc((q.question_text || "").slice(0, 80)) + " — बदलाव save करने पर आगे के tests में सही key लगेगी। " + `<button type="button" class="light small" id="q_back_list">↩ वापस list पर</button>`;
+    banner.innerHTML = "✏️ <b>Edit हो रहा है:</b> " + esc((q.question_text || "").slice(0, 80)) + " — बदलाव save करने पर आगे के tests में सही key लगेगी। " + `<button type="button" class="light small" id="q_back_list">↩ Back to List</button>`;
     document.getElementById("q_back_list").onclick = () => { resetQForm(); if (qEditReturnY != null) window.scrollTo({ top: qEditReturnY, behavior: "smooth" }); };
     syncQGuard();
     host.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -2444,7 +2445,7 @@ async function renderUsers() {
   const dupCounts = {};
   (users || []).forEach(u => { const k = dupKey(u); dupCounts[k] = (dupCounts[k] || 0) + 1; });
   const dupBadge = (u) => (dupCounts[dupKey(u)] > 1 || /test/i.test(u.full_name || ""))
-    ? ` <span class="pill gold" title="एक ही नाम+class का दूसरा account है या नाम में Test है — जाँच लें">⚠️ duplicate/test?</span>` : "";
+    ? ` <span class="pill gold" title="Another account with the same name and class, or Test in the name — please check">⚠️ duplicate/test?</span>` : "";
   const urlMap = {};
   const photoPaths = (users || []).filter(u => u.photo_path).map(u => u.photo_path);
   if (photoPaths.length) {
@@ -2670,7 +2671,7 @@ async function renderUsers() {
         📧 Email: <b>${esc(email)}</b><br>🔑 Password: <b>${esc(pass)}</b><br>
         🔗 Link: ashutoshkumarjpg67-ai.github.io/target-academy-platform
         ${partial ? `<br><span class="txt-bad-b">⚠️ Account बन गया, पर: ${esc(partial)}</span>` : ""}
-        <div class="row mt-10"><button type="button" class="light small" id="ns_copy">📋 Copy Details</button><button type="button" class="gold small" id="ns_done_btn">Done — List दिखाओ</button></div></div>`;
+        <div class="row mt-10"><button type="button" class="light small" id="ns_copy">📋 Copy Details</button><button type="button" class="gold small" id="ns_done_btn">Done — Show List</button></div></div>`;
       document.getElementById("ns_copy").onclick = async () => {
         const txt = `Target Academy login\nEmail: ${email}\nPassword: ${pass}\nLink: https://ashutoshkumarjpg67-ai.github.io/target-academy-platform/`;
         try { await navigator.clipboard.writeText(txt); toast("📋 Details copy हो गई"); }
@@ -3279,7 +3280,7 @@ async function renderFeesStudent() {
           <div class="stat"><div class="n">${paidPct}%</div><div class="l">पूरा हुआ</div></div>
         </div>
         <div class="prog mt-md"><div style="width:${paidPct}%"></div></div>`
-        : `<div class="fee-sum-head"><div style="font-weight:800">💰 फ़ीस • Fees</div><span class="pill grey">कोई रिकॉर्ड नहीं</span></div>
+        : `<div class="fee-sum-head"><div style="font-weight:800">💰 फ़ीस • Fees</div><span class="pill grey">No Records</span></div>
         <p class="muted" style="margin:10px 0 0; font-weight:700">अभी कोई फ़ीस रिकॉर्ड नहीं है — फ़ीस बनते ही यहाँ दिखेगी।</p>`}
         ${totalCredit > 0 ? `<p style="margin:10px 0 0; font-weight:700; color:var(--ok)">💚 ज़्यादा जमा (credit): ₹${totalCredit.toLocaleString("en-IN")} — ये अगली फ़ीस में समायोजित होगा, Academy से पक्का कर लें।</p>` : ""}
         ${nextDue ? `<p class="muted" style="margin:10px 0 0; font-weight:700">📅 अगली देय तिथि: ${new Date(nextDue.due_date + "T00:00:00").toLocaleDateString("hi-IN", { day: "numeric", month: "long", year: "numeric" })}</p>` : ""}
@@ -3373,9 +3374,9 @@ async function renderTests(force, filterOnly = false) {
   const testsQ = isStaff()
     ? sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at,passing_percent,result_release,results_released,shuffle_questions").neq("status", "archived").order("created_at", { ascending: false })
     : testClsQ(sb.from("tests").select("id,class_id,subject_id,chapter_id,title,duration_minutes,total_marks,negative_marking,max_attempts,instant_feedback,status,starts_at,ends_at,created_at,passing_percent,result_release,results_released,shuffle_questions").eq("status", "published").order("created_at", { ascending: false }));
-  let tests, myAttempts, subjects, chapters;
+  let tests, myAttempts, subjects, chapters, pendingAttemptIds;
   if (useCache) {
-    ({ tests, myAttempts, subjects, chapters } = testsDataCache);
+    ({ tests, myAttempts, subjects, chapters, pendingAttemptIds } = testsDataCache);
   } else {
     const testsRes = await Promise.all([
       testsQ,
@@ -3386,7 +3387,22 @@ async function renderTests(force, filterOnly = false) {
     if (firstErr(testsRes[0], testsRes[1], testsRes[2])) { showLoadError("📝 Tests", () => renderTests(true)); return; }
     tests = testsRes[0].data; myAttempts = testsRes[1].data;
     subjects = testsRes[2].data; chapters = testsRes[3].data;
-    testsDataCache = { t: Date.now(), tests, myAttempts, subjects, chapters };
+    // v120: jin submitted attempts ke likhit jawabon ki jaanch baaki hai
+    // (is_correct null + jawab diya hai) unke card par 0/95 ki jagah
+    // "जाँच बाक़ी" dikhega — result screen jaisa hi.
+    pendingAttemptIds = new Set();
+    if (!isStaff()) {
+      try {
+        const subIds = (myAttempts || []).filter(a => a.status !== "in_progress").map(a => a.id);
+        if (subIds.length) {
+          const { data: pendRows } = await sb.from("attempt_responses")
+            .select("attempt_id").in("attempt_id", subIds)
+            .is("is_correct", null).not("answer", "is", null);
+          (pendRows || []).forEach(r => pendingAttemptIds.add(r.attempt_id));
+        }
+      } catch (_) { /* pending na mile to purana score hi dikhega */ }
+    }
+    testsDataCache = { t: Date.now(), tests, myAttempts, subjects, chapters, pendingAttemptIds };
   }
   const attemptsOf = (tid) => (myAttempts || []).filter(a => a.test_id === tid);
   const chapSortOf = (t) => {
@@ -3472,13 +3488,13 @@ async function renderTests(force, filterOnly = false) {
       </div>
       <div class="test-chips">
         <span class="tchip">⏱ ${isUnlimitedTime(t.duration_minutes) ? "Unlimited" : `${t.duration_minutes}m`}</span>
-        <span class="tchip">🎯 ${t.total_marks} अंक</span>
+        <span class="tchip">🎯 ${t.total_marks} marks</span>
         ${t.instant_feedback ? `<span class="tchip tchip-acc">⚡ Practice</span>` : ""}
         ${!t.max_attempts ? `<span class="tchip">♾️ Unlimited</span>` : `<span class="tchip">🔁 Max ${t.max_attempts}</span>`}
         ${+t.negative_marking ? `<span class="tchip tchip-bad">−${t.negative_marking}</span>` : ""}
       </div>
       ${live && !isStaff() ? `<div class="test-live-note">⏳ अधूरा प्रयास जारी है — Continue से आगे बढ़ें या सेव उत्तर सबमिट करें।</div>` : ""}
-      ${latest && !isStaff() && ((t.result_release === "manual" && !t.results_released) || (t.result_release === "after_end" && t.ends_at && Date.now() < new Date(t.ends_at).getTime())) ? `<div class="test-score"><span class="muted">Result अभी जारी नहीं हुआ — जारी होते ही score और explanation दिखेगा।</span></div>` : latest ? `<div class="test-score">
+      ${latest && !isStaff() && ((t.result_release === "manual" && !t.results_released) || (t.result_release === "after_end" && t.ends_at && Date.now() < new Date(t.ends_at).getTime())) ? `<div class="test-score"><span class="muted">Result अभी जारी नहीं हुआ — जारी होते ही score और explanation दिखेगा।</span></div>` : latest && pendingAttemptIds && pendingAttemptIds.has(best.id) ? `<div class="test-score"><span>⏳ <b>जाँच बाक़ी है</b> — लिखित उत्तरों की जाँच के बाद score final होगा, ये zero नहीं है।</span></div>` : latest ? `<div class="test-score">
         <div class="test-sc-row">
           <span>🏆 सर्वश्रेष्ठ स्कोर: <b>${best.score}/${best.max_score}</b> (${Math.round(+best.percent || 0)}%)${latest.id !== best.id ? ` <span class="muted">• आख़िरी प्रयास: ${latest.score}/${latest.max_score} (${pct}%)</span>` : ""}</span>
           <span class="pill ${best.passed ? "green" : "red"}">${best.passed ? "Pass ✅" : "Retry 💪"}</span>
@@ -3596,7 +3612,7 @@ async function renderTests(force, filterOnly = false) {
         </div>
         <div class="row">
           <div><label>Negative Marking</label><input id="t_neg" type="number" value="0" min="0" step="0.25"></div>
-          <div><label>Pass %</label><input id="t_pass" type="number" value="33" min="0" max="100"></div>
+          <div><label>Pass %</label><input id="t_pass" type="number" value="40" min="0" max="100"></div>
           <div><label>Attempts (0 = Unlimited)</label><input id="t_max" type="number" value="0" min="0"></div>
         </div>
         <div class="row">
@@ -3648,7 +3664,7 @@ async function renderTests(force, filterOnly = false) {
     const updateCount = () => {
       const ids = [...pickedSet];
       const mks = ids.reduce((s, id) => s + (+((pickedInfo.get(id) || {}).marks) || 1), 0);
-      if (selCnt) selCnt.textContent = `${ids.length} सवाल • ${mks} अंक`;
+      if (selCnt) selCnt.textContent = `${ids.length} questions • ${mks} marks`;
       syncTGuard();
     };
     const paintPicker = () => {
@@ -3698,7 +3714,7 @@ async function renderTests(force, filterOnly = false) {
       const durV = document.getElementById("t_dur").value.trim(), maxV = document.getElementById("t_max").value.trim();
       const negV = document.getElementById("t_neg").value.trim(), passV = document.getElementById("t_pass").value.trim();
       const durN = durV === "" ? 0 : Number(durV), maxN = maxV === "" ? 0 : Number(maxV);
-      const negN = negV === "" ? 0 : Number(negV), passN = passV === "" ? 33 : Number(passV);
+      const negN = negV === "" ? 0 : Number(negV), passN = passV === "" ? 40 : Number(passV);
       if (!Number.isInteger(durN) || durN < 0 || durN > 10080) { err.textContent = "समय पूरा number रखें (0 = Unlimited)"; return; }
       if (!Number.isInteger(maxN) || maxN < 0) { err.textContent = "Attempts पूरा number रखें (0 = Unlimited)"; return; }
       if (!Number.isFinite(negN) || negN < 0) { err.textContent = "Negative marking 0 या ज़्यादा रखें"; return; }
@@ -3825,7 +3841,7 @@ async function renderTests(force, filterOnly = false) {
         <input id="teTitle-${t.id}" value="${esc(t.title)}">
         <div class="row mt-xs">
           <div><label>समय (मिनट, 0 = Unlimited)${isPub ? " 🔒" : ""}</label><input id="teDur-${t.id}" type="number" min="0" max="10080" value="${isPub ? 0 : curDur}" ${isPub ? "disabled" : ""}></div>
-          <div><label>Pass %</label><input id="tePass-${t.id}" type="number" min="0" max="100" value="${t.passing_percent ?? 33}"></div>
+          <div><label>Pass %</label><input id="tePass-${t.id}" type="number" min="0" max="100" value="${t.passing_percent ?? 40}"></div>
         </div>
         <div class="row mt-xs">
           <div><label>Negative Marking</label><input id="teNeg-${t.id}" type="number" min="0" step="0.25" value="${t.negative_marking ?? 0}"></div>
@@ -3850,7 +3866,7 @@ async function renderTests(force, filterOnly = false) {
               ${clsSubs.map(s => `<option value="${s.id}">${esc(subjLabel(s))}</option>`).join("")}
             </select>
             <div id="teAddList-${t.id}" class="test-picker" style="max-height:240px"></div>
-            <button type="button" class="gold small w-full mt-sm" id="teAddBtn-${t.id}" disabled>➕ चुने हुए प्रश्न जोड़ें (0)</button>
+            <button type="button" class="gold small w-full mt-sm" id="teAddBtn-${t.id}" disabled>➕ Add Selected Questions (0)</button>
           </div>
         </details>
         <p class="muted" style="font-size:12.5px; margin:12px 0 6px">Questions (${qids.length}) — कुल अंक: <b>${t.total_marks}</b>। प्रश्न जोड़ने या हटाने पर कुल अंक अपने-आप दोबारा गिने जाएँगे (पुराने results सुरक्षित रहेंगे)।</p>
@@ -3868,7 +3884,7 @@ async function renderTests(force, filterOnly = false) {
         const stV = document.getElementById("teStart-" + t.id).value;
         const enV = document.getElementById("teEnd-" + t.id).value;
         const durN = isPub ? 0 : (durV === "" ? 0 : Number(durV));
-        const passN = passV === "" ? 33 : Number(passV);
+        const passN = passV === "" ? 40 : Number(passV);
         const negN = negV === "" ? 0 : Number(negV);
         const maxN = isPub ? 0 : (maxV === "" ? 0 : Number(maxV));
         if (!title) { if (errEl) errEl.textContent = "Test का नाम खाली नहीं हो सकता"; return; }
@@ -3906,7 +3922,7 @@ async function renderTests(force, filterOnly = false) {
       const syncAddBtn = () => {
         if (!addBtn) return;
         addBtn.disabled = addSelected.size === 0;
-        addBtn.textContent = `➕ चुने हुए प्रश्न जोड़ें (${addSelected.size})`;
+        addBtn.textContent = `➕ Add Selected Questions (${addSelected.size})`;
       };
       const loadAddCandidates = async () => {
         if (!addList) return;
@@ -3974,7 +3990,7 @@ async function renderTests(force, filterOnly = false) {
   });
   $app.querySelectorAll("[data-tsubmitlive]").forEach(b => b.onclick = async () => {
     const [aid, tid] = b.dataset.tsubmitlive.split(":");
-    if (!await taConfirm("Saved answers submit कर दें?\n\nइसके बाद यह attempt बंद हो जाएगा और result/explanation दिखेगा। नया attempt फिर शुरू कर सकते हैं।", { okText: "✅ हाँ, Submit करें" })) return;
+    if (!await taConfirm("Saved answers submit कर दें?\n\nइसके बाद यह attempt बंद हो जाएगा और result/explanation दिखेगा। नया attempt फिर शुरू कर सकते हैं।", { okText: "✅ Yes, Submit" })) return;
     b.disabled = true; b.textContent = "⏳ Syncing & Submitting…";
     const syncErr = await taFlushOfflineQueue(+aid);
     if (syncErr) {
@@ -4298,7 +4314,7 @@ function confirmStartTest(test, myAttempts) {
   ov.className = "pal-overlay";
   ov.innerHTML = `<div class="pal-sheet">
     <div class="pal-head"><b>📝 ${esc(test.title)}</b><button class="light small" id="csClose">✕</button></div>
-    <div class="drow"><span class="dl">Mode</span><span class="dv">${test.instant_feedback ? "⚡ Practice — उत्तर चुनते ही सही/गलत + व्याख्या, उत्तर बदल भी सकते हैं" : "🎓 Exam — सही उत्तर Submit के बाद दिखेंगे"}</span></div>
+    <div class="drow"><span class="dl">Mode</span><span class="dv">${test.instant_feedback ? "⚡ Practice — उत्तर चुनते ही सही/गलत + व्याख्या (multi-select में Check Answer दबाने के बाद), final उत्तर बदल नहीं सकते" : "🎓 Exam — सही उत्तर Submit के बाद दिखेंगे"}</span></div>
     <div class="drow"><span class="dl">प्रश्न</span><span class="dv" id="csQCount">…</span></div>
     <div class="drow"><span class="dl">कुल अंक</span><span class="dv">${test.total_marks}</span></div>
     <div class="drow"><span class="dl">समय</span><span class="dv">${isUnlimitedTime(test.duration_minutes) ? "Unlimited" : test.duration_minutes + " मिनट"}</span></div>
@@ -4376,14 +4392,19 @@ async function startTest(test, myAttempts) {
   // v93: sawal + saved jawab + subject naam EK saath (pehle 3 round-trip)
   const [qsRes, savedRes, subjName] = await Promise.all([
     sb.rpc("get_test_questions_v2", { p_test_id: test.id }),
-    sb.from("attempt_responses").select("question_id,answer,marked_for_review").eq("attempt_id", attempt.id),
+    sb.from("attempt_responses").select("question_id,answer,marked_for_review,ta_feedback_revealed").eq("attempt_id", attempt.id),
     subjectNameOf(test.subject_id),
   ]);
   const { data: qs, error } = qsRes;
   if (error) return toast("Questions नहीं मिले: " + friendlyErr(error));
   if (!qs || !qs.length) return toast("⚠️ इस टेस्ट में अभी कोई प्रश्न नहीं है", 4500);
-  if (savedRes.error) return toast("⚠️ आपके पहले से सेव उत्तर लोड नहीं हो पाए — नेटवर्क जाँचकर दोबारा Continue दबाएँ: " + friendlyErr(savedRes.error), 5500);
-  const saved = savedRes.data;
+  let saved = savedRes.data;
+  if (savedRes.error) {
+    // Column kabhi na mile to purana select — test khulna kabhi na ruke.
+    const retry = await sb.from("attempt_responses").select("question_id,answer,marked_for_review").eq("attempt_id", attempt.id);
+    if (retry.error) return toast("⚠️ आपके पहले से सेव उत्तर लोड नहीं हो पाए — नेटवर्क जाँचकर दोबारा Continue दबाएँ: " + friendlyErr(retry.error), 5500);
+    saved = retry.data;
+  }
   run = {
     test, attempt, qs: test.shuffle_questions === false ? (qs || []).map(q => ({ ...q })) : shuffleForAttempt(qs || [], attempt.id), idx: 0, screen: "run", subjName,
     answers: new Map((saved || []).map(r => [r.question_id, r.answer])),
@@ -4391,6 +4412,7 @@ async function startTest(test, myAttempts) {
     synced: new Set((saved || []).map(r => r.question_id)),
     cleared: new Set(),
     feedback: new Map(),
+    revealed: new Set((saved || []).filter(r => r.ta_feedback_revealed).map(r => r.question_id)),
     endsAt: (() => {
       const durEnd = isUnlimitedTime(test.duration_minutes) ? null : new Date(attempt.started_at).getTime() + test.duration_minutes * 60000;
       const schedEnd = test.ends_at ? new Date(test.ends_at).getTime() : null;
@@ -4398,6 +4420,9 @@ async function startTest(test, myAttempts) {
       return durEnd || schedEnd;
     })(),
     timer: null,
+    // v117: sirf active samay — Save & Exit ke baad ka ruka samay nahi ginega
+    activeBase: (() => { try { return Math.max(0, parseInt(localStorage.getItem("ta_active_" + attempt.id) || "0", 10) || 0); } catch (e) { return 0; } })(),
+    activeSince: Date.now(),
   };
   // v87: phone me save (offline) jawab restore karo — local copy server se nayi hai
   const localQ = taQueueLoad(attempt.id);
@@ -4411,11 +4436,13 @@ async function startTest(test, myAttempts) {
   // v96: resume wahi question jahan chhoda tha (localStorage), warna pehla
   // bina-jawab wala question.
   try {
-    const lastIdx = parseInt(localStorage.getItem("ta_lastq_" + attempt.id) || "", 10);
-    if (Number.isInteger(lastIdx) && lastIdx >= 0 && lastIdx < run.qs.length) run.idx = lastIdx;
+    // v117: Continue par agla bina-jawab wala question khule (aakhri
+    // answered nahi); sab answered hon to jahan chhoda tha wahi.
+    const firstOpen = run.qs.findIndex(x => { const a = run.answers.get(x.question_id); return !(a && a[0] != null && String(a[0]).trim() !== ""); });
+    if (firstOpen >= 0) run.idx = firstOpen;
     else {
-      const firstOpen = run.qs.findIndex(x => { const a = run.answers.get(x.question_id); return !(a && a[0] != null && String(a[0]).trim() !== ""); });
-      if (firstOpen > 0) run.idx = firstOpen;
+      const lastIdx = parseInt(localStorage.getItem("ta_lastq_" + attempt.id) || "", 10);
+      if (Number.isInteger(lastIdx) && lastIdx >= 0 && lastIdx < run.qs.length) run.idx = lastIdx;
     }
   } catch (e) {}
   testsDataCache = null; // attempt haal badal gaya
@@ -4430,7 +4457,7 @@ async function startTest(test, myAttempts) {
   // (50 jawab = 50 round-trip). Ab ek bulk RPC; migration na ho to
   // purana sequential rasta, lekin test screen pehle dikh jati hai.
   if (test.instant_feedback) {
-    const answeredMcq = run.qs.filter(x => ["mcq_single","mcq_multi","true_false","fill_blank"].includes(x.qtype) && run.answers.has(x.question_id) && run.answers.get(x.question_id) !== null);
+    const answeredMcq = run.qs.filter(x => ["mcq_single","mcq_multi","true_false","fill_blank"].includes(x.qtype) && (x.qtype !== "mcq_multi" || run.revealed.has(x.question_id)) && run.answers.has(x.question_id) && run.answers.get(x.question_id) !== null);
     if (answeredMcq.length) (async () => {
       const attId = attempt.id;
       let got = null;
@@ -4452,15 +4479,23 @@ async function startTest(test, myAttempts) {
   }
   } finally { startingTest = false; }
 }
+function activeSeconds() {
+  if (!run) return 0;
+  return Math.max(0, (run.activeBase || 0) + Math.floor((Date.now() - (run.activeSince || Date.now())) / 1000));
+}
+function persistActive() {
+  if (!run) return;
+  try { localStorage.setItem("ta_active_" + run.attempt.id, String(activeSeconds())); } catch (e) {}
+}
 function tickTimer() {
   if (!run) return;
   // Unlimited time: duration 0 (or null) means no deadline at all — never
   // auto-submit, so resuming an old attempt can no longer score 0 instantly.
   if (!run.endsAt) {
     const el = document.getElementById("tTimer");
+    const s = activeSeconds();
+    try { localStorage.setItem("ta_active_" + run.attempt.id, String(s)); } catch (e) {}
     if (el) {
-      const started = run.attempt && run.attempt.started_at ? new Date(run.attempt.started_at).getTime() : Date.now();
-      const s = Math.max(0, Math.floor((Date.now() - started) / 1000));
       el.textContent = `⏱ ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")} • Unlimited`;
     }
     return;
@@ -4615,10 +4650,10 @@ function qAnswered(q) {
 }
 function palGridHTML() {
   const visited = run.visited || new Set();
-  const skipped = run.qs.filter(q => !qAnswered(q) && visited.has(q.question_id)).length;
+  const skipped = run.qs.filter((q, i) => !qAnswered(q) && visited.has(q.question_id) && i !== run.idx).length; // v117: current question skipped nahi
   const untouched = run.qs.length - run.qs.filter(qAnswered).length - skipped;
   return `<div class="pal-grid">${run.qs.map((q, i) => {
-    const cls = ["pal-btn", qAnswered(q) ? "ans" : visited.has(q.question_id) ? "skp" : "", run.review.has(q.question_id) ? "mk" : "", i === run.idx ? "cur" : ""].join(" ");
+    const cls = ["pal-btn", qAnswered(q) ? "ans" : (visited.has(q.question_id) && i !== run.idx) ? "skp" : "", run.review.has(q.question_id) ? "mk" : "", i === run.idx ? "cur" : ""].join(" ");
     return `<button class="${cls}" data-pal="${i}">${i + 1}${run.review.has(q.question_id) ? `<span class="pal-dot"></span>` : ""}</button>`;
   }).join("")}</div>
   <div class="pal-legend">
@@ -4663,7 +4698,7 @@ async function confirmSubmit() {
   if (!await taConfirm(n === 0
     ? "बिना कोई उत्तर दिए सबमिट करें?\n\n⚠️ स्कोर 0 रहेगा और यह प्रयास बंद हो जाएगा।"
     : `टेस्ट सबमिट करें?\n\nउत्तर दिए: ${n} / ${total}${n < total ? `\n⚠️ ${total - n} प्रश्न अभी बाकी हैं।` : ""}${marked ? `\n🔖 ${marked} प्रश्न रिव्यू के लिए चिह्नित हैं।` : ""}\n\nसबमिट के बाद उत्तर नहीं बदले जा सकेंगे।`,
-    { title: "✅ टेस्ट सबमिट करें", okText: "✅ हाँ, Submit करें" })) return;
+    { title: "✅ टेस्ट सबमिट करें", okText: "✅ Yes, Submit" })) return;
   if (!run || submitting || finishingTest) return;
   submitting = true;
   const btn = document.getElementById("finalSubmit");
@@ -4719,25 +4754,35 @@ function qBlockHTML(q, n) {
   if (q.qtype === "mcq_single" || q.qtype === "mcq_multi" || q.qtype === "true_false") {
     const keyLabel = (o, oi) => esc(o.key === "true" ? "✓" : o.key === "false" ? "✗" : ("ABCDEFGH"[oi] || o.key));
     let body;
+    // v116: Practice me pehla jawab lock — feedback ke baad (ya resume par
+    // jawab pehle se save ho to) option button band, badalna mumkin nahi.
+    // v121: mcq_multi me lock sirf Check Answer (feedback) ke baad — usse
+    // pehle kai options chunna/badlana free hai.
+    const locked = q.qtype === "mcq_multi"
+      ? !!(run.test.instant_feedback && fb)
+      : !!(run.test.instant_feedback && curArr.length && String(cur ?? "").trim() !== "");
+    const dis = locked ? " disabled" : "";
     if (fb) {
       const rightSet = new Set((Array.isArray(fb.correct_answer) ? fb.correct_answer : []).map(String));
-      body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${rightSet.has(String(o.key)) ? "right" : curArr.includes(String(o.key)) ? "wrong" : ""}" data-optq="${q.question_id}" data-opt="${esc(o.key)}"><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>` + explHTML(fb);
+      body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${rightSet.has(String(o.key)) ? "right" : curArr.includes(String(o.key)) ? "wrong" : ""}" data-optq="${q.question_id}" data-opt="${esc(o.key)}"${dis}><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>` + explHTML(fb);
     } else {
-      body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${curArr.includes(String(o.key)) ? "sel" : ""}" data-optq="${q.question_id}" data-opt="${esc(o.key)}"><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>`;
+      body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${curArr.includes(String(o.key)) ? "sel" : ""}" data-optq="${q.question_id}" data-opt="${esc(o.key)}"${dis}><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>`;
     }
-    const hint = q.qtype === "mcq_multi" ? `<p class="muted" style="margin:4px 0">Select all correct answers</p>` : "";
-    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)} <span class="qmarks">[${q.marks}]</span></div>${imgHTML}${hint}${body}</div>`;
+    const hint = q.qtype === "mcq_multi" ? `<p class="muted" style="margin:4px 0">Select all correct answers${run.test.instant_feedback && !fb ? ", then press Check Answer" : ""}</p>` : "";
+    const multiChk = (q.qtype === "mcq_multi" && run.test.instant_feedback && !fb)
+      ? `<div class="mt-sm"><button type="button" class="light small" data-multichk="${q.question_id}">✓ Check Answer</button></div>` : "";
+    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)}</div>${imgHTML}${hint}${body}${multiChk}</div>`;
   }
   if (q.qtype === "fill_blank") {
     const parts = String(q.question_text).split(/_____+/);
     const fbCls = fb ? (fb.is_correct ? " mok" : " mbad") : "";
-    const blankIn = `<input class="blank-in${fbCls}" data-fillq="${q.question_id}" value="${esc(cur ?? "")}" placeholder="……">`;
+    const blankIn = `<input class="blank-in${fbCls}" data-fillq="${q.question_id}" value="${esc(cur ?? "")}" placeholder="……"${fb ? " disabled" : ""}>`;
     // Old questions without _____ still get an answer box at the end.
     const sentence = parts.length > 1 ? parts.map(p => esc(p)).join(blankIn) : `${esc(q.question_text)} ${blankIn}`;
-    const chkBtn = run.test.instant_feedback ? `<div class="mt-sm"><button type="button" class="light small" data-fillchk="${q.question_id}">✓ उत्तर जाँचें</button></div>` : "";
-    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${sentence} <span class="qmarks">[${q.marks}]</span></div>${imgHTML}${chkBtn}${fb ? explHTML(fb, { showRightText: true }) : ""}</div>`;
+    const chkBtn = (run.test.instant_feedback && !fb) ? `<div class="mt-sm"><button type="button" class="light small" data-fillchk="${q.question_id}">✓ Check Answer</button></div>` : "";
+    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${sentence}</div>${imgHTML}${chkBtn}${fb ? explHTML(fb, { showRightText: true }) : ""}</div>`;
   }
-  return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)} <span class="qmarks">[${q.marks}]</span></div>${imgHTML}
+  return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)}</div>${imgHTML}
     <textarea data-textq="${q.question_id}" placeholder="Write your answer here">${esc(cur ?? "")}</textarea>
     <p class="muted mt-4">The teacher will check this answer.</p></div>`;
 }
@@ -4748,7 +4793,7 @@ function matchRowHTML(q, n) {
   return `<div class="qblock mrow" id="qq-${q.question_id}" data-n="${n}">
     <div class="mlabel"><span class="qno">${n}.</span> ${esc(matchLabel(q))}</div>
     ${questionImageHTML(q.image_path)}
-    <select data-matchq="${q.question_id}" class="${fb ? (fb.is_correct ? "mok" : "mbad") : ""}">
+    <select data-matchq="${q.question_id}" class="${fb ? (fb.is_correct ? "mok" : "mbad") : ""}"${(run.test.instant_feedback && cur != null && String(cur).trim() !== "") ? " disabled" : ""}>
       <option value="">Choose</option>
       ${opts.map((o, oi) => `<option value="${esc(o.key)}" ${String(cur) === String(o.key) ? "selected" : ""}>(${"abcdefgh"[oi] || esc(String(o.key).toLowerCase())}) ${esc(o.text)}</option>`).join("")}
     </select>
@@ -4760,6 +4805,7 @@ function bindBlockEl(el, q) {
   el.querySelectorAll("[data-optq]").forEach(b => b.onclick = () => onPickOption(q.question_id, b.dataset.opt));
   el.querySelectorAll("[data-fillq]").forEach(inp => { inp.onchange = () => onTextAnswer(q.question_id, inp.value, true); inp.oninput = () => { run.answers.set(q.question_id, [inp.value]); run.synced.delete(q.question_id); taQueueStore(run.attempt.id, q.question_id); }; });
   el.querySelectorAll("[data-fillchk]").forEach(b => b.onclick = () => { const inp = el.querySelector(`[data-fillq="${q.question_id}"]`); if (inp) onTextAnswer(q.question_id, inp.value, true); });
+  el.querySelectorAll("[data-multichk]").forEach(b => b.onclick = () => onCheckMulti(q.question_id));
   el.querySelectorAll("[data-textq]").forEach(inp => { inp.onchange = () => onTextAnswer(q.question_id, inp.value); inp.oninput = () => { run.answers.set(q.question_id, [inp.value]); run.synced.delete(q.question_id); taQueueStore(run.attempt.id, q.question_id); }; });
   el.querySelectorAll("[data-matchq]").forEach(sel => sel.onchange = () => onPickOption(q.question_id, sel.value || null));
 }
@@ -4787,6 +4833,30 @@ async function onPickOption(qid, key) {
     return [...curSet];
   };
   if (run.test.instant_feedback) {
+    // v121: mcq_multi — Check Answer se pehle options free toggle hote
+    // hain (sirf local selection, server save/reveal nahi); feedback ke
+    // baad lock. Baaki qtype par v116 wala pehla-jawab lock jaisa tha.
+    if (isMulti) {
+      if (run.feedback.get(qid)) {
+        toast("उत्तर lock हो गया है — Practice में पहला उत्तर ही final होता है", 3000);
+        refreshQBlock(q); updateRunMeta();
+        return;
+      }
+      if (key === null) return;
+      toggleMulti();
+      run.synced.delete(qid);
+      taQueueStore(attId, qid);
+      refreshQBlock(q); updateRunMeta();
+      return;
+    }
+    // v116: pehla jawab final hai — ek baar jawab save/feedback ke baad
+    // dusra option click jawab nahi badlega (cheating rok).
+    const existing = run.answers.get(qid);
+    if (existing && existing.length && String(existing[0] ?? "").trim() !== "") {
+      toast("उत्तर lock हो गया है — Practice में पहला उत्तर ही final होता है", 3000);
+      refreshQBlock(q); updateRunMeta();
+      return;
+    }
     if (key === null) {
       run.answers.delete(qid);
       run.cleared.add(qid);
@@ -4798,25 +4868,7 @@ async function onPickOption(qid, key) {
       updateRunMeta();
       return;
     }
-    if (isMulti) {
-      const now = toggleMulti();
-      run.synced.delete(qid);
-      const prevFbM = run.feedback.get(qid);
-      if (prevFbM && Array.isArray(prevFbM.correct_answer)) {
-        const right = prevFbM.correct_answer.map(String).sort().join(",");
-        prevFbM.is_correct = now.slice().sort().join(",") === right;
-        taQueueStore(attId, qid); saveAnswer(qid, true); refreshQBlock(q); updateRunMeta(); return;
-      }
-      if (!now.length) { taQueueStore(attId, qid); saveAnswer(qid, true); refreshQBlock(q); updateRunMeta(); return; }
-      refreshQBlock(q); updateRunMeta();
-      await saveAnswer(qid, true);
-      if (!run || run.attempt.id !== attId) return;
-      const fbM = await revealWithRetry(attId, qid);
-      if (!run || run.attempt.id !== attId) return;
-      if (fbM) run.feedback.set(qid, fbM);
-      refreshQBlock(q); updateRunMeta(); return;
-    }
-    // v87: practice me jawab badal sakte hain — pehla tap lock nahi hai.
+    // v116: practice me pehla tap hi lock hai (upar guard).
     run.answers.set(qid, [key]);
     run.cleared.delete(qid);
     run.synced.delete(qid);
@@ -4854,22 +4906,61 @@ async function onPickOption(qid, key) {
   refreshQBlock(q);
   updateRunMeta();
 }
+/* v121: mcq_multi Practice — Check Answer dabane par hi selection server
+   par save + feedback reveal hota hai; uske baad jawab lock (DB trigger
+   bhi revealed ke baad change rokta hai). Save fail (weak net) ho to
+   reveal nahi, selection editable rehti hai — dobara Check dabayein. */
+async function onCheckMulti(qid) {
+  if (!run) return;
+  const attId = run.attempt.id;
+  const q = run.qs.find(x => x.question_id === qid);
+  if (!q) return;
+  if (run.feedback.get(qid)) {
+    toast("उत्तर lock हो गया है — Practice में पहला उत्तर ही final होता है", 3000);
+    refreshQBlock(q); updateRunMeta();
+    return;
+  }
+  const cur = run.answers.get(qid) || [];
+  if (!cur.length) { toast("पहले कम से कम एक विकल्प चुनें", 3000); return; }
+  run.synced.delete(qid);
+  taQueueStore(attId, qid);
+  refreshQBlock(q); updateRunMeta();
+  const saveErr = await saveAnswer(qid, true);
+  if (!run || run.attempt.id !== attId) return;
+  if (saveErr && !/locked after feedback/i.test(saveErr.message || "")) {
+    toast("उत्तर सेव नहीं हुआ — internet check karke Check Answer dobara dabayein", 4000);
+    refreshQBlock(q); updateRunMeta();
+    return;
+  }
+  if (saveErr) {
+    // Server par pehle se revealed/locked jawab hai (dusra device) —
+    // wahi selection dikhao, local wali nahi.
+    try {
+      const { data } = await sb.from("attempt_responses").select("answer").eq("attempt_id", attId).eq("question_id", qid).maybeSingle();
+      if (data && Array.isArray(data.answer)) run.answers.set(qid, data.answer);
+    } catch (_) {}
+    if (!run || run.attempt.id !== attId) return;
+  }
+  const fb = await revealWithRetry(attId, qid);
+  if (!run || run.attempt.id !== attId) return;
+  if (fb) { run.feedback.set(qid, fb); if (run.revealed) run.revealed.add(qid); }
+  else toast("Explanation load नहीं हुआ — उत्तर सेव है, Check Answer दोबारा दबाकर प्रयास करें", 4000);
+  refreshQBlock(q);
+  updateRunMeta();
+}
 async function onTextAnswer(qid, value, revealNow = false) {
   if (!run) return;
   const attId = run.attempt.id;
   const v = value ?? "";
   const trimmed = String(v).trim();
+  const q = run.qs.find(x => x.question_id === qid);
+  // v116: check/feedback ke baad fill-blank jawab lock — local copy bhi nahi badlegi.
+  if (run.test.instant_feedback && q && q.qtype === "fill_blank" && run.feedback.get(qid)) {
+    refreshQBlock(q); updateRunMeta(); return;
+  }
   if (trimmed === "") { run.answers.delete(qid); run.cleared.add(qid); } else { run.answers.set(qid, [v]); run.cleared.delete(qid); }
   run.synced.delete(qid); taQueueStore(attId, qid);
-  const q = run.qs.find(x => x.question_id === qid);
   if (run.test.instant_feedback && q && q.qtype === "fill_blank" && trimmed !== "") {
-    const prevFb = run.feedback.get(qid);
-    if (prevFb && prevFb.correct_answer !== undefined) {
-      prevFb.is_correct = checkFillBlank(v, prevFb.correct_answer);
-      saveAnswer(qid, true);
-      refreshQBlock(q); updateRunMeta();
-      return;
-    }
     if (revealNow) {
       updateRunMeta();
       await saveAnswer(qid, true);
@@ -4934,12 +5025,12 @@ function renderRun() {
     </div>
     <div class="run-nav-stack">
       <div class="run-nav-row">
-        <button class="light" id="qPrev" ${run.idx === 0 ? "disabled" : ""}>← पिछला</button>
-        ${last ? `<button class="gold" id="qReview">📋 रिव्यू व सबमिट →</button>` : `<button class="gold" id="qNext">अगला →</button>`}
+        <button class="light" id="qPrev" ${run.idx === 0 ? "disabled" : ""}>← Previous</button>
+        ${last ? `<button class="gold" id="qReview">📋 Review & Submit →</button>` : `<button class="gold" id="qNext">Next →</button>`}
       </div>
       <div class="run-nav-row run-nav-sub">
-        <button class="light" id="qPal">🔢 सूची (${n}/${total})</button>
-        ${last ? "" : `<button class="light" id="qSkip">⏭ छोड़ें</button>`}
+        <button class="light" id="qPal">🔢 List (${n}/${total})</button>
+        ${last ? "" : `<button class="light" id="qSkip">⏭ Skip</button>`}
         <button class="light" id="qSaveExit">💾 Save & Exit</button>
       </div>
     </div>
@@ -4965,7 +5056,7 @@ function renderRun() {
   const saveExit = document.getElementById("qSaveExit");
   if (saveExit) saveExit.onclick = async () => {
     if (!run || saveExit.disabled) return;
-    const ok = await taConfirm("टेस्ट सेव करके बाहर निकलें?\n\nसभी उत्तर सर्वर पर सुरक्षित रहेंगे — बाद में Continue दबाकर यहीं से जारी रख सकते हैं।", { okText: "💾 हाँ, Save & Exit" });
+    const ok = await taConfirm("टेस्ट सेव करके बाहर निकलें?\n\nसभी उत्तर सर्वर पर सुरक्षित रहेंगे — बाद में Continue दबाकर यहीं से जारी रख सकते हैं।", { okText: "💾 Yes, Save & Exit" });
     if (!ok || !run) return;
     const prevTxt = saveExit.textContent;
     saveExit.disabled = true;
@@ -4975,7 +5066,7 @@ function renderRun() {
       await Promise.allSettled([...saveChains.values()]);
       const saveErr = await flushAllAnswers();
       if (saveErr && run) {
-        const leaveAnyway = await taConfirm("⚠️ कुछ उत्तर अभी सर्वर पर सिंक नहीं हो पाए (नेटवर्क कमजोर है), लेकिन इस डिवाइस में सुरक्षित हैं।\n\nबेहतर होगा कि रुककर नेटवर्क ठीक होने पर फिर से Save & Exit दबाएँ।", { title: "⚠️ सर्वर सिंक अधूरा", okText: "फिर भी बाहर निकलें", cancelText: "रुकें" });
+        const leaveAnyway = await taConfirm("⚠️ कुछ उत्तर अभी सर्वर पर सिंक नहीं हो पाए (नेटवर्क कमजोर है), लेकिन इस डिवाइस में सुरक्षित हैं।\n\nबेहतर होगा कि रुककर नेटवर्क ठीक होने पर फिर से Save & Exit दबाएँ।", { title: "⚠️ सर्वर सिंक अधूरा", okText: "Exit Anyway", cancelText: "Stay" });
         if (!leaveAnyway) {
           saveExit.disabled = false;
           saveExit.textContent = prevTxt;
@@ -5066,7 +5157,7 @@ async function finishTest(auto) {
     let data = null, error = null;
     for (let i = 0; i < 3; i++) {
       if (i > 0) await sleep(800 * i);
-      const res = await sb.rpc("submit_attempt", { p_attempt_id: attempt.id }).abortSignal(taTimeout(30000));
+      persistActive(); const res = await sb.rpc("submit_attempt", { p_attempt_id: attempt.id, p_active_seconds: activeSeconds() }).abortSignal(taTimeout(30000));
       data = res.data; error = res.error;
       if (!error) break;
       const chk = await sb.from("test_attempts").select("id,status").eq("id", attempt.id).single();
@@ -5086,7 +5177,7 @@ async function finishTest(auto) {
     }
     const attemptId = data.id;
     $tabbar.classList.remove("hidden");
-    try { localStorage.removeItem("ta_lastq_" + attempt.id); } catch (e) {}
+    try { localStorage.removeItem("ta_lastq_" + attempt.id); localStorage.removeItem("ta_active_" + attempt.id); } catch (e) {}
     testsDataCache = null;
     taQueueClear(attempt.id);
     run = null; window.__taRunActive = false;
@@ -5105,7 +5196,7 @@ function reviewRowHTML(r) {
   const mineArr = (Array.isArray(r.my_answer) ? r.my_answer : []).filter(v => v !== null && v !== undefined && String(v).trim() !== "").map(String);
   const rightArr = (Array.isArray(r.correct_answer) ? r.correct_answer : []).map(String);
   const mine = mineArr[0] ?? null, right = rightArr[0] ?? null;
-  const opts = sortOptions(r.options); // v106/v115: shared A,B,C,D ordering from js/core.js
+  const opts = Array.isArray(r.options) ? r.options : []; // v117: test wala shuffle kram hi review me (sortOptions kram tod deta tha)
   const partial = reviewIsPartial(r);
   return `<div style="padding:14px 0; border-bottom:1px solid var(--line)">
     <div class="fw-700">Q${r._i + 1}. ${esc(r.question_text)}</div>
@@ -5113,7 +5204,7 @@ function reviewRowHTML(r) {
     <div class="mt-xs">
       ${!mineArr.length ? `<span class="pill">Not Attempted</span>` : r.is_correct === null ? `<span class="pill gold">Teacher Will Check</span>` : r.is_correct ? `<span class="pill green">✅ Correct • +${r.marks_awarded} marks</span>` : partial ? `<span class="pill gold">🟡 Partial • +${r.marks_awarded}${r.q_marks ? `/${r.q_marks}` : ""} marks</span>` : `<span class="pill red">❌ Wrong • ${r.marks_awarded} marks</span>`}
     </div>
-    ${opts.length ? opts.map(o => `<div class="option ${rightArr.includes(String(o.key)) ? "right" : mineArr.includes(String(o.key)) ? "wrong" : ""}" style="cursor:default"><span class="k">${esc(o.key)}</span>${esc(o.text)}</div>`).join("")
+    ${opts.length ? opts.map((o, oi) => `<div class="option ${rightArr.includes(String(o.key)) ? "right" : mineArr.includes(String(o.key)) ? "wrong" : ""}" style="cursor:default"><span class="k">${esc(o.key === "true" ? "✓" : o.key === "false" ? "✗" : ("ABCDEFGH"[oi] || o.key))}</span>${esc(o.text)}</div>`).join("")
       : `<div class="s mt-xs">Your answer: <b>${mine === null ? "— (not given)" : esc(mineArr.join(", "))}</b><br>Correct answer: <b>${esc(rightArr.join(", ") || "—")}</b></div>`}
     ${r.explanation ? `<div class="expl-box">💡 <b>Explanation:</b> ${esc(r.explanation)}</div>` : ""}
   </div>`;
@@ -5229,13 +5320,15 @@ async function showResult(attemptId, test) {
         <div class="trophy-c ${isProvisional ? "" : attempt?.passed ? "" : "fail"}">${isProvisional ? "⏳" : attempt?.passed ? "🏆" : "💪"}</div>
         <div style="flex:1; min-width:170px">
           <h3 class="mt-0 mb-4">${isProvisional ? "⏳ Result अभी final नहीं है" : attempt?.passed ? "आप सफल रहे! 🎉" : "इस बार सफल नहीं हुए"}</h3>
-          <div style="font-size:27px; font-weight:900; color:var(--navy)">${attempt?.score} / ${attempt?.max_score} <span style="font-size:14px; color:var(--muted)">नंबर${isProvisional ? " (provisional)" : ""}</span></div>
+          ${isProvisional
+            ? `<div style="font-size:24px; font-weight:900; color:var(--navy)">⏳ जाँच बाक़ी है</div><div class="muted" style="font-size:14px">अभी तक के नंबर: ${attempt?.score} / ${attempt?.max_score} — लिखित उत्तरों की जाँच के बाद final होगा, ये zero नहीं है</div>`
+            : `<div style="font-size:27px; font-weight:900; color:var(--navy)">${attempt?.score} / ${attempt?.max_score} <span style="font-size:14px; color:var(--muted)">नंबर</span></div>`}
           <p class="muted" style="margin:2px 0 0">${isProvisional ? `शिक्षक ${pendCount} लिखित उत्तर जाँचेंगे — उसके बाद score, percent और Pass/Fail final होगा।` : attempt?.passed ? "बहुत बढ़िया! ऐसे ही मेहनत जारी रखें।" : "कोई बात नहीं — सभी उत्तर देखकर सीखें और फिर प्रयास करें।"}</p>
         </div>
         <div class="ring">
           <svg width="104" height="104"><circle cx="52" cy="52" r="44" stroke="var(--line)" stroke-width="10" fill="none"/>
           <circle class="ring-arc" cx="52" cy="52" r="44" stroke="${isProvisional ? "#d9a400" : attempt?.passed ? "#0e9f6e" : "#d64541"}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C - (C * pct) / 100}" style="--ring-c:${C}; --ring-off:${C - (C * pct) / 100}"/></svg>
-          <div class="ring-c">${pct}%<br><span style="font-size:11px; color:var(--muted)">${isProvisional ? "PENDING ⏳" : attempt?.passed ? "PASS ✅" : "FAIL ❌"}</span></div>
+          <div class="ring-c">${isProvisional ? "⏳" : pct + "%"}<br><span style="font-size:11px; color:var(--muted)">${isProvisional ? "जाँच बाक़ी" : attempt?.passed ? "PASS ✅" : "FAIL ❌"}</span></div>
         </div>
       </div>
     </div>`}
@@ -5258,14 +5351,15 @@ async function showResult(attemptId, test) {
     ${!resultHidden && !isStaff() && cntR && (cntR.wrong > 0 || cntR.skip > 0) ? `<div class="card booster-card">
       <h3 class="mt-0">✨ AI कमज़ोर विषय सुधार</h3>
       <p class="muted mt-0 mb-12">${cntR.wrong} गलत व ${cntR.skip} छूटे प्रश्नों को आसान हिंदी में समझें।</p>
-      <button type="button" class="w-full" id="resBoostAI">🚀 AI Tutor से समझें</button>
+      <button type="button" class="w-full" id="resBoostAI">🚀 Learn with AI Tutor</button>
     </div>` : ""}
     <div class="row mt-md mb-12">
-      <button class="light" id="resBack">← टेस्ट सूची</button>
-      ${!resultHidden && !error ? `<button class="gold" id="resAll">📖 सभी उत्तर देखें</button>` : ""}
-      ${!resultHidden ? `<button type="button" class="wa-btn" id="resWaShare" ${isProvisional ? "disabled title=\"परिणाम फ़ाइनल होने के बाद शेयर करें\"" : ""}>📲 WhatsApp${isProvisional ? " (लंबित)" : ""}</button>` : ""}
-      ${canRestart ? `<button class="gold" id="resRestart">🔁 फिर से दें${test.max_attempts ? ` (${submittedCount}/${test.max_attempts})` : ""}</button>` : ""}
+      <button class="light" id="resBack">← Test List</button>
+      ${!resultHidden && !error ? `<button class="gold" id="resAll">📖 View All Answers</button>` : ""}
+      ${!resultHidden ? `<button type="button" class="wa-btn" id="resWaShare" ${isProvisional ? "disabled title=\"Share after the result is final\"" : ""}>📲 WhatsApp${isProvisional ? " (Pending)" : ""}</button>` : ""}
+      ${canRestart ? `<button class="gold" id="resRestart">🔁 Retake${test.max_attempts ? ` (${submittedCount}/${test.max_attempts})` : ""}</button>` : ""}
     </div>
+    ${isProvisional ? `<p class="muted" style="margin:-4px 0 12px">📲 WhatsApp report जाँच पूरी होने के बाद ही भेज पाएंगे — ताकि अधूरा score घर न जाए।</p>` : ""}
     ${resultHidden ? "" : (() => { const subs = myTestAttempts.filter(a => a.status !== "in_progress"); if (subs.length < 2) return ""; const bestA = subs.reduce((b, a) => (+a.percent || 0) > (+b.percent || 0) ? a : b); const firstA = subs[subs.length - 1]; return `<div class="card"><h3 class="mt-0">📊 पहला प्रयास (असली तैयारी): ${firstA.score}/${firstA.max_score} (${Math.round(+firstA.percent || 0)}%)</h3><p class="muted mt-0 mb-8">🏆 Practice best: ${bestA.score}/${bestA.max_score} (${Math.round(+bestA.percent || 0)}%) — retake में उत्तर याद रहने से score बढ़ सकता है, इसलिए तैयारी का असली माप पहला प्रयास है।</p>${subs.map((a, i) => `<div class="drow"><span class="dl">${a.id === attemptId ? "यह attempt" + (isProvisional ? " ⏳ provisional" : "") : "Attempt " + (subs.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span class="dv">${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)${a.id === attemptId ? "" : ` <button type="button" class="light small" data-hist="${a.id}">Result</button>`}</span></div>`).join("")}</div>`; })()}
     ${resultHidden ? "" : error ? `<div class="card"><p>${/not released|still running/i.test(error.message || "") ? "\u0928\u0924\u0940\u091c\u093e \u0905\u092d\u0940 \u091c\u093e\u0930\u0940 \u0928\u0939\u0940\u0902 \u0939\u0941\u0906 \u2014 \u0925\u094b\u0921\u093c\u0940 \u0926\u0947\u0930 \u092c\u093e\u0926 \u0926\u0947\u0916\u0947\u0902\u0964" : "A detailed review is not available right now."} <span class="muted txt-xs">(${esc(error.message)})</span></p></div>`
     : `<div id="revBox"></div>`}
@@ -5528,7 +5622,7 @@ sb.auth.onAuthStateChange((event) => {
       <label>नया पासवर्ड</label><input type="password" id="rec1" autocomplete="new-password" placeholder="कम से कम 6 अक्षर">
       <label>नया पासवर्ड फिर से</label><input type="password" id="rec2" autocomplete="new-password" placeholder="दोबारा लिखें">
       <div class="error" id="recErr"></div>
-      <button class="gold w-full" id="recGo">पासवर्ड सेव करें</button></div>`;
+      <button class="gold w-full" id="recGo">Save Password</button></div>`;
     document.getElementById("recGo").onclick = async () => {
       const err = document.getElementById("recErr"); err.textContent = "";
       const p1 = document.getElementById("rec1").value, p2 = document.getElementById("rec2").value;
@@ -5666,7 +5760,7 @@ async function renderLive(force) {
       <h3 class="m-0">📺 ${esc(r.title)}</h3>
       <div class="s muted mt-4">${esc(clsName(r.class_id))} • 🕐 ${fmt(r.starts_at)}</div>
       <div class="row mt-10">
-        ${safeLink(r.meet_link) ? `<button data-lcjoin="${esc(safeLink(r.meet_link))}">▶ Join</button>` : `<span class="pill gold">Join link जल्द आएगा</span>`}
+        ${safeLink(r.meet_link) ? `<button data-lcjoin="${esc(safeLink(r.meet_link))}">▶ Join</button>` : `<span class="pill gold">Join Link Coming Soon</span>`}
         ${isStaff() ? `<button class="light small" data-lcedit="${r.id}">✏️ Edit</button><button class="danger small" data-lcdel="${r.id}">Delete</button>` : ""}
       </div>
     </div>`;
@@ -6008,6 +6102,28 @@ async function photoToBase64(file, maxDim = 1024) {
 /* AI answer formatter moved to js/ai-format.js (Stage 2 modularisation). */
 
 async function renderTutor() {
+  // v119/v120: test chalte hue AI Tutor band — jawab puchhkar cheating rokna.
+  // Sirf run-screen flag kaafi nahi: browser Back se test list/home par
+  // jaakar bhi tutor khul jata tha jabki attempt incomplete tha. Server
+  // (ask-tutor) wala hi niyam yahan bhi: pichhle 24 ghante me shuru hua
+  // in_progress attempt ho to tutor na khule; 24h se purana saved attempt
+  // padhai na roke.
+  if (!isStaff()) {
+    let testLive = !!window.__taRunActive;
+    if (!testLive) {
+      try {
+        const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+        const { data: liveAtt } = await sb.from("test_attempts").select("id")
+          .eq("student_id", me.id).eq("status", "in_progress")
+          .gte("started_at", since).limit(1);
+        testLive = !!(liveAtt && liveAtt.length);
+      } catch (_) { /* query fail ho to server 403 rokega hi */ }
+    }
+    if (testLive) {
+      toast("🔒 Test ke dauran AI Tutor band hai — pehle test submit karo", 5000);
+      tab = "tests"; renderShell(); return;
+    }
+  }
   if (!isStaff() && !tutorWeakLoaded) {
     tutorWeakLoaded = true;
     try {
@@ -6024,10 +6140,10 @@ async function renderTutor() {
     } catch (_) { tutorWeak = []; }
   }
   const chips = [
-    { ic: "🔦", t: "प्रकाश का अपवर्तन", q: "प्रकाश का अपवर्तन (Refraction of light) आसान हिंदी में समझाओ" },
-    { ic: "🌿", t: "प्रकाश संश्लेषण", q: "प्रकाश संश्लेषण (Photosynthesis) क्या है? समीकरण सहित समझाओ" },
-    { ic: "📐", t: "त्रिभुज के कोण 180°", q: "त्रिभुज के तीनों कोणों का योग 180° क्यों होता है?" },
-    { ic: "🧮", t: "समीकरण हल करें", q: "x + 5 = 12 को स्टेप-बाय-स्टेप कैसे हल करें?" },
+    { ic: "🔦", t: "Refraction of Light", q: "प्रकाश का अपवर्तन (Refraction of light) आसान हिंदी में समझाओ" },
+    { ic: "🌿", t: "Photosynthesis", q: "प्रकाश संश्लेषण (Photosynthesis) क्या है? समीकरण सहित समझाओ" },
+    { ic: "📐", t: "Triangle Angles 180°", q: "त्रिभुज के तीनों कोणों का योग 180° क्यों होता है?" },
+    { ic: "🧮", t: "Solve an Equation", q: "x + 5 = 12 को स्टेप-बाय-स्टेप कैसे हल करें?" },
   ];
   const bubble = (m, i) => m.role === "me"
     ? `<div class="chatrow me"><div class="bubble me">${m.img ? `<img src="${m.img}" alt="Question photo" class="tut-msg-img" loading="lazy" decoding="async">` : ""}<div class="tut-me-txt">${esc(m.text)}</div></div></div>`
@@ -6042,7 +6158,7 @@ async function renderTutor() {
           <div class="tut-title">AI Tutor</div>
           <div class="tut-sub">लिखें, बोलें 🎤 या फ़ोटो 📷 भेजें</div>
         </div>
-        ${tutorChat.length ? `<button type="button" class="light small" id="tutorClear">🧹 Clear</button>` : `<span class="pill grey" title="AI जवाब किताब/सर से मिलाएँ">⚠️ किताब से मिलाएँ</span>`}
+        ${tutorChat.length ? `<button type="button" class="light small" id="tutorClear">🧹 Clear</button>` : `<span class="pill grey" title="Verify AI answers with your book or Sir">⚠️ Verify with Book</span>`}
       </div>
       <div class="seg-tabs tut-modes">
         <button type="button" class="${tutorMode === "normal" ? "on" : ""}" data-tmode="normal">🎓 Normal</button>
@@ -6154,9 +6270,9 @@ async function renderDoubts(force) {
     (profs || []).forEach(p => nameMap[p.id] = p.full_name);
   }
   const statusPill = (d) => d.status === "answered"
-    ? `<span class="pill green">✅ Sir का जवाब मिल गया</span>`
+    ? `<span class="pill green">✅ Answered by Sir</span>`
     : d.status === "closed" ? `<span class="pill">Closed</span>`
-    : d.ai_answer ? `<span class="pill blue">🤖 AI जवाब मिला — Sir का जवाब बाकी</span>`
+    : d.ai_answer ? `<span class="pill blue">🤖 AI Answered — Sir's Reply Pending</span>`
     : `<span class="pill gold">⏳ Awaiting Reply</span>`;
   const doubtCard = (d, staffView) => `
     <div class="card">
@@ -6590,7 +6706,7 @@ async function renderHomework(force) {
       const oldSub = mySub(a.id);
       // v99: khaali text se resubmit par purana jawab chup-chaap na mite
       if (!bodyTxt && oldSub?.body) {
-        if (!(await taConfirm("Aapne jawab khaali chhoda hai. Purana likha jawab waisa hi rakhein?\n\nCancel dabane par kuch jama nahi hoga।", { okText: "हाँ, पुराना जवाब रखें" }))) return;
+        if (!(await taConfirm("Aapne jawab khaali chhoda hai. Purana likha jawab waisa hi rakhein?\n\nCancel dabane par kuch jama nahi hoga।", { okText: "Yes, Keep Old Answer" }))) return;
         bodyTxt = oldSub.body;
       }
       const fCheck = document.getElementById("sub_file").files[0];
@@ -6645,15 +6761,15 @@ async function renderAttendance() {
     const attKey = attClassId + "|" + attDate + "|" + attSlot;
     if (attMarksKey !== attKey) { attMarks = {}; attSaved = {}; attMarksKey = attKey; }
     const myGen = ++attGen;
-    // v93: class roster (enrollments+names) cache — date/slot badalne
-    // par sirf attendance query chalti hai, pehle 2 round-trip the.
-    const rosterP = taCached("roster:" + attClassId, 300000, async () => {
+    // v121: roster bhi hamesha fresh — naya student turant dikhe,
+    // attendance/fees data kabhi cache nahi (niyam).
+    const rosterP = (async () => {
       const { data: enr, error: enrErr } = await sb.from("enrollments").select("user_id").eq("class_id", attClassId);
       if (enrErr) return { error: enrErr, data: [] };
       const ids = (enr || []).map(e => e.user_id);
       if (!ids.length) return { data: [] };
       return sb.from("profiles").select("id,full_name").in("id", ids);
-    });
+    })();
     const attRes = await Promise.all([
       rosterP,
       sb.from("attendance").select("student_id,status,session_slot").eq("class_id", attClassId).eq("on_date", attDate).eq("session_slot", attSlot),
@@ -6666,7 +6782,7 @@ async function renderAttendance() {
     (existing || []).forEach(r => { attSaved[r.student_id] = r.status; if (!(r.student_id in attMarks)) attMarks[r.student_id] = r.status; });
     const attDirty = () => Object.keys(attMarks).some(sid => attMarks[sid] !== attSaved[sid]);
     const attSwitch = async (apply) => {
-      if (attDirty() && !(await taConfirm("Kuch attendance save nahi hui hai. Bina save kiye badlein? Wo marks kho jayenge.", { okText: "हाँ, बिना save बदलें" }))) { renderAttendance(); return; }
+      if (attDirty() && !(await taConfirm("Kuch attendance save nahi hui hai. Bina save kiye badlein? Wo marks kho jayenge.", { okText: "Yes, Change Without Saving" }))) { renderAttendance(); return; }
       apply(); attMarks = {}; attSaved = {}; renderAttendance();
     };
     const allStuds = (studs || []).slice().sort((a, b) => String(a.full_name || "").localeCompare(String(b.full_name || "")));
@@ -6761,7 +6877,7 @@ async function renderAttendance() {
       const rows = Object.entries(attMarks).map(([sid, st]) => ({ student_id: sid, class_id: attClassId, on_date: attDate, session_slot: attSlot, status: st, marked_by: me.id }));
       if (!rows.length) return toast("पहले उपस्थिति मार्क करें");
       const unmarked = allStuds.filter(s => !(s.id in attMarks)).length;
-      if (unmarked && !(await taConfirm(`${unmarked} छात्र अभी unmarked हैं। फिर भी save करें? Unmarked छात्रों की कोई attendance दर्ज नहीं होगी।`, { okText: "हाँ, save करें" }))) return;
+      if (unmarked && !(await taConfirm(`${unmarked} छात्र अभी unmarked हैं। फिर भी save करें? Unmarked छात्रों की कोई attendance दर्ज नहीं होगी।`, { okText: "Yes, Save" }))) return;
       const { data: savedRows, error } = await withBusy(ev.currentTarget, () => sb.from("attendance").upsert(rows, { onConflict: "student_id,class_id,on_date,session_slot" }).select("student_id")) || {};
       if (error) return toast("Error: " + friendlyErr(error));
       if (!savedRows || savedRows.length !== rows.length) return toast("⚠️ Attendance poori save nahi hui — dobara Save dabayein", 5500);
@@ -7019,10 +7135,10 @@ async function renderStudio() {
     ${studioPending ? `<div class="card card-warn"><b>⚠️ एक बना हुआ मटेरियल सेव नहीं हो पाया था:</b> ${esc(studioPending.video_title || "YouTube Video")}<div class="row mt-10"><button class="gold small" id="vs_retry_save">Retry Save</button><button class="light small" id="vs_drop_pending">Discard</button></div></div>` : ""}
     <div class="card"><h3>🎬 Video Studio</h3>
       <div class="pill-strip">
-        <span class="pill blue">📄 नोट्स</span>
-        <span class="pill green">📝 MCQ + AI जाँच</span>
-        <span class="pill gold">🃏 फ़्लैशकार्ड</span>
-        ${isStaff() ? "" : `<span class="pill grey">🔒 निजी लाइब्रेरी • 5/दिन</span>`}
+        <span class="pill blue">📄 Notes</span>
+        <span class="pill green">📝 MCQ + AI Check</span>
+        <span class="pill gold">🃏 Flashcards</span>
+        ${isStaff() ? "" : `<span class="pill grey">🔒 Private Library • 5/day</span>`}
       </div>
       <label>YouTube Video Link</label><input id="vs_url" placeholder="https://www.youtube.com/watch?v=…">
       <label>Class</label><select id="vs_class">${myClasses.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
