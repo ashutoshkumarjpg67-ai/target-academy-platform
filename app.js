@@ -732,7 +732,7 @@ async function renderHome() {
     const mySubIds = new Set((subs || []).map(s => s.assignment_id));
     const hwPending = (assigns || []).filter(a => enrolledIds.includes(a.class_id) && !mySubIds.has(a.id)).length;
     const recent = (attempts || []).slice(0, 3);
-    const pillFor = (p) => p >= 75 ? `<span class="pill green">Excellent</span>` : p >= 50 ? `<span class="pill green">Good</span>` : p >= 33 ? `<span class="pill gold">Fair</span>` : `<span class="pill red">Keep Practising</span>`;
+    const pillFor = (p) => p >= 75 ? `<span class="pill green">Excellent</span>` : p >= 50 ? `<span class="pill green">Good</span>` : p >= 40 ? `<span class="pill gold">Fair</span>` : `<span class="pill red">Keep Practising</span>`;
 
     const mySubjList = (subjects || []).filter(s => enrolledIds.includes(s.class_id));
     $app.innerHTML = `
@@ -3064,7 +3064,7 @@ async function renderTests(force, filterOnly = false) {
         </div>
         <div class="row">
           <div><label>Negative Marking</label><input id="t_neg" type="number" value="0" min="0" step="0.25"></div>
-          <div><label>Pass %</label><input id="t_pass" type="number" value="33" min="0" max="100"></div>
+          <div><label>Pass %</label><input id="t_pass" type="number" value="40" min="0" max="100"></div>
           <div><label>Attempts (0 = Unlimited)</label><input id="t_max" type="number" value="0" min="0"></div>
         </div>
         <div class="row">
@@ -3166,7 +3166,7 @@ async function renderTests(force, filterOnly = false) {
       const durV = document.getElementById("t_dur").value.trim(), maxV = document.getElementById("t_max").value.trim();
       const negV = document.getElementById("t_neg").value.trim(), passV = document.getElementById("t_pass").value.trim();
       const durN = durV === "" ? 0 : Number(durV), maxN = maxV === "" ? 0 : Number(maxV);
-      const negN = negV === "" ? 0 : Number(negV), passN = passV === "" ? 33 : Number(passV);
+      const negN = negV === "" ? 0 : Number(negV), passN = passV === "" ? 40 : Number(passV);
       if (!Number.isInteger(durN) || durN < 0 || durN > 10080) { err.textContent = "समय पूरा number रखें (0 = Unlimited)"; return; }
       if (!Number.isInteger(maxN) || maxN < 0) { err.textContent = "Attempts पूरा number रखें (0 = Unlimited)"; return; }
       if (!Number.isFinite(negN) || negN < 0) { err.textContent = "Negative marking 0 या ज़्यादा रखें"; return; }
@@ -3293,7 +3293,7 @@ async function renderTests(force, filterOnly = false) {
         <input id="teTitle-${t.id}" value="${esc(t.title)}">
         <div class="row mt-xs">
           <div><label>समय (मिनट, 0 = Unlimited)${isPub ? " 🔒" : ""}</label><input id="teDur-${t.id}" type="number" min="0" max="10080" value="${isPub ? 0 : curDur}" ${isPub ? "disabled" : ""}></div>
-          <div><label>Pass %</label><input id="tePass-${t.id}" type="number" min="0" max="100" value="${t.passing_percent ?? 33}"></div>
+          <div><label>Pass %</label><input id="tePass-${t.id}" type="number" min="0" max="100" value="${t.passing_percent ?? 40}"></div>
         </div>
         <div class="row mt-xs">
           <div><label>Negative Marking</label><input id="teNeg-${t.id}" type="number" min="0" step="0.25" value="${t.negative_marking ?? 0}"></div>
@@ -3336,7 +3336,7 @@ async function renderTests(force, filterOnly = false) {
         const stV = document.getElementById("teStart-" + t.id).value;
         const enV = document.getElementById("teEnd-" + t.id).value;
         const durN = isPub ? 0 : (durV === "" ? 0 : Number(durV));
-        const passN = passV === "" ? 33 : Number(passV);
+        const passN = passV === "" ? 40 : Number(passV);
         const negN = negV === "" ? 0 : Number(negV);
         const maxN = isPub ? 0 : (maxV === "" ? 0 : Number(maxV));
         if (!title) { if (errEl) errEl.textContent = "Test का नाम खाली नहीं हो सकता"; return; }
@@ -4719,13 +4719,15 @@ async function showResult(attemptId, test) {
         <div class="trophy-c ${isProvisional ? "" : attempt?.passed ? "" : "fail"}">${isProvisional ? "⏳" : attempt?.passed ? "🏆" : "💪"}</div>
         <div style="flex:1; min-width:170px">
           <h3 class="mt-0 mb-4">${isProvisional ? "⏳ Result अभी final नहीं है" : attempt?.passed ? "आप सफल रहे! 🎉" : "इस बार सफल नहीं हुए"}</h3>
-          <div style="font-size:27px; font-weight:900; color:var(--navy)">${attempt?.score} / ${attempt?.max_score} <span style="font-size:14px; color:var(--muted)">नंबर${isProvisional ? " (provisional)" : ""}</span></div>
+          ${isProvisional
+            ? `<div style="font-size:24px; font-weight:900; color:var(--navy)">⏳ जाँच बाक़ी है</div><div class="muted" style="font-size:14px">अभी तक के नंबर: ${attempt?.score} / ${attempt?.max_score} — लिखित उत्तरों की जाँच के बाद final होगा, ये zero नहीं है</div>`
+            : `<div style="font-size:27px; font-weight:900; color:var(--navy)">${attempt?.score} / ${attempt?.max_score} <span style="font-size:14px; color:var(--muted)">नंबर</span></div>`}
           <p class="muted" style="margin:2px 0 0">${isProvisional ? `शिक्षक ${pendCount} लिखित उत्तर जाँचेंगे — उसके बाद score, percent और Pass/Fail final होगा।` : attempt?.passed ? "बहुत बढ़िया! ऐसे ही मेहनत जारी रखें।" : "कोई बात नहीं — सभी उत्तर देखकर सीखें और फिर प्रयास करें।"}</p>
         </div>
         <div class="ring">
           <svg width="104" height="104"><circle cx="52" cy="52" r="44" stroke="var(--line)" stroke-width="10" fill="none"/>
           <circle class="ring-arc" cx="52" cy="52" r="44" stroke="${isProvisional ? "#d9a400" : attempt?.passed ? "#0e9f6e" : "#d64541"}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C - (C * pct) / 100}" style="--ring-c:${C}; --ring-off:${C - (C * pct) / 100}"/></svg>
-          <div class="ring-c">${pct}%<br><span style="font-size:11px; color:var(--muted)">${isProvisional ? "PENDING ⏳" : attempt?.passed ? "PASS ✅" : "FAIL ❌"}</span></div>
+          <div class="ring-c">${isProvisional ? "⏳" : pct + "%"}<br><span style="font-size:11px; color:var(--muted)">${isProvisional ? "जाँच बाक़ी" : attempt?.passed ? "PASS ✅" : "FAIL ❌"}</span></div>
         </div>
       </div>
     </div>`}
@@ -4756,6 +4758,7 @@ async function showResult(attemptId, test) {
       ${!resultHidden ? `<button type="button" class="wa-btn" id="resWaShare" ${isProvisional ? "disabled title=\"परिणाम फ़ाइनल होने के बाद शेयर करें\"" : ""}>📲 WhatsApp${isProvisional ? " (लंबित)" : ""}</button>` : ""}
       ${canRestart ? `<button class="gold" id="resRestart">🔁 फिर से दें${test.max_attempts ? ` (${submittedCount}/${test.max_attempts})` : ""}</button>` : ""}
     </div>
+    ${isProvisional ? `<p class="muted" style="margin:-4px 0 12px">📲 WhatsApp report जाँच पूरी होने के बाद ही भेज पाएंगे — ताकि अधूरा score घर न जाए।</p>` : ""}
     ${resultHidden ? "" : (() => { const subs = myTestAttempts.filter(a => a.status !== "in_progress"); if (subs.length < 2) return ""; const bestA = subs.reduce((b, a) => (+a.percent || 0) > (+b.percent || 0) ? a : b); const firstA = subs[subs.length - 1]; return `<div class="card"><h3 class="mt-0">📊 पहला प्रयास (असली तैयारी): ${firstA.score}/${firstA.max_score} (${Math.round(+firstA.percent || 0)}%)</h3><p class="muted mt-0 mb-8">🏆 Practice best: ${bestA.score}/${bestA.max_score} (${Math.round(+bestA.percent || 0)}%) — retake में उत्तर याद रहने से score बढ़ सकता है, इसलिए तैयारी का असली माप पहला प्रयास है।</p>${subs.map((a, i) => `<div class="drow"><span class="dl">${a.id === attemptId ? "यह attempt" + (isProvisional ? " ⏳ provisional" : "") : "Attempt " + (subs.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span class="dv">${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)${a.id === attemptId ? "" : ` <button type="button" class="light small" data-hist="${a.id}">Result</button>`}</span></div>`).join("")}</div>`; })()}
     ${resultHidden ? "" : error ? `<div class="card"><p>${/not released|still running/i.test(error.message || "") ? "\u0928\u0924\u0940\u091c\u093e \u0905\u092d\u0940 \u091c\u093e\u0930\u0940 \u0928\u0939\u0940\u0902 \u0939\u0941\u0906 \u2014 \u0925\u094b\u0921\u093c\u0940 \u0926\u0947\u0930 \u092c\u093e\u0926 \u0926\u0947\u0916\u0947\u0902\u0964" : "A detailed review is not available right now."} <span class="muted txt-xs">(${esc(error.message)})</span></p></div>`
     : `<div id="revBox"></div>`}
@@ -5498,6 +5501,11 @@ async function photoToBase64(file, maxDim = 1024) {
 /* AI answer formatter moved to js/ai-format.js (Stage 2 modularisation). */
 
 async function renderTutor() {
+  // v119: test chalte hue AI Tutor band — jawab puchhkar cheating rokna
+  if (!isStaff() && window.__taRunActive) {
+    toast("🔒 Test ke dauran AI Tutor band hai — pehle test submit karo", 5000);
+    tab = "tests"; renderShell(); return;
+  }
   if (!isStaff() && !tutorWeakLoaded) {
     tutorWeakLoaded = true;
     try {
