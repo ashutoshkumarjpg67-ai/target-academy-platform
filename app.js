@@ -289,7 +289,7 @@ async function refreshBell() {
 /* ---------------- Phone push (Web Push, v20) ---------------- */
 if ("serviceWorker" in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.register("sw.js").then((reg) => { try { reg.update(); } catch (e) {} }).catch(() => {}); // v118: naya SW turant check (reload niyam wahi)
   // v90 (M13): naya version aaye to batao; test ke beech reload kabhi nahi.
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (!hadController || window.__taReloaded) return;
