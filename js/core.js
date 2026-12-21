@@ -93,3 +93,35 @@ export function answerSnapKey(answer, markedForReview) {
   return JSON.stringify([answer ?? null, !!markedForReview]);
 }
 
+/* IST month period label (e.g. "Dec 2026") with optional month offset — avoids UTC/local midnight drift. */
+export function istMonthPeriod(nowMs = Date.now(), offsetMonths = 0) {
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const ist = new Date(nowMs + 5.5 * 3600 * 1000);
+  const d = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() + offsetMonths, 1));
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+}
+
+/* Safe positive currency amount rounded to 2 decimal places (returns null when invalid). */
+export function roundCurrency(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.round(n * 100) / 100;
+}
+
+/* Clean payment ledger note combining mode (Cash/UPI/Bank/Cheque) and optional remark. */
+export function formatPayNote(mode, remark = "") {
+  const m = String(mode || "Cash").trim() || "Cash";
+  const r = String(remark || "").trim().slice(0, 120);
+  return r ? `${m} • ${r}` : m;
+}
+
+/* Deterministic fee status matching Postgres guard_fee_balance() trigger. */
+export function computeFeeStatus(amount, paidAmount) {
+  const a = Number(amount) || 0;
+  const p = Math.max(0, Number(paidAmount) || 0);
+  if (a > 0 && p >= a) return "paid";
+  if (p > 0) return "partial";
+  return "unpaid";
+}
+
+
