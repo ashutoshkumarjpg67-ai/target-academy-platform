@@ -3866,6 +3866,9 @@ async function startTest(test, myAttempts) {
       return durEnd || schedEnd;
     })(),
     timer: null,
+    // v117: sirf active samay — Save & Exit ke baad ka ruka samay nahi ginega
+    activeBase: (() => { try { return Math.max(0, parseInt(localStorage.getItem("ta_active_" + attempt.id) || "0", 10) || 0); } catch (e) { return 0; } })(),
+    activeSince: Date.now(),
   };
   // v87: phone me save (offline) jawab restore karo — local copy server se nayi hai
   const localQ = taQueueLoad(attempt.id);
@@ -3879,11 +3882,13 @@ async function startTest(test, myAttempts) {
   // v96: resume wahi question jahan chhoda tha (localStorage), warna pehla
   // bina-jawab wala question.
   try {
-    const lastIdx = parseInt(localStorage.getItem("ta_lastq_" + attempt.id) || "", 10);
-    if (Number.isInteger(lastIdx) && lastIdx >= 0 && lastIdx < run.qs.length) run.idx = lastIdx;
+    // v117: Continue par agla bina-jawab wala question khule (aakhri
+    // answered nahi); sab answered hon to jahan chhoda tha wahi.
+    const firstOpen = run.qs.findIndex(x => { const a = run.answers.get(x.question_id); return !(a && a[0] != null && String(a[0]).trim() !== ""); });
+    if (firstOpen >= 0) run.idx = firstOpen;
     else {
-      const firstOpen = run.qs.findIndex(x => { const a = run.answers.get(x.question_id); return !(a && a[0] != null && String(a[0]).trim() !== ""); });
-      if (firstOpen > 0) run.idx = firstOpen;
+      const lastIdx = parseInt(localStorage.getItem("ta_lastq_" + attempt.id) || "", 10);
+      if (Number.isInteger(lastIdx) && lastIdx >= 0 && lastIdx < run.qs.length) run.idx = lastIdx;
     }
   } catch (e) {}
   testsDataCache = null; // attempt haal badal gaya
@@ -3920,15 +3925,23 @@ async function startTest(test, myAttempts) {
   }
   } finally { startingTest = false; }
 }
+function activeSeconds() {
+  if (!run) return 0;
+  return Math.max(0, (run.activeBase || 0) + Math.floor((Date.now() - (run.activeSince || Date.now())) / 1000));
+}
+function persistActive() {
+  if (!run) return;
+  try { localStorage.setItem("ta_active_" + run.attempt.id, String(activeSeconds())); } catch (e) {}
+}
 function tickTimer() {
   if (!run) return;
   // Unlimited time: duration 0 (or null) means no deadline at all — never
   // auto-submit, so resuming an old attempt can no longer score 0 instantly.
   if (!run.endsAt) {
     const el = document.getElementById("tTimer");
+    const s = activeSeconds();
+    try { localStorage.setItem("ta_active_" + run.attempt.id, String(s)); } catch (e) {}
     if (el) {
-      const started = run.attempt && run.attempt.started_at ? new Date(run.attempt.started_at).getTime() : Date.now();
-      const s = Math.max(0, Math.floor((Date.now() - started) / 1000));
       el.textContent = `⏱ ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")} • Unlimited`;
     }
     return;
@@ -4083,10 +4096,10 @@ function qAnswered(q) {
 }
 function palGridHTML() {
   const visited = run.visited || new Set();
-  const skipped = run.qs.filter(q => !qAnswered(q) && visited.has(q.question_id)).length;
+  const skipped = run.qs.filter((q, i) => !qAnswered(q) && visited.has(q.question_id) && i !== run.idx).length; // v117: current question skipped nahi
   const untouched = run.qs.length - run.qs.filter(qAnswered).length - skipped;
   return `<div class="pal-grid">${run.qs.map((q, i) => {
-    const cls = ["pal-btn", qAnswered(q) ? "ans" : visited.has(q.question_id) ? "skp" : "", run.review.has(q.question_id) ? "mk" : "", i === run.idx ? "cur" : ""].join(" ");
+    const cls = ["pal-btn", qAnswered(q) ? "ans" : (visited.has(q.question_id) && i !== run.idx) ? "skp" : "", run.review.has(q.question_id) ? "mk" : "", i === run.idx ? "cur" : ""].join(" ");
     return `<button class="${cls}" data-pal="${i}">${i + 1}${run.review.has(q.question_id) ? `<span class="pal-dot"></span>` : ""}</button>`;
   }).join("")}</div>
   <div class="pal-legend">
@@ -4198,7 +4211,7 @@ function qBlockHTML(q, n) {
       body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${curArr.includes(String(o.key)) ? "sel" : ""}" data-optq="${q.question_id}" data-opt="${esc(o.key)}"${dis}><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>`;
     }
     const hint = q.qtype === "mcq_multi" ? `<p class="muted" style="margin:4px 0">Select all correct answers</p>` : "";
-    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)} <span class="qmarks">[${q.marks}]</span></div>${imgHTML}${hint}${body}</div>`;
+    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)}</div>${imgHTML}${hint}${body}</div>`;
   }
   if (q.qtype === "fill_blank") {
     const parts = String(q.question_text).split(/_____+/);
@@ -4207,9 +4220,9 @@ function qBlockHTML(q, n) {
     // Old questions without _____ still get an answer box at the end.
     const sentence = parts.length > 1 ? parts.map(p => esc(p)).join(blankIn) : `${esc(q.question_text)} ${blankIn}`;
     const chkBtn = (run.test.instant_feedback && !fb) ? `<div class="mt-sm"><button type="button" class="light small" data-fillchk="${q.question_id}">✓ उत्तर जाँचें</button></div>` : "";
-    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${sentence} <span class="qmarks">[${q.marks}]</span></div>${imgHTML}${chkBtn}${fb ? explHTML(fb, { showRightText: true }) : ""}</div>`;
+    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${sentence}</div>${imgHTML}${chkBtn}${fb ? explHTML(fb, { showRightText: true }) : ""}</div>`;
   }
-  return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)} <span class="qmarks">[${q.marks}]</span></div>${imgHTML}
+  return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)}</div>${imgHTML}
     <textarea data-textq="${q.question_id}" placeholder="Write your answer here">${esc(cur ?? "")}</textarea>
     <p class="muted mt-4">The teacher will check this answer.</p></div>`;
 }
@@ -4543,7 +4556,7 @@ async function finishTest(auto) {
     let data = null, error = null;
     for (let i = 0; i < 3; i++) {
       if (i > 0) await sleep(800 * i);
-      const res = await sb.rpc("submit_attempt", { p_attempt_id: attempt.id }).abortSignal(taTimeout(30000));
+      persistActive(); const res = await sb.rpc("submit_attempt", { p_attempt_id: attempt.id, p_active_seconds: activeSeconds() }).abortSignal(taTimeout(30000));
       data = res.data; error = res.error;
       if (!error) break;
       const chk = await sb.from("test_attempts").select("id,status").eq("id", attempt.id).single();
@@ -4563,7 +4576,7 @@ async function finishTest(auto) {
     }
     const attemptId = data.id;
     $tabbar.classList.remove("hidden");
-    try { localStorage.removeItem("ta_lastq_" + attempt.id); } catch (e) {}
+    try { localStorage.removeItem("ta_lastq_" + attempt.id); localStorage.removeItem("ta_active_" + attempt.id); } catch (e) {}
     testsDataCache = null;
     taQueueClear(attempt.id);
     run = null; window.__taRunActive = false;
@@ -4582,7 +4595,7 @@ function reviewRowHTML(r) {
   const mineArr = (Array.isArray(r.my_answer) ? r.my_answer : []).filter(v => v !== null && v !== undefined && String(v).trim() !== "").map(String);
   const rightArr = (Array.isArray(r.correct_answer) ? r.correct_answer : []).map(String);
   const mine = mineArr[0] ?? null, right = rightArr[0] ?? null;
-  const opts = sortOptions(r.options); // v106/v115: shared A,B,C,D ordering from js/core.js
+  const opts = Array.isArray(r.options) ? r.options : []; // v117: test wala shuffle kram hi review me (sortOptions kram tod deta tha)
   const partial = reviewIsPartial(r);
   return `<div style="padding:14px 0; border-bottom:1px solid var(--line)">
     <div class="fw-700">Q${r._i + 1}. ${esc(r.question_text)}</div>
@@ -4590,7 +4603,7 @@ function reviewRowHTML(r) {
     <div class="mt-xs">
       ${!mineArr.length ? `<span class="pill">Not Attempted</span>` : r.is_correct === null ? `<span class="pill gold">Teacher Will Check</span>` : r.is_correct ? `<span class="pill green">✅ Correct • +${r.marks_awarded} marks</span>` : partial ? `<span class="pill gold">🟡 Partial • +${r.marks_awarded}${r.q_marks ? `/${r.q_marks}` : ""} marks</span>` : `<span class="pill red">❌ Wrong • ${r.marks_awarded} marks</span>`}
     </div>
-    ${opts.length ? opts.map(o => `<div class="option ${rightArr.includes(String(o.key)) ? "right" : mineArr.includes(String(o.key)) ? "wrong" : ""}" style="cursor:default"><span class="k">${esc(o.key)}</span>${esc(o.text)}</div>`).join("")
+    ${opts.length ? opts.map((o, oi) => `<div class="option ${rightArr.includes(String(o.key)) ? "right" : mineArr.includes(String(o.key)) ? "wrong" : ""}" style="cursor:default"><span class="k">${esc(o.key === "true" ? "✓" : o.key === "false" ? "✗" : ("ABCDEFGH"[oi] || o.key))}</span>${esc(o.text)}</div>`).join("")
       : `<div class="s mt-xs">Your answer: <b>${mine === null ? "— (not given)" : esc(mineArr.join(", "))}</b><br>Correct answer: <b>${esc(rightArr.join(", ") || "—")}</b></div>`}
     ${r.explanation ? `<div class="expl-box">💡 <b>Explanation:</b> ${esc(r.explanation)}</div>` : ""}
   </div>`;
