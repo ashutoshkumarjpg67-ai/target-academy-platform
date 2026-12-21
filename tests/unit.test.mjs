@@ -19,6 +19,10 @@ import {
   emptyStateHTML,
   publishTestPayload,
   answerSnapKey,
+  istMonthPeriod,
+  roundCurrency,
+  formatPayNote,
+  computeFeeStatus,
 } from "../js/core.js";
 import { aiHTML, aiMath } from "../js/ai-format.js";
 import { subscribeRealtime, unsubscribeRealtime } from "../js/enhancements.js";
@@ -152,4 +156,26 @@ test("answerSnapKey detects option switches, review toggles, and answer clears",
   assert.equal(cleared, clearedNull);
   assert.equal(optA, answerSnapKey(["A"], false));
 });
+
+test("Fee Hub helpers (istMonthPeriod, roundCurrency, formatPayNote, computeFeeStatus) handle IST midnight, rounding, and statuses", () => {
+  // Dec 31 2026 20:00 UTC is Jan 1 2027 01:30 IST
+  assert.equal(istMonthPeriod(Date.UTC(2026, 11, 31, 20, 0, 0)), "Jan 2027");
+  assert.equal(istMonthPeriod(Date.UTC(2026, 11, 31, 20, 0, 0), 1), "Feb 2027");
+  assert.equal(istMonthPeriod(Date.UTC(2026, 11, 15, 10, 0, 0)), "Dec 2026");
+
+  assert.equal(roundCurrency("800"), 800);
+  assert.equal(roundCurrency("500.456"), 500.46);
+  assert.equal(roundCurrency(0), null);
+  assert.equal(roundCurrency(-10), null);
+  assert.equal(roundCurrency("abc"), null);
+
+  assert.equal(formatPayNote("UPI", "Ref 4821"), "UPI • Ref 4821");
+  assert.equal(formatPayNote("Cash", "   "), "Cash");
+  assert.equal(formatPayNote("", ""), "Cash");
+
+  assert.equal(computeFeeStatus(800, 0), "unpaid");
+  assert.equal(computeFeeStatus(800, 300), "partial");
+  assert.equal(computeFeeStatus(800, 800), "paid");
+});
+
 
