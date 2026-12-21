@@ -17,6 +17,8 @@ import {
   sortOptions,
   questionImageURL,
   emptyStateHTML,
+  publishTestPayload,
+  answerSnapKey,
 } from "../js/core.js";
 import { aiHTML, aiMath } from "../js/ai-format.js";
 import { subscribeRealtime, unsubscribeRealtime } from "../js/enhancements.js";
@@ -128,3 +130,26 @@ test("unsubscribeRealtime cleans up active Supabase channel without throwing", (
   unsubscribeRealtime(fakeSb); // idempotent second call
   assert.equal(removed, 1);
 });
+
+test("publishTestPayload enforces Unlimited Test invariants on publish", () => {
+  assert.deepEqual(publishTestPayload(true), {
+    status: "published",
+    duration_minutes: 99999,
+    max_attempts: 0,
+  });
+  assert.deepEqual(publishTestPayload(false), { status: "draft" });
+});
+
+test("answerSnapKey detects option switches, review toggles, and answer clears", () => {
+  const optA = answerSnapKey(["A"], false);
+  const optB = answerSnapKey(["B"], false);
+  const optAReview = answerSnapKey(["A"], true);
+  const cleared = answerSnapKey(undefined, false);
+  const clearedNull = answerSnapKey(null, false);
+  assert.notEqual(optA, optB);
+  assert.notEqual(optA, optAReview);
+  assert.notEqual(optA, cleared);
+  assert.equal(cleared, clearedNull);
+  assert.equal(optA, answerSnapKey(["A"], false));
+});
+

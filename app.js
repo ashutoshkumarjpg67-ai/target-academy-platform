@@ -1,6 +1,6 @@
 import { createClient } from "./vendor/supabase-2.89.0.js"; // v93: local pinned bundle (SW precache) — CDN round-trip gaya
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=16";
-import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, sortOptions, questionImageURL as _qImgURL, emptyStateHTML } from "./js/core.js?v=1";
+import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey } from "./js/core.js?v=2";
 import { downloadCSV } from "./js/csv.js?v=3";
 import { fmtKB, compressImageFile, enhanceFilePicker } from "./js/media.js?v=1";
 import { applyBrandLogo } from "./js/branding.js?v=1";
@@ -2830,11 +2830,11 @@ async function fetchPickerQuestions(classId, subjectId) {
   pickerCache.set(key, { t: Date.now(), v: all });
   return all;
 }
-let testsDataCache = null; // v93: filter/tab par refetch nahi
-async function renderTests(force) {
+let testsDataCache = null; // v115: in-memory snapshot for local filter/search only — attempts/results always fetched fresh on navigation
+async function renderTests(force, filterOnly = false) {
   if (run) { renderRun(); return; }
   $tabbar.classList.remove("hidden");
-  const useCache = !force && testsDataCache && Date.now() - testsDataCache.t < 30000;
+  const useCache = filterOnly && !force && testsDataCache;
   if (!useCache) $app.innerHTML = skeletonHTML("dashboard");
   const testClassIds = myClasses.map(c => c.id);
   const testClsQ = (qb) => testClassIds.length ? qb.in("class_id", testClassIds) : qb.eq("class_id", -1);
@@ -3088,21 +3088,21 @@ async function renderTests(force) {
     `}`;
 
   // Filter & tab wiring
-  $app.querySelectorAll("[data-tvtab]").forEach(b => b.onclick = () => { testViewTab = b.dataset.tvtab; renderTests(); });
-  $app.querySelectorAll("[data-tst]").forEach(b => b.onclick = () => { testFilterStatus = b.dataset.tst; renderTests(); });
+  $app.querySelectorAll("[data-tvtab]").forEach(b => b.onclick = () => { testViewTab = b.dataset.tvtab; renderTests(false, true); });
+  $app.querySelectorAll("[data-tst]").forEach(b => b.onclick = () => { testFilterStatus = b.dataset.tst; renderTests(false, true); });
   const tsIn = document.getElementById("testSearchIn");
   if (tsIn) tsIn.oninput = () => {
     testSearch = tsIn.value;
     clearTimeout(tsIn._deb);
     tsIn._deb = setTimeout(() => {
       const pos = tsIn.selectionStart;
-      renderTests();
+      renderTests(false, true);
       const again = document.getElementById("testSearchIn");
       if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch (e) {} }
     }, 350);
   };
   const tsSub = document.getElementById("testSubjFilter");
-  if (tsSub) tsSub.onchange = () => { testFilterSubj = tsSub.value; renderTests(); };
+  if (tsSub) tsSub.onchange = () => { testFilterSubj = tsSub.value; renderTests(false, true); };
 
   if (isStaff() && testViewTab === "create") {
     const picker = document.getElementById("t_picker");
@@ -3215,14 +3215,14 @@ async function renderTests(force) {
         const { count: qn } = await sb.from("test_questions").select("question_id", { count: "exact", head: true }).eq("test_id", +id);
         if (!qn) return toast("खाली test publish नहीं होगा — पहले questions जोड़ें", 4200);
       }
-      const { data: upd, error } = await withBusy(b, () => sb.from("tests").update({ status: publishing ? "published" : "draft" }).eq("id", +id).select("id,status")) || {};
+      const { data: upd, error } = await withBusy(b, () => sb.from("tests").update(publishTestPayload(publishing)).eq("id", +id).select("id,status")) || {};
       if (error) return toast("Error: " + error.message);
       if (!upd || !upd.length) return toast("बदलाव save नहीं हुआ — अनुमति जाँचें");
       if (publishing) {
         const t = allTests.find(x => x.id === +id);
-        const nres = t ? await notifyClassStudents(t.class_id, "test", "📝 New Test: " + t.title, "A new test has started — go to the Tests section and take it.") : null;
+        const nres = t ? await notifyClassStudents(t.class_id, "test", "📝 नया टेस्ट: " + t.title, "नया टेस्ट शुरू हो गया है — Tests सेक्शन में जाकर टेस्ट दें।") : null;
         toastWithNotify("Test publish हो गया 🚀", nres);
-      } else toast("Test Draft me gaya 📝");
+      } else toast("Test Draft में चला गया 📝");
       renderTests(true);
     });
     $app.querySelectorAll("[data-tdel]").forEach(b => b.onclick = async () => {
@@ -3443,12 +3443,18 @@ async function renderTests(force) {
   $app.querySelectorAll("[data-tsubmitlive]").forEach(b => b.onclick = async () => {
     const [aid, tid] = b.dataset.tsubmitlive.split(":");
     if (!await taConfirm("Saved answers submit कर दें?\n\nइसके बाद यह attempt बंद हो जाएगा और result/explanation दिखेगा। नया attempt फिर शुरू कर सकते हैं।", { okText: "✅ हाँ, Submit करें" })) return;
-    b.disabled = true; b.textContent = "⏳ Submitting…";
+    b.disabled = true; b.textContent = "⏳ Syncing & Submitting…";
+    const syncErr = await taFlushOfflineQueue(+aid);
+    if (syncErr) {
+      b.disabled = false; b.textContent = "✅ Submit Saved Answers";
+      return toast("⚠️ फ़ोन में सेव कुछ उत्तर सर्वर पर सिंक नहीं हो पाए — नेटवर्क जाँचकर दोबारा Submit दबाएँ।", 5000);
+    }
     const { error } = await sb.rpc("submit_attempt", { p_attempt_id: +aid });
     if (error && !/already submitted/i.test(error.message || "")) {
       b.disabled = false; b.textContent = "✅ Submit Saved Answers";
-      return toast("Submit नहीं हुआ: " + error.message, 4500);
+      return toast("Submit नहीं हुआ: " + friendlyErr(error), 4500);
     }
+    testsDataCache = null;
     taQueueClear(+aid);
     showResult(+aid, allTests.find(x => x.id === +tid));
   });
@@ -3546,9 +3552,9 @@ async function renderGrading() {
       <div class="t">${esc(r.student_name || "Student")} • ${esc(r.test_title)}</div>
       <div class="s">${r.submitted_at ? new Date(r.submitted_at).toLocaleString("en-IN") : ""} • ${esc(qtypeLabel(r.qtype))} • ${plural(r.q_marks, "mark", "marks")}${r.is_correct !== null ? ` • अभी: ${plural(r.marks_awarded, "mark", "marks")}` : ""}</div>
       <div style="margin-top:10px; font-weight:700">Q. ${esc(r.question_text)}</div>
-      ${Array.isArray(r.options) && r.options.length ? `<div class="mt-sm">${r.options.map(o => `<div style="padding:8px 10px; border-radius:10px; border:1.5px solid #e3e8f2; margin-top:6px"><b>${esc(o.key)}.</b> ${esc(o.text)}</div>`).join("")}</div>` : ""}
-      <div style="margin-top:10px; padding:10px 12px; border-radius:10px; background:#fdf6d8; border:1.5px solid var(--gold)"><b>छात्र का जवाब:</b> ${esc(gradeAnsText(r.my_answer))}</div>
-      ${r.model_answer ? `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:#e8f7ee; border:1.5px solid var(--ok)"><b>Model answer:</b> ${esc(gradeAnsText(r.model_answer))}</div>` : `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:#fdecec; border:1.5px solid var(--bad)"><b>⚠️ Model answer set नहीं है</b> — अपने विवेक से marks दें और Question Bank में model answer जोड़ दें।</div>`}
+      ${Array.isArray(r.options) && r.options.length ? `<div class="mt-sm">${r.options.map(o => `<div style="padding:8px 10px; border-radius:10px; border:1.5px solid var(--line); background:var(--card2); margin-top:6px"><b>${esc(o.key)}.</b> ${esc(o.text)}</div>`).join("")}</div>` : ""}
+      <div style="margin-top:10px; padding:10px 12px; border-radius:10px; background:var(--goldsoft); border:1.5px solid var(--gold); color:var(--ink)"><b>छात्र का जवाब:</b> ${esc(gradeAnsText(r.my_answer))}</div>
+      ${r.model_answer ? `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:var(--ok-soft); border:1.5px solid var(--ok); color:var(--ink)"><b>Model answer:</b> ${esc(gradeAnsText(r.model_answer))}</div>` : `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:var(--bad-soft); border:1.5px solid var(--bad); color:var(--ink)"><b>⚠️ Model answer set नहीं है</b> — अपने विवेक से marks दें और Question Bank में model answer जोड़ दें।</div>`}
       ${r.explanation ? `<div class="expl-box">💡 <b>Explanation:</b> ${esc(r.explanation)}</div>` : ""}
       <div class="row" style="margin-top:12px; gap:8px; flex-wrap:wrap; align-items:center">
         <input type="number" id="gr-marks-${i}" min="0" max="${r.q_marks}" step="0.5" value="${r.is_correct !== null ? r.marks_awarded : (gradingTyped[r.attempt_id + ":" + r.question_id] ?? "")}" placeholder="0–${r.q_marks}" style="width:110px">
@@ -3711,6 +3717,30 @@ function taQueueStore(attemptId, qid) {
   }
 }
 function taQueueClear(attemptId) { try { localStorage.removeItem(taQueueKey(attemptId)); } catch (e) {} }
+async function taFlushOfflineQueue(attemptId) {
+  const q = taQueueLoad(attemptId);
+  const pendingEntries = Object.entries(q).filter(([, row]) => row && row.pending);
+  if (!pendingEntries.length) return null;
+  const rows = pendingEntries.map(([qid, row]) => ({
+    attempt_id: attemptId,
+    question_id: +qid,
+    answer: row.answer ?? null,
+    marked_for_review: !!row.review,
+    answered_at: new Date(row.ts || Date.now()).toISOString(),
+  }));
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleep(600 * attempt);
+    try {
+      const { error } = await sb.from("attempt_responses")
+        .upsert(rows, { onConflict: "attempt_id,question_id" })
+        .abortSignal(taTimeout(25000));
+      if (!error) return null;
+      if (/locked after feedback|already submitted/i.test(error.message || "")) return null;
+      if (attempt === 2) return error;
+    } catch (e) { if (attempt === 2) return e; }
+  }
+  return null;
+}
 async function taSyncPending() {
   if (!run || !navigator.onLine) return;
   const q = taQueueLoad(run.attempt.id);
@@ -3761,8 +3791,10 @@ function confirmStartTest(test, myAttempts) {
     close();
     if (expired) {
       toast("⏰ पिछला attempt जमा हो रहा है…");
+      await taFlushOfflineQueue(live.id);
       const { error } = await sb.rpc("submit_attempt", { p_attempt_id: live.id });
-      if (error && !/already submitted/i.test(error.message || "")) { toast("पिछला attempt जमा नहीं हुआ: " + error.message, 4500); return; }
+      if (error && !/already submitted/i.test(error.message || "")) { toast("पिछला attempt जमा नहीं हुआ: " + friendlyErr(error), 4500); return; }
+      testsDataCache = null;
       taQueueClear(live.id);
       showResult(live.id, test);
       return;
@@ -3794,8 +3826,10 @@ async function startTest(test, myAttempts) {
   if (attempt && taAttemptEndsAt(test, attempt) && taAttemptEndsAt(test, attempt) <= Date.now()) {
     // v87: expired attempt student ko lock nahi karega — pehle use server
     // par finalize karo (saved jawabon se), phir result dikhao.
+    await taFlushOfflineQueue(attempt.id);
     const { error: exErr } = await sb.rpc("submit_attempt", { p_attempt_id: attempt.id });
-    if (exErr && !/already submitted/i.test(exErr.message || "")) return toast("पिछला attempt जमा नहीं हुआ: " + exErr.message, 4500);
+    if (exErr && !/already submitted/i.test(exErr.message || "")) return toast("पिछला attempt जमा नहीं हुआ: " + friendlyErr(exErr), 4500);
+    testsDataCache = null;
     taQueueClear(attempt.id);
     showResult(attempt.id, test);
     return;
@@ -3804,7 +3838,7 @@ async function startTest(test, myAttempts) {
     const doneCount = (myAttempts || []).filter(a => a.status !== "in_progress").length;
     if (test.max_attempts && doneCount >= test.max_attempts) return toast("इस test के सभी attempts पूरे हो गए हैं");
     const { data, error } = await sb.from("test_attempts").insert({ test_id: test.id, student_id: me.id }).select().single();
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("Error: " + friendlyErr(error));
     attempt = data;
   }
   // v93: sawal + saved jawab + subject naam EK saath (pehle 3 round-trip)
@@ -3814,7 +3848,9 @@ async function startTest(test, myAttempts) {
     subjectNameOf(test.subject_id),
   ]);
   const { data: qs, error } = qsRes;
-  if (error) return toast("Questions नहीं मिले: " + error.message);
+  if (error) return toast("Questions नहीं मिले: " + friendlyErr(error));
+  if (!qs || !qs.length) return toast("⚠️ इस टेस्ट में अभी कोई प्रश्न नहीं है", 4500);
+  if (savedRes.error) return toast("⚠️ आपके पहले से सेव उत्तर लोड नहीं हो पाए — नेटवर्क जाँचकर दोबारा Continue दबाएँ: " + friendlyErr(savedRes.error), 5500);
   const saved = savedRes.data;
   run = {
     test, attempt, qs: test.shuffle_questions === false ? (qs || []).map(q => ({ ...q })) : shuffleForAttempt(qs || [], attempt.id), idx: 0, screen: "run", subjName,
@@ -3904,7 +3940,7 @@ function tickTimer() {
     el.textContent = `⏱ ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
     el.classList.toggle("low", left < 60000);
   }
-  if (left <= 0) finishTest(true);
+  if (left <= 0 && !submitting && !finishingTest) finishTest(true);
 }
 const saveChains = new Map();
 function saveAnswer(qid, quiet) {
@@ -3923,20 +3959,34 @@ function taTimeout(ms) {
 }
 async function saveAnswerNow(qid, quiet) {
   if (!run) return null;
-  taQueueStore(run.attempt.id, qid);
+  const attId = run.attempt.id;
+  const ansSnap = run.answers.get(qid) ?? null;
+  const revSnap = run.review.has(qid);
+  const snapKey = answerSnapKey(ansSnap, revSnap);
+  taQueueStore(attId, qid);
   // v66: kamzor network par ek hi blip se save fail na ho — 3 baar retry
   // (backoff ke saath). Sirf teeno fail hone par hi error wapas do.
   let lastErr = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt > 0) await sleep(600 * attempt + Math.random() * 400);
+    if (!run || run.attempt.id !== attId) return null;
     try {
       const { error } = await sb.from("attempt_responses").upsert({
-        attempt_id: run.attempt.id, question_id: qid,
-        answer: run.answers.get(qid) ?? null,
-        marked_for_review: run.review.has(qid),
+        attempt_id: attId, question_id: qid,
+        answer: ansSnap,
+        marked_for_review: revSnap,
         answered_at: new Date().toISOString(),
       }, { onConflict: "attempt_id,question_id" }).abortSignal(taTimeout(20000));
-      if (!error) { run.synced.add(qid); if (run.cleared) run.cleared.delete(qid); taQueueStore(run.attempt.id, qid); return null; }
+      if (!error) {
+        if (!run || run.attempt.id !== attId) return null;
+        // Only mark synced if the student didn't change this answer while the request was in flight.
+        if (answerSnapKey(run.answers.get(qid) ?? null, run.review.has(qid)) === snapKey) {
+          run.synced.add(qid);
+          if (run.cleared) run.cleared.delete(qid);
+          taQueueStore(attId, qid);
+        }
+        return null;
+      }
       lastErr = error;
       if (/locked after feedback/i.test(error.message || "")) break; // v87: migration pending — retry bekaar hai
     } catch (e) { lastErr = e; }
@@ -3950,6 +4000,7 @@ async function saveAnswerNow(qid, quiet) {
 // kho jayenge aur score phir 0 banega (Kajal, attempt 50, 28 Oct).
 async function flushAllAnswers() {
   if (!run) return null;
+  const attId = run.attempt.id;
   // v66: pehle 64 jawab EK-KE-BAAD-EK save hote the — slow network par
   // 64 round trips me se ek bhi fail hota to submit ruk jata tha.
   // Ab 6-6 parallel save hote hain (har ek me retry bhi hai), isliye
@@ -3964,20 +4015,34 @@ async function flushAllAnswers() {
   if (!qids.length) return null;
   // v92: saare bache jawab EK bulk upsert me — pehle har jawab alag
   // request tha, kamzor net par 50-100 request = 10-15 minute.
-  const rows = qids.map(qid => ({
-    attempt_id: run.attempt.id, question_id: qid,
-    answer: run.answers.get(qid) ?? null,
-    marked_for_review: run.review.has(qid),
-    answered_at: new Date().toISOString(),
-  }));
+  const snapByQid = new Map();
+  const rows = qids.map(qid => {
+    const ansSnap = run.answers.get(qid) ?? null;
+    const revSnap = run.review.has(qid);
+    snapByQid.set(qid, answerSnapKey(ansSnap, revSnap));
+    return {
+      attempt_id: attId, question_id: qid,
+      answer: ansSnap,
+      marked_for_review: revSnap,
+      answered_at: new Date().toISOString(),
+    };
+  });
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt > 0) await sleep(700 * attempt);
+    if (!run || run.attempt.id !== attId) return null;
     try {
       const { error } = await sb.from("attempt_responses")
         .upsert(rows, { onConflict: "attempt_id,question_id" })
         .abortSignal(taTimeout(30000));
       if (!error) {
-        qids.forEach(qid => { run.synced.add(qid); if (run.cleared) run.cleared.delete(qid); taQueueStore(run.attempt.id, qid); });
+        if (!run || run.attempt.id !== attId) return null;
+        qids.forEach(qid => {
+          if (answerSnapKey(run.answers.get(qid) ?? null, run.review.has(qid)) === snapByQid.get(qid)) {
+            run.synced.add(qid);
+            if (run.cleared) run.cleared.delete(qid);
+            taQueueStore(attId, qid);
+          }
+        });
         return null;
       }
       if (attempt === 2) {
@@ -4056,23 +4121,30 @@ async function goQ(i) {
 // v81: instant click feedback + double-tap lock BEFORE flushing answers,
 // so weak mobile data never makes Submit look dead or trigger duplicate saves.
 let submitting = false;
+let finishingTest = false;
 async function confirmSubmit() {
-  if (!run || submitting) return;
-  flushCurrentInput();
+  if (!run || submitting || finishingTest) return;
+  await flushCurrentInput();
+  if (!run) return;
   const n = runAnsweredCount(), total = run.qs.length;
   const marked = run.review ? run.review.size : 0;
   if (!await taConfirm(n === 0
     ? "बिना कोई उत्तर दिए सबमिट करें?\n\n⚠️ स्कोर 0 रहेगा और यह प्रयास बंद हो जाएगा।"
     : `टेस्ट सबमिट करें?\n\nउत्तर दिए: ${n} / ${total}${n < total ? `\n⚠️ ${total - n} प्रश्न अभी बाकी हैं।` : ""}${marked ? `\n🔖 ${marked} प्रश्न रिव्यू के लिए चिह्नित हैं।` : ""}\n\nसबमिट के बाद उत्तर नहीं बदले जा सकेंगे।`,
     { title: "✅ टेस्ट सबमिट करें", okText: "✅ हाँ, Submit करें" })) return;
+  if (!run || submitting || finishingTest) return;
   submitting = true;
   const btn = document.getElementById("finalSubmit");
   if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving & Submitting…"; }
   try {
+    await flushCurrentInput();
+    await Promise.allSettled([...saveChains.values()]);
+    if (!run) return;
     const saveErr = await flushAllAnswers();
+    if (!run) return;
     const pastDeadline = run.endsAt && Date.now() >= run.endsAt;
     if (saveErr && !pastDeadline && !/locked after feedback/i.test(saveErr.message || "")) {
-      toast("Submit roka gaya — jawab save nahi ho pa rahe: " + saveErr.message + ". Network check karke dobara Submit dabayein.", 4500);
+      toast("Submit रोका गया — उत्तर सेव नहीं हो पा रहे: " + friendlyErr(saveErr) + "। नेटवर्क जाँचकर दोबारा Submit दबाएँ।", 4500);
       if (btn) { btn.disabled = false; btn.textContent = "Submit Test ✓"; }
       return;
     }
@@ -4090,15 +4162,6 @@ function matchLabel(q) {
   const m = t.match(/[“"]([^”"]+)[”"]/);
   if (m) return m[1];
   return t.replace(/^Match the following\s*[—–-]?\s*/, "").replace(/\s*matches with:?\s*$/i, "");
-}
-function normFillVal(s) {
-  return String(s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
-}
-function evalFillBlank(userVal, correctArr) {
-  const u = normFillVal(userVal);
-  if (!u) return false;
-  const list = Array.isArray(correctArr) ? correctArr : (correctArr !== null && correctArr !== undefined ? [correctArr] : []);
-  return list.some(v => normFillVal(v) === u);
 }
 function explHTML(fb, { showRightText = false } = {}) {
   const rightList = Array.isArray(fb.correct_answer) ? fb.correct_answer.map(v => String(v ?? "").trim()).filter(Boolean) : (fb.correct_answer ? [String(fb.correct_answer).trim()] : []);
@@ -4180,6 +4243,7 @@ function refreshQBlock(q) {
 }
 async function onPickOption(qid, key) {
   if (!run) return;
+  const attId = run.attempt.id;
   const q = run.qs.find(x => x.question_id === qid);
   if (!q) return;
   const isMulti = q.qtype === "mcq_multi";
@@ -4191,7 +4255,17 @@ async function onPickOption(qid, key) {
     return [...curSet];
   };
   if (run.test.instant_feedback) {
-    if (key === null) return;
+    if (key === null) {
+      run.answers.delete(qid);
+      run.cleared.add(qid);
+      run.synced.delete(qid);
+      run.feedback.delete(qid);
+      taQueueStore(attId, qid);
+      saveAnswer(qid, true);
+      refreshQBlock(q);
+      updateRunMeta();
+      return;
+    }
     if (isMulti) {
       const now = toggleMulti();
       run.synced.delete(qid);
@@ -4199,12 +4273,14 @@ async function onPickOption(qid, key) {
       if (prevFbM && Array.isArray(prevFbM.correct_answer)) {
         const right = prevFbM.correct_answer.map(String).sort().join(",");
         prevFbM.is_correct = now.slice().sort().join(",") === right;
-        taQueueStore(run.attempt.id, qid); saveAnswer(qid, true); refreshQBlock(q); updateRunMeta(); return;
+        taQueueStore(attId, qid); saveAnswer(qid, true); refreshQBlock(q); updateRunMeta(); return;
       }
-      if (!now.length) { taQueueStore(run.attempt.id, qid); saveAnswer(qid, true); refreshQBlock(q); updateRunMeta(); return; }
+      if (!now.length) { taQueueStore(attId, qid); saveAnswer(qid, true); refreshQBlock(q); updateRunMeta(); return; }
       refreshQBlock(q); updateRunMeta();
       await saveAnswer(qid, true);
-      const fbM = await revealWithRetry(run.attempt.id, qid);
+      if (!run || run.attempt.id !== attId) return;
+      const fbM = await revealWithRetry(attId, qid);
+      if (!run || run.attempt.id !== attId) return;
       if (fbM) run.feedback.set(qid, fbM);
       refreshQBlock(q); updateRunMeta(); return;
     }
@@ -4215,7 +4291,7 @@ async function onPickOption(qid, key) {
     const prevFb = run.feedback.get(qid);
     if (prevFb && Array.isArray(prevFb.correct_answer)) {
       prevFb.is_correct = String(prevFb.correct_answer[0]) === String(key);
-      taQueueStore(run.attempt.id, qid);
+      taQueueStore(attId, qid);
       saveAnswer(qid, true);
       refreshQBlock(q); updateRunMeta();
       return;
@@ -4225,9 +4301,11 @@ async function onPickOption(qid, key) {
     refreshQBlock(q);
     updateRunMeta();
     await saveAnswer(qid, true);
-    const fb = await revealWithRetry(run.attempt.id, qid);
+    if (!run || run.attempt.id !== attId) return;
+    const fb = await revealWithRetry(attId, qid);
+    if (!run || run.attempt.id !== attId) return;
     if (fb) run.feedback.set(qid, fb);
-    else toast("Explanation load nahi hua — jawab save hai, option dobara tap karke try karein", 4000);
+    else toast("Explanation load नहीं हुआ — उत्तर सेव है, विकल्प दोबारा दबाकर प्रयास करें", 4000);
     refreshQBlock(q);
     updateRunMeta();
     return;
@@ -4235,7 +4313,7 @@ async function onPickOption(qid, key) {
   if (isMulti && key !== null) toggleMulti();
   else if (key === null || String((run.answers.get(qid) || [])[0]) === String(key)) { run.answers.delete(qid); run.cleared.add(qid); }
   else { run.answers.set(qid, [key]); run.cleared.delete(qid); }
-  run.synced.delete(qid); taQueueStore(run.attempt.id, qid);
+  run.synced.delete(qid); taQueueStore(attId, qid);
   // v66: normal test me option dabate hi UI turant badlo — save background
   // me hota rahega (flush at submit dobara save karta hai, isliye kuch
   // kho nahi sakta). Practice Mode me await rehta hai kyunki wahan
@@ -4246,15 +4324,16 @@ async function onPickOption(qid, key) {
 }
 async function onTextAnswer(qid, value, revealNow = false) {
   if (!run) return;
+  const attId = run.attempt.id;
   const v = value ?? "";
   const trimmed = String(v).trim();
   if (trimmed === "") { run.answers.delete(qid); run.cleared.add(qid); } else { run.answers.set(qid, [v]); run.cleared.delete(qid); }
-  run.synced.delete(qid); taQueueStore(run.attempt.id, qid);
+  run.synced.delete(qid); taQueueStore(attId, qid);
   const q = run.qs.find(x => x.question_id === qid);
   if (run.test.instant_feedback && q && q.qtype === "fill_blank" && trimmed !== "") {
     const prevFb = run.feedback.get(qid);
     if (prevFb && prevFb.correct_answer !== undefined) {
-      prevFb.is_correct = evalFillBlank(v, prevFb.correct_answer);
+      prevFb.is_correct = checkFillBlank(v, prevFb.correct_answer);
       saveAnswer(qid, true);
       refreshQBlock(q); updateRunMeta();
       return;
@@ -4262,9 +4341,12 @@ async function onTextAnswer(qid, value, revealNow = false) {
     if (revealNow) {
       updateRunMeta();
       await saveAnswer(qid, true);
-      const fb = await revealWithRetry(run.attempt.id, qid);
-      if (fb && run) {
-        fb.is_correct = evalFillBlank(v, fb.correct_answer);
+      if (!run || run.attempt.id !== attId) return;
+      const fb = await revealWithRetry(attId, qid);
+      if (!run || run.attempt.id !== attId) return;
+      if (fb) {
+        const latestVal = (run.answers.get(qid) || [v])[0];
+        fb.is_correct = checkFillBlank(latestVal, fb.correct_answer);
         run.feedback.set(qid, fb);
         refreshQBlock(q);
       }
@@ -4290,14 +4372,21 @@ function runHeadHTML() {
     </div>`;
 }
 function renderRun() {
+  if (!run) return;
   if (run.screen === "review") { renderRunReview(); return; }
+  if (!run.qs || !run.qs.length) {
+    clearInterval(run.timer); run = null; window.__taRunActive = false;
+    $tabbar.classList.remove("hidden"); tab = "tests"; renderShell();
+    toast("⚠️ इस टेस्ट में कोई प्रश्न नहीं मिला", 4500);
+    return;
+  }
   if (!run.visited) run.visited = new Set();
   if (run.qs[run.idx]) run.visited.add(run.qs[run.idx].question_id);
   try { localStorage.setItem("ta_lastq_" + run.attempt.id, String(run.idx)); } catch (e) {}
   $tabbar.classList.add("hidden");
   const { test, qs } = run;
   const total = qs.length;
-  const q = qs[run.idx];
+  const q = qs[run.idx] || qs[0];
   const n = run.idx + 1;
   const block = isMatchQ(q) ? matchRowHTML(q, n) : qBlockHTML(q, n);
   const last = run.idx === total - 1;
@@ -4424,46 +4513,56 @@ function renderRunReview() {
   tickTimer();
 }
 async function finishTest(auto) {
-  if (!run) return;
-  const { attempt, test } = run;
-  clearInterval(run.timer);
-  if (auto) {
-    // v87: time khatm — re-save fail ho to bhi server par pehle se saved
-    // jawabon se finalize karo, submit kabhi atke nahi.
-    await flushAllAnswers();
+  if (!run || finishingTest) return;
+  finishingTest = true;
+  try {
+    const { attempt, test } = run;
+    clearInterval(run.timer);
+    if (auto) {
+      // v87: time khatm — re-save fail ho to bhi server par pehle se saved
+      // jawabon se finalize karo, submit kabhi atke nahi.
+      await flushCurrentInput();
+      await Promise.allSettled([...saveChains.values()]);
+      if (!run || run.attempt.id !== attempt.id) return;
+      await flushAllAnswers();
+    }
+    // v66: submit RPC 3 baar retry karo. Kamzor network par pehli call
+    // server par submit hone KE BAAD bhi timeout ho sakti hai — isliye
+    // error par attempt ki status dobara check karo: agar server par
+    // 'submitted' hai to result dikhao, fail mat batao. ('already
+    // submitted' error ka matlab bhi yahi hota hai.)
+    let data = null, error = null;
+    for (let i = 0; i < 3; i++) {
+      if (i > 0) await sleep(800 * i);
+      const res = await sb.rpc("submit_attempt", { p_attempt_id: attempt.id }).abortSignal(taTimeout(30000));
+      data = res.data; error = res.error;
+      if (!error) break;
+      const chk = await sb.from("test_attempts").select("id,status").eq("id", attempt.id).single();
+      if (chk.data && chk.data.status && chk.data.status !== "in_progress") { data = chk.data; error = null; break; }
+      if (error.message && /already submitted/i.test(error.message)) { data = { id: attempt.id }; error = null; break; }
+    }
+    if (error) {
+      // v66: fail hone par test screen aur saare local jawab BACHAYE rakho —
+      // pehle run = null kar dena jawab kho deta tha. Student palette par
+      // wapas jata hai aur dobara Submit daba sakta hai.
+      toast("Network समस्या — submit नहीं हो पाया। आपके उत्तर सुरक्षित हैं, दोबारा Submit दबाएँ।", 4000);
+      if (run && run.attempt.id === attempt.id) {
+        run.screen = "review"; renderRun();
+        if (!run.endsAt || run.endsAt > Date.now()) { run.timer = setInterval(tickTimer, 500); tickTimer(); }
+      }
+      return;
+    }
+    const attemptId = data.id;
+    $tabbar.classList.remove("hidden");
+    try { localStorage.removeItem("ta_lastq_" + attempt.id); } catch (e) {}
+    testsDataCache = null;
+    taQueueClear(attempt.id);
+    run = null; window.__taRunActive = false;
+    if (auto) toast("⏰ समय समाप्त — test अपने आप submit हो गया");
+    showResult(attemptId, test);
+  } finally {
+    finishingTest = false;
   }
-  // v66: submit RPC 3 baar retry karo. Kamzor network par pehli call
-  // server par submit hone KE BAAD bhi timeout ho sakti hai — isliye
-  // error par attempt ki status dobara check karo: agar server par
-  // 'submitted' hai to result dikhao, fail mat batao. ('already
-  // submitted' error ka matlab bhi yahi hota hai.)
-  let data = null, error = null;
-  for (let i = 0; i < 3; i++) {
-    if (i > 0) await sleep(800 * i);
-    const res = await sb.rpc("submit_attempt", { p_attempt_id: attempt.id }).abortSignal(taTimeout(30000));
-    data = res.data; error = res.error;
-    if (!error) break;
-    const chk = await sb.from("test_attempts").select("id,status").eq("id", attempt.id).single();
-    if (chk.data && chk.data.status && chk.data.status !== "in_progress") { data = chk.data; error = null; break; }
-    if (error.message && /already submitted/i.test(error.message)) { data = { id: attempt.id }; error = null; break; }
-  }
-  if (error) {
-    // v66: fail hone par test screen aur saare local jawab BACHAYE rakho —
-    // pehle run = null kar dena jawab kho deta tha. Student palette par
-    // wapas jata hai aur dobara Submit daba sakta hai.
-    toast("Network समस्या — submit नहीं हो पाया। आपके उत्तर सुरक्षित हैं, दोबारा Submit दबाएँ।", 4000);
-    run.screen = "review"; renderRun();
-    if (!run.endsAt) { run.timer = setInterval(tickTimer, 500); tickTimer(); }
-    return;
-  }
-  const attemptId = data.id;
-  $tabbar.classList.remove("hidden");
-  try { localStorage.removeItem("ta_lastq_" + attempt.id); } catch (e) {}
-  testsDataCache = null;
-  taQueueClear(attempt.id);
-  run = null; window.__taRunActive = false;
-  if (auto) toast("⏰ समय समाप्त — test अपने आप submit हो गया");
-  showResult(attemptId, test);
 }
 
 /* ----- Result + review ----- */
@@ -4474,7 +4573,7 @@ function reviewRowHTML(r) {
   const mineArr = (Array.isArray(r.my_answer) ? r.my_answer : []).filter(v => v !== null && v !== undefined && String(v).trim() !== "").map(String);
   const rightArr = (Array.isArray(r.correct_answer) ? r.correct_answer : []).map(String);
   const mine = mineArr[0] ?? null, right = rightArr[0] ?? null;
-  const opts = (Array.isArray(r.options) ? [...r.options] : []).sort((a, b) => String(a.key).localeCompare(String(b.key))); // v106: review me options hamesha A,B,C,D kram me
+  const opts = sortOptions(r.options); // v106/v115: shared A,B,C,D ordering from js/core.js
   const partial = reviewIsPartial(r);
   return `<div style="padding:14px 0; border-bottom:1px solid var(--line)">
     <div class="fw-700">Q${r._i + 1}. ${esc(r.question_text)}</div>
