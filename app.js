@@ -28,7 +28,21 @@ const $app = document.getElementById("app");
 const $tabbar = document.getElementById("tabbar");
 const $logout = document.getElementById("logoutBtn");
 const $bell = document.getElementById("bellBtn");
+const $cmdBtn = document.getElementById("cmdBtn");
+const $scrollTop = document.getElementById("taScrollTop");
 const $toast = document.getElementById("toast");
+if ($scrollTop) {
+  let stTick = false;
+  window.addEventListener("scroll", () => {
+    if (stTick) return;
+    stTick = true;
+    requestAnimationFrame(() => {
+      stTick = false;
+      $scrollTop.classList.toggle("show", !window.__taRunActive && window.scrollY > 420);
+    });
+  }, { passive: true });
+  $scrollTop.onclick = () => window.scrollTo({ top: 0, behavior: "smooth" });
+}
 initOfflineBanner();
 
 let me = null;        // auth user
@@ -345,7 +359,7 @@ const roleName = (r) => ({admin:"Admin", teacher:"Teacher", student:"Student", p
 let authRole = "student";
 function renderAuth(mode = "login") {
   document.body.classList.add("auth-mode");
-  $tabbar.classList.add("hidden"); $logout.classList.add("hidden"); if ($bell) $bell.classList.add("hidden");
+  $tabbar.classList.add("hidden"); $logout.classList.add("hidden"); if ($bell) $bell.classList.add("hidden"); if ($cmdBtn) $cmdBtn.classList.add("hidden");
   const roleTabs = `
     <div class="role-tabs" id="roleTabs">
       ${[["student", "Student"], ["teacher", "Teacher"], ["admin", "Admin"]].map(([r, l]) => `<button type="button" class="rtab ${authRole === r ? "on" : ""}" data-role="${r}">${l}</button>`).join("")}
@@ -472,12 +486,99 @@ async function boot() {
     myClasses = myClasses.filter(c => mine.has(c.id));
   }
   $logout.classList.remove("hidden");
+  if ($cmdBtn) { $cmdBtn.classList.remove("hidden"); $cmdBtn.onclick = () => openCommandPalette(); }
   if ($bell) { $bell.classList.remove("hidden"); $bell.onclick = () => { tab = "notif"; renderShell(); }; refreshBell(); }
   subscribeRealtime(sb, me.id, (n) => { refreshBell(); toast("🔔 " + ((n && n.title) || "नई सूचना")); });
   watchSnapshots($app, () => ({ userId: me && me.id, tab, view: curView, online: navigator.onLine !== false }));
   syncPush().then(() => { if (tab === "profile" || tab === "notif") renderShell(); });
   renderShell();
 }
+
+/* v123: Spotlight Quick Jump Command Palette (Ctrl+K / Cmd+K / Topbar 🔍) */
+function openCommandPalette() {
+  if (!me || !profile || run || document.getElementById("taCmdOverlay")) return;
+  const staff = isStaff();
+  const isAdmin = profile.role === "admin";
+  const items = [
+    { ic: "🏠", label: "Dashboard • होम", kw: "home dashboard मुख्य", go: () => { tab = "home"; renderShell(); } },
+    { ic: "📚", label: "Study • अध्ययन सामग्री", kw: "study notes pdf video chapter नोट्स", go: () => { tab = "study"; renderShell(); } },
+    { ic: "📝", label: "Tests • ऑनलाइन टेस्ट", kw: "tests exam quiz practice टेस्ट परीक्षा", go: () => { tab = "tests"; renderShell(); } },
+    { ic: "💰", label: "Fees • फ़ीस प्रबंधन", kw: "fees payment due receipt फ़ीस बकाया", go: () => { tab = "fees"; renderShell(); } },
+    ...(staff ? [
+      { ic: "➕", label: "New Fee • नई फ़ीस बनाएँ", kw: "create fee new billing नई फ़ीस", go: () => { feeAdminTab = "create"; tab = "fees"; renderShell(); } },
+      { ic: "🛠️", label: "Manage • कक्षा व प्रश्न बैंक", kw: "manage classes question bank notice", go: () => { tab = "manage"; renderShell(); } },
+      { ic: "✏️", label: "Grading • उत्तर जाँच", kw: "grading check subjective marks जाँच", go: () => { tab = "grading"; renderShell(); } },
+    ] : []),
+    ...(isAdmin ? [
+      { ic: "👥", label: "Users • छात्र व स्टाफ़", kw: "users students add student छात्र", go: () => { tab = "users"; renderShell(); } },
+    ] : []),
+    { ic: "✅", label: "Attendance • उपस्थिति", kw: "attendance present absent उपस्थिति", go: () => { tab = "attendance"; renderShell(); } },
+    { ic: "📒", label: "Homework • गृहकार्य", kw: "homework assignment गृहकार्य", go: () => { tab = "homework"; renderShell(); } },
+    { ic: "📺", label: "Live Class • लाइव कक्षा", kw: "live class meet लाइव", go: () => { tab = "live"; renderShell(); } },
+    { ic: "🗓️", label: "Timetable • समय-सारणी", kw: "timetable schedule समय", go: () => { tab = "timetable"; renderShell(); } },
+    { ic: "❓", label: "Doubts • प्रश्न व संदेह", kw: "doubts ask question सवाल", go: () => { tab = "doubts"; renderShell(); } },
+    { ic: "🤖", label: "AI Tutor • एआई शिक्षक", kw: "ai tutor helper chat एआई", go: () => { tab = "tutor"; renderShell(); } },
+    { ic: "🎬", label: "Video Studio • वीडियो स्टूडियो", kw: "video studio youtube mcq", go: () => { tab = "studio"; renderShell(); } },
+    { ic: "🏆", label: "Leaderboard • लीडरबोर्ड", kw: "leaderboard rank top रैंक", go: () => { tab = "top"; renderShell(); } },
+    { ic: "🔔", label: "Notices • सूचनाएँ", kw: "notices notifications bell सूचना", go: () => { tab = "notif"; renderShell(); } },
+    { ic: "🌗", label: "Toggle Dark / Light Mode", kw: "theme dark light mode थीम डार्क", go: () => { const tb = document.getElementById("themeBtn"); if (tb) tb.click(); } },
+    { ic: staff ? "☰" : "👤", label: staff ? "More • अन्य सेटिंग्स" : "Profile • प्रोफ़ाइल", kw: "profile account more settings प्रोफ़ाइल", go: () => { tab = staff ? "more" : "profile"; renderShell(); } },
+  ];
+  const ov = document.createElement("div");
+  ov.id = "taCmdOverlay";
+  ov.className = "cmd-overlay";
+  ov.innerHTML = `<div class="cmd-dialog" role="dialog" aria-modal="true" aria-label="Quick Jump">
+    <div class="cmd-head">
+      <span aria-hidden="true">🔍</span>
+      <input type="search" id="taCmdInput" placeholder="कहीं भी तुरंत जाएँ — Fees, Tests, Study, Dark Mode…" autocomplete="off">
+      <button type="button" class="cmd-esc" id="taCmdClose">ESC</button>
+    </div>
+    <div class="cmd-list" id="taCmdList"></div>
+    <div class="cmd-foot"><span>↑↓ चुनें • Enter खोलें</span><span>Target Academy Quick Jump</span></div>
+  </div>`;
+  document.body.appendChild(ov);
+  const inp = ov.querySelector("#taCmdInput");
+  const list = ov.querySelector("#taCmdList");
+  let activeIdx = 0;
+  let shown = items;
+  const close = () => { document.removeEventListener("keydown", onKey); ov.remove(); };
+  const runSel = (idx) => { const it = shown[idx]; if (!it) return; close(); it.go(); };
+  const paint = () => {
+    const q = (inp.value || "").trim().toLowerCase();
+    shown = q ? items.filter(it => (it.label + " " + it.kw).toLowerCase().includes(q)) : items;
+    if (activeIdx >= shown.length) activeIdx = 0;
+    list.innerHTML = shown.length ? shown.map((it, i) => `
+      <button type="button" class="cmd-item ${i === activeIdx ? "on" : ""}" data-cidx="${i}">
+        <span class="cmd-item-l"><span class="cmd-item-ic">${it.ic}</span><span>${esc(it.label)}</span></span>
+        <span class="cmd-item-sub">↵</span>
+      </button>`).join("") : `<div class="muted ta-center my-6">कोई मिलान नहीं मिला</div>`;
+    list.querySelectorAll("[data-cidx]").forEach(b => {
+      b.onclick = () => runSel(+b.dataset.cidx);
+      b.onmouseenter = () => { activeIdx = +b.dataset.cidx; list.querySelectorAll("[data-cidx]").forEach((x, j) => x.classList.toggle("on", j === activeIdx)); };
+    });
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if (e.key === "ArrowDown" && shown.length) { e.preventDefault(); activeIdx = (activeIdx + 1) % shown.length; paint(); return; }
+    if (e.key === "ArrowUp" && shown.length) { e.preventDefault(); activeIdx = (activeIdx - 1 + shown.length) % shown.length; paint(); return; }
+    if (e.key === "Enter" && shown.length) { e.preventDefault(); runSel(activeIdx); }
+  };
+  document.addEventListener("keydown", onKey);
+  inp.oninput = () => { activeIdx = 0; paint(); };
+  ov.querySelector("#taCmdClose").onclick = close;
+  ov.onclick = (e) => { if (e.target === ov) close(); };
+  paint();
+  setTimeout(() => inp.focus(), 10);
+}
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === "k") {
+    if (!me || !profile || run) return;
+    e.preventDefault();
+    const open = document.getElementById("taCmdOverlay");
+    if (open) open.remove();
+    else openCommandPalette();
+  }
+});
 async function taLogoutCleanup() {
   try { unsubscribeRealtime(sb); clearSnapshots(); } catch (_) {}
   try { taCache.clear(); pickerCache.clear(); testsDataCache = null; notifDataCache = null; liveDataCache = null; hwDataCache = null; doubtsDataCache = null; studyDataCache = null; } catch (_) {}

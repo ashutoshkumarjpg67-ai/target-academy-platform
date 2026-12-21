@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="styles.css?v=122">
+<link rel="stylesheet" href="styles.css?v=123">
 <script>
 try{
   if(localStorage.getItem("ta_theme")==="dark"){
@@ -57,6 +57,7 @@ try{
     </div>
   </div>
   <div class="top-actions">
+    <button id="cmdBtn" class="ghost util-pill hidden" type="button" title="Quick Jump (Ctrl+K)" aria-label="Quick Jump"><span class="u-ic">🔍</span><span class="u-lb">Jump</span><kbd class="cmd-kbd">⌘K</kbd></button>
     <button id="themeBtn" class="ghost util-pill" type="button" title="Toggle theme" aria-label="Toggle dark mode"><span class="u-ic">🌙</span><span class="u-lb">Dark</span></button>
     <button id="bellBtn" class="ghost util-pill hidden" type="button" title="Notices" aria-label="Notices" style="position:relative"><span class="u-ic">🔔</span><span class="u-lb">Notices</span><span id="bellBadge" class="hidden bellbadge"></span></button>
     <button id="logoutBtn" class="ghost util-pill util-out hidden" type="button" title="Logout" aria-label="Logout"><span class="u-ic">🚪</span><span class="u-lb">Logout</span></button>
@@ -69,6 +70,7 @@ try{
 </main>
 
 <nav id="tabbar" class="hidden"></nav>
+<button id="taScrollTop" type="button" aria-label="Scroll to top" title="ऊपर जाएँ">↑</button>
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <script>
@@ -91,7 +93,7 @@ try{
 <link rel="modulepreload" href="config.js?v=16">
 <link rel="modulepreload" href="js/core.js?v=3">
 <link rel="modulepreload" href="js/enhancements.js?v=4">
-<script type="module" src="app.min.js?v=122"></script>
+<script type="module" src="app.min.js?v=123"></script>
 
   </div>
 </div>
