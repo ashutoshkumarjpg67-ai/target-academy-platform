@@ -531,6 +531,7 @@ function setPageHead() {
     ph.className = "pagehead";
     const showBack = BACK_TABS.includes(tab);
     ph.innerHTML = `${showBack ? `<button type="button" class="ph-back" id="phBack" aria-label="Back">‹</button>` : ""}<div class="ph-ic">${h[0]}</div><div style="min-width:0"><div class="ph-t">${h[1]}</div><div class="ph-s">${h[2]}</div></div>`;
+    ph.style.animation = "none"; void ph.offsetWidth; ph.style.animation = "";
     const bb = document.getElementById("phBack");
     if (bb) bb.onclick = () => { tab = (tabOrigin && tabOrigin !== tab) ? tabOrigin : "home"; renderShell(); };
   } else ph.className = "hidden";
@@ -4701,7 +4702,7 @@ async function showResult(attemptId, test) {
         </div>
         <div class="ring">
           <svg width="104" height="104"><circle cx="52" cy="52" r="44" stroke="var(--line)" stroke-width="10" fill="none"/>
-          <circle cx="52" cy="52" r="44" stroke="${isProvisional ? "#d9a400" : attempt?.passed ? "#0e9f6e" : "#d64541"}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C - (C * pct) / 100}"/></svg>
+          <circle class="ring-arc" cx="52" cy="52" r="44" stroke="${isProvisional ? "#d9a400" : attempt?.passed ? "#0e9f6e" : "#d64541"}" stroke-width="10" fill="none" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C - (C * pct) / 100}" style="--ring-c:${C}; --ring-off:${C - (C * pct) / 100}"/></svg>
           <div class="ring-c">${pct}%<br><span style="font-size:11px; color:var(--muted)">${isProvisional ? "PENDING ⏳" : attempt?.passed ? "PASS ✅" : "FAIL ❌"}</span></div>
         </div>
       </div>

@@ -7,7 +7,7 @@ const CACHE_NAME = "ta-shell-v115";
 const SHELL_ASSETS = [
   "./",
   "index.html",
-  "styles.css?v=100",
+  "styles.css?v=101",
   "app.min.js?v=115",
   "config.js?v=16",
   "vendor/supabase-2.89.0.js",
