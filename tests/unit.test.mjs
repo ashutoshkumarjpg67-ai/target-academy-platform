@@ -20,6 +20,7 @@ import {
   publishTestPayload,
   answerSnapKey,
   istMonthPeriod,
+  normalizePeriod,
   roundCurrency,
   formatPayNote,
   computeFeeStatus,
@@ -103,6 +104,14 @@ test("core formatting helpers (istToday, plural, periodLabel, qtypeLabel, correc
   assert.equal(plural(1, "test", "tests"), "1 test");
   assert.equal(plural(3, "test", "tests"), "3 tests");
   assert.equal(periodLabel("Dec2026"), "Dec 2026");
+  // v126: har format ek hi period
+  assert.equal(normalizePeriod("December 2026"), "Dec 2026");
+  assert.equal(normalizePeriod("Dec-2026"), "Dec 2026");
+  assert.equal(normalizePeriod("12/2026"), "Dec 2026");
+  assert.equal(normalizePeriod("2026-12"), "Dec 2026");
+  assert.equal(normalizePeriod("Sep2026"), "Sep 2026");
+  assert.equal(normalizePeriod("kuch bhi"), null);
+  assert.equal(normalizePeriod("13/2026"), null);
   assert.equal(qtypeLabel("fill_blank"), "Fill in the blank");
   assert.equal(correctLabel({ qtype: "true_false", correct_answer: ["true"] }), "True");
   assert.deepEqual(firstErr({ error: null }, { error: { message: "boom" } }), { message: "boom" });

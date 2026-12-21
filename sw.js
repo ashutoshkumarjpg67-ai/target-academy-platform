@@ -4,20 +4,20 @@
 //    while refreshing in the background (zero 2.5s stall on slow mobile data).
 // 3) version.json always bypasses SW cache so update checks stay live.
 // 4) Web Push notifications for announcements, homework, live classes & tests.
-const CACHE_NAME = "ta-shell-v125";
+const CACHE_NAME = "ta-shell-v126";
 const SHELL_ASSETS = [
   "./",
   "index.html",
-  "styles.css?v=125",
-  "app.min.js?v=125",
+  "styles.css?v=126",
+  "app.min.js?v=126",
   "config.js?v=16",
   "vendor/supabase-2.89.0.js",
   "icon.svg?v=31",
   "manifest.webmanifest",
-  "js/core.js?v=5",
+  "js/core.js?v=6",
   "js/branding.js?v=1",
   "js/csv.js?v=3",
-  "js/media.js?v=1",
+  "js/media.js?v=2",
   "js/enhancements.js?v=5",
   "js/ai-format.js?v=1",
 ];

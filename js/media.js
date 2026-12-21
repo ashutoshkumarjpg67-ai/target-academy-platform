@@ -42,13 +42,13 @@ export function enhanceFilePicker(input, { imageOnly = false } = {}) {
       <button type="button" class="light fp-cam">📷 Camera</button>
       <button type="button" class="light fp-gal">${imageOnly ? "🖼️ Gallery" : "📁 File / Gallery"}</button>
     </div>
-    <div class="fp-name muted">No file chosen</div>`;
+    <div class="fp-name muted" style="display:none"></div>`;
   input.after(cam, wrap);
   const nameEl = wrap.querySelector(".fp-name");
   const pick = (f) => {
     if (!f) return;
     try { const dt = new DataTransfer(); dt.items.add(f); input.files = dt.files; } catch (_) {}
-    nameEl.textContent = `✔ ${f.name} (${fmtKB(f.size)})`;
+    nameEl.textContent = `✔ ${f.name} (${fmtKB(f.size)})`; nameEl.style.display = "";
   };
   wrap.querySelector(".fp-cam").onclick = () => cam.click();
   wrap.querySelector(".fp-gal").onclick = () => input.click();

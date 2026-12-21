@@ -15,8 +15,27 @@ export function safeLink(u) {
 
 export const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-export const periodLabel = (per) =>
-  String(per ?? "").replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(\d{4})\b/, "$1 $2");
+/* v126: period hamesha ek bandhe format "Dec 2026" me — "December 2026",
+   "Dec-2026", "Dec2026", "12/2026" sab ek hi period mane jayenge, warna
+   duplicate-month rok fail hoti thi. Samajh na aaye to null. */
+export function normalizePeriod(per) {
+  const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const FULL = {january:0,february:1,march:2,april:3,may:4,june:5,july:6,august:7,september:8,sept:8,october:9,november:10,december:11};
+  const s = String(per ?? "").trim();
+  let m = s.match(/^([A-Za-z]+)[\s\-\/]*(\d{4})$/);
+  if (m) {
+    const w = m[1].toLowerCase();
+    const i = w.length === 3 ? MONTHS.findIndex(x => x.toLowerCase() === w) : (FULL[w] ?? -1);
+    if (i >= 0) return `${MONTHS[i]} ${m[2]}`;
+    return null;
+  }
+  m = s.match(/^(\d{1,2})[\s\-\/](\d{4})$/);
+  if (m && +m[1] >= 1 && +m[1] <= 12) return `${MONTHS[+m[1] - 1]} ${m[2]}`;
+  m = s.match(/^(\d{4})[\s\-\/](\d{1,2})$/);
+  if (m && +m[2] >= 1 && +m[2] <= 12) return `${MONTHS[+m[2] - 1]} ${m[1]}`;
+  return null;
+}
+export const periodLabel = (per) => normalizePeriod(per) || String(per ?? "");
 
 export const qtypeLabel = (t) =>
   ({ mcq_single: "MCQ", mcq_multi: "MCQ (multi)", true_false: "True/False", fill_blank: "Fill in the blank", short: "Short answer", descriptive: "Long answer" }[t] || t || "");

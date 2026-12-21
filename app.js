@@ -1,8 +1,8 @@
 import { createClient } from "./vendor/supabase-2.89.0.js"; // v93: local pinned bundle (SW precache) — CDN round-trip gaya
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=16";
-import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, roundCurrency, formatPayNote, computeFeeStatus, createTTLStore, splitTTSChunks, parseSSEBuffer } from "./js/core.js?v=5";
+import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, normalizePeriod, roundCurrency, formatPayNote, computeFeeStatus, createTTLStore, splitTTSChunks, parseSSEBuffer } from "./js/core.js?v=6";
 import { downloadCSV } from "./js/csv.js?v=3";
-import { fmtKB, compressImageFile, enhanceFilePicker } from "./js/media.js?v=1";
+import { fmtKB, compressImageFile, enhanceFilePicker } from "./js/media.js?v=2";
 import { applyBrandLogo } from "./js/branding.js?v=1";
 import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, shareWhatsAppReport, cloudTTS, loadSnapshot, watchSnapshots, clearSnapshots, subscribeRealtime, unsubscribeRealtime } from "./js/enhancements.js?v=5";
 import { aiHTML } from "./js/ai-format.js?v=1";
@@ -374,19 +374,19 @@ function renderAuth(mode = "login") {
         <div class="ab-sub">Manikpur, Gopalganj</div>
       </div>
       <div class="card auth-card">
-        <h3 class="auth-h">${mode === "login" ? "लॉगिन करें" : "नया खाता बनाएँ"}</h3>
+        <h3 class="auth-h">${mode === "login" ? "Login" : "Create Account"}</h3>
         ${roleTabs}
-        ${mode === "signup" ? `<label>पूरा नाम</label><input id="f_name" autocomplete="name" placeholder="जैसे — रवि कुमार">` : ""}
-        <label>ईमेल</label>
+        ${mode === "signup" ? `<label>Full Name</label><input id="f_name" autocomplete="name" placeholder="e.g. Ravi Kumar">` : ""}
+        <label>Email</label>
         <input id="f_email" type="email" autocomplete="email" placeholder="you@example.com">
-        <label>पासवर्ड</label>
+        <label>Password</label>
         <div class="pw-wrap"><input id="f_pass" type="password" autocomplete="${mode === "login" ? "current-password" : "new-password"}" placeholder="••••••••"><button type="button" class="pw-eye" id="pwEye" aria-label="Show password">👁️</button></div>
-        ${mode === "login" ? `<div class="auth-row"><span class="muted txt-sm">लॉगिन याद रहेगा</span><button type="button" class="link" id="authForgot">Forgot Password?</button></div>` : ""}
+        ${mode === "login" ? `<div class="auth-row"><span class="muted txt-sm">You will stay logged in</span><button type="button" class="link" id="authForgot">Forgot Password?</button></div>` : ""}
         <div class="error" id="authErr"></div>
         <button class="gold w-full" id="authGo">${mode === "login" ? "Login" : "Create Account"}</button>
-        <div class="auth-or"><span>या</span></div>
+        <div class="auth-or"><span>or</span></div>
         <button type="button" class="btn-outline w-full" id="authSwap">${mode === "login" ? "Create Account" : "Login"}</button>
-        <p class="muted mt-md ta-center txt-xs">नया खाता छात्र के रूप में बनेगा।</p>
+        <p class="muted mt-md ta-center txt-xs">New account will be created as a student.</p>
       </div>
     </div>`;
   applyBrandLogo();
@@ -857,7 +857,8 @@ async function renderHome() {
     const attPresent = (att || []).filter(r => r.status === "present").length;
     const attPct = attTotal ? Math.round((attPresent / attTotal) * 100) : null;
     const attemptedIds = new Set((attempts || []).map(a => a.test_id));
-    const upcoming = (pubTests || []).filter(t => enrolledIds.includes(t.class_id) && !attemptedIds.has(t.id))
+    const liveIds = new Set((liveAtts || []).map(a => a.test_id));
+    const upcoming = (pubTests || []).filter(t => enrolledIds.includes(t.class_id) && !attemptedIds.has(t.id) && !liveIds.has(t.id))
       .sort((a, b) => (a.starts_at ? new Date(a.starts_at).getTime() : Infinity) - (b.starts_at ? new Date(b.starts_at).getTime() : Infinity));
     const nextTest = upcoming[0] || null;
     const feeDue = (feeRecs || []).reduce((s, r) => s + Math.max(0, +r.amount - +r.paid_amount), 0);
@@ -872,19 +873,19 @@ async function renderHome() {
       <div class="pw-hero" id="dashHead" role="button">
         <div class="avatar">${greetPhoto ? `<img src="${greetPhoto}" alt="" loading="lazy" decoding="async">` : esc(((profile.full_name || "T").trim()[0] || "?").toUpperCase())}</div>
         <div class="flex-1-min">
-          <div class="pw-hero-greet">नमस्ते, स्वागत है 👋</div>
+          <div class="pw-hero-greet">Welcome 👋</div>
           <div class="pw-hero-name">${esc(profile.full_name)}</div>
           <div class="pw-hero-badges">
             <span class="pw-batch-pill">🎓 ${clsNames ? esc(clsNames) : "Target Academy"}</span>
-            <span class="pw-batch-pill">⚡ ${attemptedIds.size} tests done</span>
+            <span class="pw-batch-pill">⚡ ${attemptedIds.size}/${(pubTests || []).length} tests done</span>
           </div>
         </div>
         <span class="pw-hero-chev">›</span>
       </div>
-      ${(() => { const la = (liveAtts || []).find(a => testById[a.test_id]); if (!la) return ""; const lt = testById[la.test_id]; return `<div class="card card-warn"><div class="resume-row"><div class="flex-1-min"><div class="fw-700">⏳ अधूरा टेस्ट</div><div class="muted mt-4">${esc(lt.title)}</div></div><button type="button" class="gold small" data-resume-test="${lt.id}">▶ Continue</button></div></div>`; })()}
+      ${(() => { const la = (liveAtts || []).find(a => testById[a.test_id]); if (!la) return ""; const lt = testById[la.test_id]; return `<div class="card card-warn"><div class="resume-row"><div class="flex-1-min"><div class="fw-700">⏳ Incomplete Test</div><div class="muted mt-4">${esc(lt.title)}</div></div><button type="button" class="gold small" data-resume-test="${lt.id}">▶ Continue</button></div></div>`; })()}
       ${mySubjList.length ? `
         <div class="pw-sec-head">
-          <div class="pw-sec-title">मेरे विषय</div>
+          <div class="pw-sec-title">My Subjects</div>
           <button type="button" class="pw-sec-more" data-go="study">View All ›</button>
         </div>
         <div class="pw-subj-grid">
@@ -900,7 +901,7 @@ async function renderHome() {
           }).join("")}
         </div>` : ""}
       <div class="pw-sec-head">
-        <div class="pw-sec-title">त्वरित सेवाएँ</div>
+        <div class="pw-sec-title">Quick Services</div>
       </div>
       <div class="pw-hub-grid">
         <div class="pw-hub-item" data-go="tutor"><div class="pw-hub-ic t-indigo">🤖</div><div class="pw-hub-lbl">AI Tutor</div></div>
@@ -913,26 +914,26 @@ async function renderHome() {
       ${examCdHTML()}
       ${streakCardHTML(me.id, { attemptsCount: attemptedIds.size, attPresent })}
       <div class="stile-grid">
-        <div class="stile" data-go="timetable"><span class="si2 t-blue">📅</span><div class="sl">आज की क्लास</div><div class="sv">${todayTT.length ? todayTT.length : "0"}</div><div class="ssub">${todayTT.length ? esc(subById[todayTT[0].subject_id]?.name || "क्लास") + " • " + String(todayTT[0].starts_at || "").slice(0, 5) : "आज खाली"}</div></div>
-        <div class="stile" data-go="tests"><span class="si2 t-indigo">📝</span><div class="sl">टेस्ट</div><div class="sv">${nextTest ? (nextTest.starts_at ? new Date(nextTest.starts_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" }) : "तैयार") : "—"}</div><div class="ssub">${nextTest ? esc(nextTest.title) : "सब पूरे"}</div></div>
-        <div class="stile" data-go="attendance"><span class="si2 t-green">✅</span><div class="sl">उपस्थिति</div><div class="sv">${attPct === null ? "—" : attPct + "%"}</div><div class="ssub">${attTotal ? attPresent + "/" + attTotal + " दिन" : "रिकॉर्ड नहीं"}</div></div>
-        <div class="stile" data-go="fees"><span class="si2 t-amber">₹</span><div class="sl">फ़ीस</div><div class="sv">${!hasFeeRecs ? "—" : feeDue > 0 ? "₹" + feeDue.toLocaleString("en-IN") : "₹0"}</div><div class="ssub" style="color:${!hasFeeRecs ? "var(--muted)" : feeDue > 0 ? "var(--bad)" : "var(--ok)"}; font-weight:700">${!hasFeeRecs ? "रिकॉर्ड नहीं" : feeDue > 0 ? "बकाया" : "क्लियर ✓"}</div></div>
+        <div class="stile" data-go="timetable"><span class="si2 t-blue">📅</span><div class="sl">Today's Class</div><div class="sv">${todayTT.length ? todayTT.length : "0"}</div><div class="ssub">${todayTT.length ? esc(subById[todayTT[0].subject_id]?.name || "Class") + " • " + String(todayTT[0].starts_at || "").slice(0, 5) : "No class today"}</div></div>
+        <div class="stile" data-go="tests"><span class="si2 t-indigo">📝</span><div class="sl">Tests</div><div class="sv">${nextTest ? (nextTest.starts_at ? new Date(nextTest.starts_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" }) : "Ready") : "—"}</div><div class="ssub">${nextTest ? esc(nextTest.title) : "All done"}</div></div>
+        <div class="stile" data-go="attendance"><span class="si2 t-green">✅</span><div class="sl">Attendance</div><div class="sv">${attPct === null ? "—" : attPct + "%"}</div><div class="ssub">${attTotal ? attPresent + "/" + attTotal + " days" : "रिकॉर्ड नहीं"}</div></div>
+        <div class="stile" data-go="fees"><span class="si2 t-amber">₹</span><div class="sl">Fees</div><div class="sv">${!hasFeeRecs ? "—" : feeDue > 0 ? "₹" + feeDue.toLocaleString("en-IN") : "₹0"}</div><div class="ssub" style="color:${!hasFeeRecs ? "var(--muted)" : feeDue > 0 ? "var(--bad)" : "var(--ok)"}; font-weight:700">${!hasFeeRecs ? "No record" : feeDue > 0 ? "Due" : "Clear ✓"}</div></div>
       </div>
-      <div class="card"><h3>🏆 हाल के परिणाम</h3>
+      <div class="card"><h3>🏆 Recent Results</h3>
         ${recent.length ? recent.map(a => { const t = testById[a.test_id]; return `<div class="frow"><div class="fic" style="background:${a.passed ? "#e6f7f0" : "#fee2e2"}">${a.passed ? "🏆" : "📝"}</div>
           <div class="flex-1-min"><div class="ft">${esc(t?.title || "टेस्ट")}</div><div class="fs">${t?.subject_id && subById[t.subject_id] ? esc(subById[t.subject_id].name) + " • " : ""}${new Date(a.submitted_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}</div></div>
-          <div style="text-align:right; flex:0 0 auto"><div style="font-weight:900; color:var(--ink)">${a.score}/${a.max_score}</div>${pillFor(+a.percent || 0)}</div></div>`; }).join("") : emptyStateHTML("📝", "अभी कोई टेस्ट नहीं दिया है", "पहला टेस्ट देकर अपनी तैयारी की शुरुआत करें।")}
+          <div style="text-align:right; flex:0 0 auto"><div style="font-weight:900; color:var(--ink)">${a.score}/${a.max_score}</div>${pillFor(+a.percent || 0)}${liveIds.has(a.test_id) ? `<div class="fs" style="color:var(--bad); font-weight:700">⏳ Incomplete attempt</div>` : ""}</div></div>`; }).join("") : emptyStateHTML("📝", "अभी कोई टेस्ट नहीं दिया है", "पहला टेस्ट देकर अपनी तैयारी की शुरुआत करें।")}
         <div class="row mt-md">
           <button data-go="tests">View All Tests ›</button>
           <button type="button" class="wa-btn" id="homeWaReport">📲 WhatsApp Report</button>
         </div>
       </div>
-      ${myLives.length ? `<div class="card"><h3>📺 आने वाली Live Classes</h3>
+      ${myLives.length ? `<div class="card"><h3>📺 Upcoming Live Classes</h3>
         ${myLives.map(l => { const isLive = new Date(l.starts_at).getTime() <= Date.now(); return `<div class="frow"><div class="fic t-red">📺</div>
           <div class="flex-1"><div class="ft">${esc(l.title)}</div><div class="fs">${esc((myClasses.find(c => c.id === l.class_id) || {}).name || "")} • 🕐 ${new Date(l.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div></div>
           ${isLive ? `<button class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">Coming Soon</span>`}</div>`; }).join("")}
       </div>` : ""}
-      <div class="card"><h3>📢 अपडेट व सूचनाएँ</h3>
+      <div class="card"><h3>📢 Updates & Notices</h3>
         <div class="hubrow" data-nav="homework"><span class="hic t-green">📒</span><span class="hub-tx"><span class="hub-t">Homework</span><span class="hub-d">${hwPending ? hwPending + " होमवर्क करना बाकी है" : "सारा होमवर्क पूरा है 🎉"}</span></span>${hwPending ? `<span class="pill gold">${hwPending} pending</span>` : ""}<span class="arr">›</span></div>
         ${(anns || []).slice(0, 2).map(a => `<div class="hubrow" data-nav="notif"><span class="hic t-amber">📢</span><span class="hub-tx"><span class="hub-t">${esc(a.title)}</span><span class="hub-d">${new Date(a.created_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}${a.body ? " • " + esc(a.body) : ""}</span></span><span class="pill ${annCatMeta[annCatOf(a)].pill}">${ANN_CAT_EN[annCatOf(a)] || annCatOf(a)}</span><span class="arr">›</span></div>`).join("")}
         ${!hwPending && !(anns || []).length ? `<p class="muted mt-4">कोई नया अपडेट नहीं है।</p>` : ""}
@@ -1036,7 +1037,7 @@ async function renderHome() {
       <div class="stile" data-go="fees"><span class="si2 t-green">💰</span><div class="sl">फ़ीस — इस माह वसूली</div><div class="sv">₹${monthFees.toLocaleString("en-IN")}</div><div class="ssub" style="color:${totalDueAll > 0 ? "var(--bad)" : "var(--ok)"}; font-weight:800">कुल बकाया ₹${totalDueAll.toLocaleString("en-IN")}</div></div>
       <div class="stile" data-go="doubts"><span class="si2 t-red">❓</span><div class="sl">बिना-जवाब Doubts</div><div class="sv">${dc ?? 0}</div><div class="ssub">${dc ? "जवाब का इंतज़ार है" : "सभी सवालों के जवाब मिल गए 🎉"}</div></div>
     </div>
-    <div class="card"><h3>⚡ त्वरित कार्य • Quick Actions</h3>
+    <div class="card"><h3>⚡ Quick Actions</h3>
       <div class="qa-grid3">
         ${profile.role === "admin" ? `<div class="qa" data-go="users"><div class="qi t-amber">👥</div><div class="ql">Add Student</div></div>` : ""}
         <div class="qa" data-go="attendance"><div class="qi t-green">✅</div><div class="ql">Mark Attendance</div></div>
@@ -1046,18 +1047,18 @@ async function renderHome() {
         <div class="qa" data-go="manage"><div class="qi t-blue">📢</div><div class="ql">Send Notice</div></div>
       </div>
     </div>
-    <div class="card"><h3>🗓️ आज की कक्षाएँ</h3>
+    <div class="card"><h3>🗓️ Today's Classes</h3>
       ${todayClasses.length ? todayClasses.map(e => `<div class="frow"><div class="fic t-blue">🕐</div>
         <div class="flex-1-min"><div class="ft">${esc(subNameS(e.subject_id))}</div><div class="fs">${esc(clsNameS(e.class_id))} • ${String(e.starts_at || "").slice(0, 5)} – ${String(e.ends_at || "").slice(0, 5)}</div></div>
         <button class="light small" data-go="timetable">Timetable</button></div>`).join("") : `<p class="muted m-0">आज कोई क्लास समय-सारणी में नहीं है।</p>`}
     </div>
-    <div class="card"><h3>📊 Academy एक नज़र में</h3>
+    <div class="card"><h3>📊 Academy at a Glance</h3>
       <div class="stats">
         <div class="stat"><div class="si t-blue">👥</div><div class="n">${sc ?? 0}</div><div class="l">छात्र</div></div>
         <div class="stat"><div class="si t-amber">❓</div><div class="n">${qc ?? 0}</div><div class="l">प्रश्न बैंक</div></div>
         <div class="stat"><div class="si t-red">📝</div><div class="n">${tc ?? 0}</div><div class="l">टेस्ट</div></div>
       </div></div>
-    <div class="card"><h3>📌 आज का काम</h3>
+    <div class="card"><h3>📌 Today's Work</h3>
       <div class="frow" data-go="doubts" style="cursor:pointer"><div class="fic t-red">❓</div>
         <div class="flex-1"><div class="ft">Doubts</div><div class="fs">जवाब बाकी</div></div>
         <span class="pill ${dc ? "red" : "green"}">${dc ?? 0}</span></div>
@@ -1073,7 +1074,7 @@ async function renderHome() {
         <div class="flex-1"><div class="ft">${esc(l.title)}</div><div class="fs">${esc((myClasses.find(c => c.id === l.class_id) || {}).name || "")} • 🕐 ${new Date(l.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div></div>
         ${isLive ? `<button class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">Coming Soon</span>`}</div>`; }).join("")}
     </div>` : ""}
-    <div class="card"><h3>🕘 हाल की गतिविधि</h3>
+    <div class="card"><h3>🕘 Recent Activity</h3>
       ${(recentUsers || []).map(u => `<div class="act"><div class="ai t-blue">👤</div>
         <div><div class="at">नया खाता: ${esc(u.full_name)} (${esc(roleName(u.role))})</div>
         <div class="as">${new Date(u.created_at).toLocaleString("en-IN")}</div></div></div>`).join("")}
@@ -1087,7 +1088,7 @@ async function renderHome() {
         <div class="flex-1"><div class="at">${esc(a.title)}</div><div class="as">${esc(a.body || "")}</div></div><span class="pill ${annCatMeta[annCatOf(a)].pill}">${ANN_CAT_EN[annCatOf(a)] || annCatOf(a)}</span></div>`).join("")}
       ${!(recentUsers || []).length && !(recentAttempts || []).length && !(recentFees || []).length ? `<p class="muted">अभी कोई गतिविधि नहीं है।</p>` : ""}
     </div>
-    <div class="card"><h3>🧭 सभी सेवाएँ</h3>
+    <div class="card"><h3>🧭 All Services</h3>
       <div class="hubrow" data-go="top"><span class="hic t-amber">🏆</span><span class="hub-tx"><span class="hub-t">Leaderboard</span><span class="hub-d">टॉप छात्र</span></span><span class="arr">›</span></div>
       <div class="hubrow" data-go="tests"><span class="hic t-red">📊</span><span class="hub-tx"><span class="hub-t">Test Results</span><span class="hub-d">सभी परिणाम</span></span><span class="arr">›</span></div>
       <div class="hubrow" data-go="more"><span class="hic t-blue">☰</span><span class="hub-tx"><span class="hub-t">सभी सेवाएँ</span><span class="hub-d">Video Studio, प्रबंध व सेटिंग्स</span></span><span class="arr">›</span></div>
@@ -1490,8 +1491,10 @@ async function renderFees(retryingPage = false) {
     const due = Math.max(0, +r.amount - +r.paid_amount);
     const cls = clsNameOf(r.class_id);
     const tName = TYPE_HI[r.fee_type] || r.fee_type;
-    if (+r.paid_amount > 0 && due === 0) {
-      return `🙏 नमस्ते! Target Academy Coaching Centre — फ़ीस रसीद ✅\n\nछात्र: ${nameOf(r.student_id)}${cls ? ` (${cls})` : ""}\nफ़ीस: ${tName} — ${periodLabel(r.period)}\nजमा: ₹${fmtINR(r.paid_amount)} / ₹${fmtINR(r.amount)}\nस्थिति: पूरी फ़ीस जमा हो गई है ✅\n\nधन्यवाद! 🙏`;
+    if (+r.paid_amount > 0) {
+      const pays = ledgerOf(r.id);
+      const rcpt = pays.length && pays[pays.length - 1].id ? `#${pays[pays.length - 1].id}` : `#FR-${r.id}`;
+      return `🙏 नमस्ते! Target Academy Coaching Centre — फ़ीस रसीद ✅\n\nरसीद नं.: ${rcpt}\nछात्र: ${nameOf(r.student_id)}${cls ? ` (${cls})` : ""}\nफ़ीस: ${tName} — ${periodLabel(r.period)}\nजमा: ₹${fmtINR(r.paid_amount)} / ₹${fmtINR(r.amount)}\n${due === 0 ? "स्थिति: पूरी फ़ीस जमा हो गई है ✅" : `बाकी: ₹${fmtINR(due)}`}\n\nधन्यवाद! 🙏`;
     }
     return `🙏 नमस्ते! Target Academy Coaching Centre — फ़ीस अनुस्मारक 🧾\n\nछात्र: ${nameOf(r.student_id)}${cls ? ` (${cls})` : ""}\nफ़ीस: ${tName} — ${periodLabel(r.period)}\nकुल: ₹${fmtINR(r.amount)}${+r.paid_amount > 0 ? ` | जमा: ₹${fmtINR(r.paid_amount)}` : ""}\nबकाया: ₹${fmtINR(due)}${r.due_date ? `\nदेय तिथि: ${r.due_date}` : ""}\n\nकृपया समय पर फ़ीस जमा करें। धन्यवाद! 🙏`;
   };
@@ -1656,7 +1659,7 @@ async function renderFees(retryingPage = false) {
       <div class="fee-acts">
         ${!isPaid ? `<button type="button" class="small fee-act-main" data-fcollect="${r.id}">💰 Collect ₹${fmtINR(due)}</button>` : ""}
         <button type="button" class="light small" data-fprint="${r.id}">🖨 रसीद</button>
-        <a class="fee-wa-link" href="${waLink(sPhone, waMessage(r))}" target="_blank" rel="noopener">📲 ${isPaid ? "Receipt" : "Remind"}</a>
+        <a class="fee-wa-link" href="${waLink(sPhone, waMessage(r))}" target="_blank" rel="noopener">📲 ${+r.paid_amount > 0 ? "Receipt" : "Remind"}</a>
         <button type="button" class="light small" data-ledger="${r.id}">🧾 Ledger${paysCount ? ` (${paysCount})` : ""}</button>
         <button type="button" class="light small" data-fedit="${r.id}">✏️ Edit</button>
         ${isAdmin ? `<button type="button" class="light small txt-bad" data-fdel="${r.id}" title="Delete Fee Record">🗑</button>` : ""}
@@ -1674,7 +1677,7 @@ async function renderFees(retryingPage = false) {
     <div class="card fee-summary">
       <div class="fee-sum-head">
         <div>
-          <h3 class="m-0">💰 फ़ीस प्रबंधन${esc(filterScopeLabel)}</h3>
+          <h3 class="m-0">💰 Fee Management${esc(filterScopeLabel)}</h3>
           <p class="muted mt-4 mb-0 txt-sm">कुल ${cntAll} रिकॉर्ड • हर भुगतान व बदलाव पर छात्र को ऑटो नोटिफ़िकेशन</p>
         </div>
         <div class="fee-head-acts">
@@ -1751,7 +1754,7 @@ async function renderFees(retryingPage = false) {
 
     ${feeAdminTab === "create" ? `
       <div class="card">
-        <h3 class="mt-0">➕ नई फ़ीस बनाएँ</h3>
+        <h3 class="mt-0">➕ Create New Fee</h3>
         <p class="muted mt-0 mb-12 txt-sm">पूरी कक्षा, किसी एक छात्र, या चुने हुए छात्रों के लिए तुरंत फ़ीस जनरेट करें।</p>
         <div class="seg-tabs mb-12">
           <button type="button" class="${feeCreateMode === "class" ? "on" : ""}" data-fcmode="class">👥 पूरी कक्षा</button>
@@ -1801,7 +1804,7 @@ async function renderFees(retryingPage = false) {
 
     ${feeAdminTab === "plans" ? `
       <div class="card">
-        <h3 class="mt-0">⚙️ कक्षा के अनुसार फ़ीस रेट</h3>
+        <h3 class="mt-0">⚙️ Class-wise Fee Rates</h3>
         <p class="muted mt-0 mb-12 txt-sm">हर कक्षा का मासिक व वार्षिक रेट तय करें — नई फ़ीस बनाते समय राशि अपने-आप भर जाएगी। रेट हटाने के लिए बॉक्स खाली छोड़कर Save दबाएँ।</p>
         <div class="fee-plan-grid">
           ${myClasses.map(c => `<div class="fee-plan-card">
@@ -1821,7 +1824,7 @@ async function renderFees(retryingPage = false) {
 
     ${feeAdminTab === "deleted" && isAdmin ? `
       <div class="card">
-        <h3 class="mt-0">🗑 हटाए गए फ़ीस रिकॉर्ड (Audit Log)</h3>
+        <h3 class="mt-0">🗑 Deleted Fee Records (Audit Log)</h3>
         <p class="muted mt-0 mb-12 txt-sm">सुरक्षा व ऑडिट के लिए सॉफ्ट-डिलीट किए गए पिछले 50 फ़ीस रिकॉर्ड यहाँ सुरक्षित रहते हैं।</p>
         <div class="fee-list mb-0">
           ${deletedRecs.length ? deletedRecs.map(d => `<div class="fee-del-card">
@@ -2018,10 +2021,10 @@ async function renderFees(retryingPage = false) {
     if (errEl) errEl.textContent = "";
     const amount = roundCurrency(document.getElementById("fe_amt_" + rid)?.value);
     const feeType = document.getElementById("fe_type_" + rid)?.value || rec.fee_type;
-    const period = periodLabel((document.getElementById("fe_per_" + rid)?.value || "").trim());
+    const period = normalizePeriod((document.getElementById("fe_per_" + rid)?.value || "").trim());
     const dueDate = document.getElementById("fe_due_" + rid)?.value || null;
     if (!amount) { if (errEl) errEl.textContent = "राशि 0 से बड़ी सही संख्या रखें"; return; }
-    if (!period) { if (errEl) errEl.textContent = "अवधि (Period) खाली नहीं हो सकती"; return; }
+    if (!period) { if (errEl) errEl.textContent = "Period sahi format me likhen — jaise Dec 2026"; return; }
     if (amount < (+rec.paid_amount || 0)) {
       if (errEl) errEl.textContent = `राशि जमा ₹${fmtINR(rec.paid_amount)} से कम नहीं हो सकती — पहले गलत भुगतान Reverse करें`;
       return;
@@ -2200,10 +2203,10 @@ async function renderFees(retryingPage = false) {
     err.textContent = "";
     const cid = +fgClass.value;
     const type = fgType.value;
-    const period = periodLabel(document.getElementById("fg_period").value.trim());
+    const period = normalizePeriod(document.getElementById("fg_period").value.trim());
     const amount = roundCurrency(document.getElementById("fg_amount").value);
     const due = document.getElementById("fg_due").value || null;
-    if (!period || !amount) { err.textContent = "अवधि (Period) भरें और राशि 0 से बड़ी सही संख्या रखें"; return; }
+    if (!period || !amount) { err.textContent = "Period sahi format me likhen (jaise Dec 2026) aur amount 0 se bada rakhen"; return; }
 
     let targets = [];
     if (feeCreateMode === "student") {
@@ -2335,7 +2338,7 @@ async function renderQBank(subjects, chapters) {
       <div class="row mb-10"><input type="search" id="q_search" value="${esc(qBankSearch)}" placeholder="🔍 प्रश्न खोजें…" style="flex:2"><button class="light" id="q_search_btn">Search</button>${qBankSearch ? `<button class="light" id="q_search_clear">Clear</button>` : ""}</div>
       <div class="row mb-10">
         <select id="q_fclass" style="flex:1"><option value="">सभी कक्षाएँ</option>${myClasses.map(c => `<option value="${c.id}" ${String(qBankClass) === String(c.id) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
-        <select id="q_fsubject" style="flex:1"><option value="">सभी विषय</option>${subjects.filter(s => !qBankClass || s.class_id === +qBankClass).map(s => `<option value="${s.id}" ${String(qBankSubject) === String(s.id) ? "selected" : ""}>${esc(subjLabel(s))}</option>`).join("")}</select>
+        <select id="q_fsubject" style="flex:1"><option value="">All Subjects</option>${subjects.filter(s => !qBankClass || s.class_id === +qBankClass).map(s => `<option value="${s.id}" ${String(qBankSubject) === String(s.id) ? "selected" : ""}>${esc(subjLabel(s))}</option>`).join("")}</select>
       </div>
       <div id="q_edit_banner" class="hidden" style="background:#fdf3d7;border-radius:10px;padding:8px 12px;margin-bottom:10px"></div>
       <label>Type</label>
@@ -2613,7 +2616,7 @@ async function renderUsers() {
       <button class="gold w-full" id="ns_add">Create Student</button>
       <button class="light w-full mt-sm" id="ns_cancel">Cancel</button>
     </div>
-    <div class="card v45rows"><h3>👥 All Users • सभी उपयोगकर्ता (${(users || []).length})</h3>
+    <div class="card v45rows"><h3>👥 All Users (${(users || []).length})</h3>
     <p>Change roles and add students to classes from here.</p>
     <div class="v45-tools">
       <input type="search" id="uSearch" placeholder="🔍 नाम, फ़ोन या क्लास खोजें…">
@@ -3099,11 +3102,11 @@ async function renderStudy(force) {
         <select id="fSubj" aria-label="विषय"><option value="">विषय: सभी</option>${subjOpts.map(s => `<option value="${s.id}" ${s.id === studySubjId ? "selected" : ""}>${esc(subjLabel(s))}</option>`).join("")}</select>
         <select id="fChap" aria-label="अध्याय" ${studySubjId ? "" : "disabled"}><option value="">${studySubjId ? "अध्याय: सभी" : "अध्याय: पहले विषय चुनें"}</option>${chapOpts.map(c => `<option value="${c.id}" ${c.id === studyChapId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
       </div>
-      ${recentItems.length && !qLow && studyTab === "notes" ? `<div class="card"><h3>🕘 हाल में देखे गए</h3>${recentItems.map(x => rowHTML(x, true)).join("")}</div>` : ""}
+      ${recentItems.length && !qLow && studyTab === "notes" ? `<div class="card"><h3>🕘 Recently Viewed</h3>${recentItems.map(x => rowHTML(x, true)).join("")}</div>` : ""}
       <div class="card"><h3>${{notes:"📗 Notes",pdf:"📕 PDF",worksheet:"📝 Worksheets",videos:"🎬 Videos",more:"📚 More Material"}[studyTab] || "📚 Material"} (${tabList.length})</h3>
         ${tabList.map(x => rowHTML(x)).join("") || `<p class="muted m-0">${emptyMsg}</p>`}
       </div>
-      <div class="card"><h3>📊 विषयों में मेरी प्रगति</h3>
+      <div class="card"><h3>📊 My Subject Progress</h3>
         ${progressHTML || `<p class="muted m-0">${studySubjId ? `${esc(subName(studySubjId))} में अभी notes/material नहीं हैं — आते ही प्रगति यहाँ दिखेगी।` : "अभी notes/material नहीं हैं — आते ही प्रगति यहाँ दिखेगी।"}</p>`}
       </div>`;
     document.getElementById("fCls").onchange = (e) => { studyClassId = e.target.value ? +e.target.value : null; studySubjId = null; studyChapId = null; renderStudy(); };
@@ -3355,7 +3358,7 @@ async function renderFeesStudent() {
   const ledgerDate2 = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
   const ledgerSum = ledgerPays.reduce((s, p) => s + +p.amount, 0);
   const ledgerCard = `
-      <div class="card"><h3 class="mt-0">🧾 भुगतान रजिस्टर • Payment Ledger</h3>
+      <div class="card"><h3 class="mt-0">🧾 Payment Ledger</h3>
         <p class="muted mt-0 mb-8">हर भुगतान की प्रविष्टि — सबसे पुरानी पहले। Ledger total ₹${ledgerSum.toLocaleString("en-IN")} • Record paid total ₹${totalPaid.toLocaleString("en-IN")}${ledgerPays.length ? (Math.abs(ledgerSum - totalPaid) < 0.01 ? " ✅" : " ⚠️ totals differ — please tell the academy") : ""}</p>
         ${ledgerErr ? `<p style="color:var(--bad); font-weight:700; margin:0">⚠️ भुगतान रजिस्टर load नहीं हो पाया — ये "कोई भुगतान नहीं" नहीं है। Internet जाँचकर दोबारा खोलें।</p>` : ledgerPays.map(p => { const r = recById[p.fee_record_id] || {}; return `<div class="item"><div style="display:flex; gap:10px; align-items:center">
           <div class="nicon t-green">🧾</div>
@@ -3434,7 +3437,7 @@ async function renderFeesStudent() {
       ${feesTab === "monthly" ? `
         <div class="fee-list">${[...monthly, ...others].map(feeRow).join("") || `<div class="card"><p class="muted m-0 ta-center">अभी कोई फ़ीस रिकॉर्ड नहीं है।</p></div>`}</div>`
       : `
-        <div class="card"><h3 class="mt-0">🧾 भुगतान रसीदें • Payment Receipts</h3>
+        <div class="card"><h3 class="mt-0">🧾 Payment Receipts</h3>
           ${ledgerErr ? `<p style="color:var(--bad); font-weight:700; margin:0">⚠️ रसीदें load नहीं हो पाईं — ये "कोई भुगतान नहीं" नहीं है। Internet जाँचकर दोबारा खोलें।</p>`
           : ledgerPays.length ? ledgerPays.slice().reverse().map(p => { const r = recById[p.fee_record_id] || {}; return `<div class="item"><div style="display:flex; gap:10px; align-items:center">
             <div class="nicon t-green">🧾</div>
@@ -3563,7 +3566,17 @@ async function renderTests(force, filterOnly = false) {
 
   const subById = {}; (subjects || []).forEach(s => { subById[s.id] = s; });
   const clsNameOf = (cid) => (myClasses.find(c => c.id === cid) || {}).name || "";
-  const isDoneTest = (t) => attemptsOf(t.id).some(a => a.status !== "in_progress");
+  // v126: Done = submitted, jaanch baaki nahi, adhura attempt bhi nahi.
+  // Pending me adhure attempts aur jaanch-baaki dono gine jayenge.
+  const isDoneTest = (t) => {
+    const mine = attemptsOf(t.id);
+    const submitted = mine.filter(a => a.status !== "in_progress");
+    if (!submitted.length) return false;
+    if (mine.some(a => a.status === "in_progress")) return false;
+    const best = submitted.reduce((b, a) => (+a.percent || 0) > (+b.percent || 0) ? a : b);
+    if (pendingAttemptIds && pendingAttemptIds.has(best.id)) return false;
+    return true;
+  };
 
   // Summary KPIs
   const totalCount = allTests.length;
@@ -3634,6 +3647,7 @@ async function renderTests(force, filterOnly = false) {
       <div class="test-chips">
         <span class="tchip">⏱ ${isUnlimitedTime(t.duration_minutes) ? "Unlimited" : `${t.duration_minutes}m`}</span>
         <span class="tchip">🎯 ${t.total_marks} marks</span>
+        ${t.passing_percent != null ? `<span class="tchip">✅ Pass ${t.passing_percent}%</span>` : ""}
         ${t.instant_feedback ? `<span class="tchip tchip-acc">⚡ Practice</span>` : ""}
         ${!t.max_attempts ? `<span class="tchip">♾️ Unlimited</span>` : `<span class="tchip">🔁 Max ${t.max_attempts}</span>`}
         ${+t.negative_marking ? `<span class="tchip tchip-bad">−${t.negative_marking}</span>` : ""}
@@ -3645,7 +3659,7 @@ async function renderTests(force, filterOnly = false) {
           <span class="pill ${best.passed ? "green" : "red"}">${best.passed ? "Pass ✅" : "Retry 💪"}</span>
         </div>
         <div class="prog fee-bar"><div style="width:${Math.min(100, Math.round(+best.percent || 0))}%; background:${best.passed ? "var(--ok)" : "var(--bad)"}"></div></div>
-        ${+latest.max_score !== +t.total_marks ? `<div class="fee-meta mt-xs">ℹ️ इस test के questions बाद में update हुए हैं — पुराना score ${latest.max_score} marks पर था, अब test ${t.total_marks} marks का है।</div>` : ""}
+        ${(+latest.max_score !== +t.total_marks || +best.max_score !== +t.total_marks) ? `<div class="fee-meta mt-xs">ℹ️ इस test के questions बाद में update हुए हैं — पुराना score ${best.max_score} marks पर था, अब test ${t.total_marks} marks का है।</div>` : ""}
         ${submitted.length >= 1 ? `<div class="fee-meta mt-xs">📊 पहला प्रयास: <b>${submitted[submitted.length - 1].score}/${submitted[submitted.length - 1].max_score} (${Math.round(+submitted[submitted.length - 1].percent || 0)}%)</b> • कुल ${submitted.length} ${submitted.length === 1 ? "attempt" : "attempts"}</div>
         <details style="margin-top:4px"><summary class="muted" style="cursor:pointer; font-size:12.5px">📜 पुराने attempts देखें</summary>
         ${submitted.map((a, i) => `<div class="fee-meta" style="display:flex; justify-content:space-between; gap:8px; padding:4px 0"><span>${i === 0 ? "Latest" : "Attempt " + (submitted.length - i)}${a.submitted_at ? " • " + new Date(a.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span><span><b>${a.score}/${a.max_score} (${Math.round(+a.percent || 0)}%)</b> <button type="button" class="light small" data-tresult="${a.id}:${t.id}">Result</button></span></div>`).join("")}</details>` : ""}
@@ -3707,13 +3721,13 @@ async function renderTests(force, filterOnly = false) {
     <div class="card fee-summary">
       <div class="stats">
         ${isStaff() ? `
-          <div class="stat"><div class="si t-blue">📝</div><div class="n">${totalCount}</div><div class="l">कुल टेस्ट</div></div>
+          <div class="stat"><div class="si t-blue">📝</div><div class="n">${totalCount}</div><div class="l">Total Tests</div></div>
           <div class="stat"><div class="si t-green">🟢</div><div class="n txt-ok">${pubCount}</div><div class="l">Live</div></div>
           <div class="stat"><div class="si t-amber">🟡</div><div class="n">${draftCount}</div><div class="l">Draft</div></div>
         ` : `
-          <div class="stat"><div class="si t-blue">📝</div><div class="n">${totalCount}</div><div class="l">कुल टेस्ट</div></div>
-          <div class="stat"><div class="si t-green">✅</div><div class="n txt-ok">${doneCount}</div><div class="l">पूरे किए</div></div>
-          <div class="stat"><div class="si t-amber">🏆</div><div class="n">${submittedAll.length ? avgPct + "%" : "—"}</div><div class="l">औसत स्कोर</div></div>
+          <div class="stat"><div class="si t-blue">📝</div><div class="n">${totalCount}</div><div class="l">Total Tests</div></div>
+          <div class="stat"><div class="si t-green">✅</div><div class="n txt-ok">${doneCount}</div><div class="l">Completed</div></div>
+          <div class="stat"><div class="si t-amber">🏆</div><div class="n">${submittedAll.length ? avgPct + "%" : "—"}</div><div class="l">Average Score</div></div>
         `}
       </div>
       ${!isStaff() && totalCount ? `<div class="prog mt-md"><div style="width:${donePct}%"></div></div>` : ""}
@@ -3727,9 +3741,9 @@ async function renderTests(force, filterOnly = false) {
     ${(!isStaff() || testViewTab === "list") ? `
       <div class="card" style="padding:14px 16px">
         <div class="row mb-10">
-          <input type="search" id="testSearchIn" value="${esc(testSearch)}" placeholder="🔍 टेस्ट खोजें…" style="flex:2 1 180px">
+          <input type="search" id="testSearchIn" value="${esc(testSearch)}" placeholder="🔍 Search tests…" style="flex:2 1 180px">
           ${presentSubs.length ? `<select id="testSubjFilter" style="flex:1 1 130px">
-            <option value="">सभी विषय</option>
+            <option value="">All Subjects</option>
             ${presentSubs.map(s => `<option value="${s.id}" ${String(testFilterSubj) === String(s.id) ? "selected" : ""}>${esc(subjLabel(s))}</option>`).join("")}
           </select>` : ""}
         </div>
@@ -3745,11 +3759,12 @@ async function renderTests(force, filterOnly = false) {
           `}
         </div>
       </div>
+      ${(testSearch.trim() || testFilterSubj || (!isStaff() && testFilterStatus !== "all")) ? `<div class="card" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center; gap:8px"><span class="muted">🔍 Filter applied — showing ${filteredTests.length} of ${totalCount} tests</span><button type="button" class="light small" id="testClearFilters">✖ Clear filters</button></div>` : ""}
       ${groupedTests()}
       <div id="tResults"></div>
     ` : `
       <div class="card">
-        <h3>➕ नया टेस्ट बनाएँ</h3>
+        <h3>➕ Create New Test</h3>
         <label>टेस्ट का नाम</label><input id="t_title" placeholder="जैसे — Science Chapter 5 Test">
         <div class="row">
           <div><label>कक्षा</label><select id="t_class">${myClasses.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></div>
@@ -3796,6 +3811,8 @@ async function renderTests(force, filterOnly = false) {
   };
   const tsSub = document.getElementById("testSubjFilter");
   if (tsSub) tsSub.onchange = () => { testFilterSubj = tsSub.value; renderTests(false, true); };
+  const tClear = document.getElementById("testClearFilters");
+  if (tClear) tClear.onclick = () => { testSearch = ""; testFilterSubj = ""; testFilterStatus = "all"; renderTests(false, true); };
 
   if (isStaff() && testViewTab === "create") {
     const picker = document.getElementById("t_picker");
@@ -4175,7 +4192,7 @@ async function renderTestResults(testId) {
   const testTitle = testRow?.title || "Test";
   const resStatus = (a) => a.status === "in_progress" ? "In Progress" : (a.passed ? "Pass" : "Fail");
   host.innerHTML = `<div class="card pol-sec v45rows">
-    <div class="v45-head"><h3>🏆 Results • परिणाम — ${esc(testTitle)}</h3>
+    <div class="v45-head"><h3>🏆 Results — ${esc(testTitle)}</h3>
       <span style="display:flex; gap:6px"><button class="light small" id="resCsvBtn">⬇ CSV Download</button><button class="light small" id="resPrintBtn">🖨 Print</button></span></div>
     ${(attempts && attempts.length) ? attempts.map(a => `<div class="item"><div>
       <div class="t">${esc(nameOf(a.student_id))}</div>
@@ -4233,7 +4250,7 @@ async function renderGrading() {
   const list = rows || [];
   $app.innerHTML = `
     <div class="card">
-      <h3 class="mt-0">✏️ Grading • जाँच — ${gradingFilter === "pending" ? "Pending" : "Graded"}</h3>
+      <h3 class="mt-0">✏️ Grading — ${gradingFilter === "pending" ? "Pending" : "Graded"}</h3>
       <p class="muted">Short और descriptive जवाब यहाँ Pending में जाँचे जाते हैं। MCQ-multi अपने-आप auto-score होकर Graded टैब में दिखते हैं (जहाँ आप चाहें तो आंशिक अंक दे सकते हैं)। Marks देने के बाद छात्र का total अपने आप update हो जाएगा।</p>
       <div class="mtabs">
         <button class="chip ${gradingFilter === "pending" ? "on" : ""}" data-gf="pending">⏳ Pending</button>
@@ -4460,15 +4477,17 @@ function confirmStartTest(test, myAttempts) {
   ov.innerHTML = `<div class="pal-sheet">
     <div class="pal-head"><b>📝 ${esc(test.title)}</b><button class="light small" id="csClose">✕</button></div>
     <div class="drow"><span class="dl">Mode</span><span class="dv">${test.instant_feedback ? "⚡ Practice — उत्तर चुनते ही सही/गलत + व्याख्या (multi-select में Check Answer दबाने के बाद), final उत्तर बदल नहीं सकते" : "🎓 Exam — सही उत्तर Submit के बाद दिखेंगे"}</span></div>
-    <div class="drow"><span class="dl">प्रश्न</span><span class="dv" id="csQCount">…</span></div>
-    <div class="drow"><span class="dl">कुल अंक</span><span class="dv">${test.total_marks}</span></div>
-    <div class="drow"><span class="dl">समय</span><span class="dv">${isUnlimitedTime(test.duration_minutes) ? "Unlimited" : test.duration_minutes + " मिनट"}</span></div>
+    <div class="drow"><span class="dl">Questions</span><span class="dv" id="csQCount">…</span></div>
+    <div class="drow"><span class="dl">Total Marks</span><span class="dv">${test.total_marks}</span></div>
+    <div class="drow"><span class="dl">Time</span><span class="dv">${isUnlimitedTime(test.duration_minutes) ? "Unlimited" : test.duration_minutes + " min"}</span></div>
     <div class="drow"><span class="dl">Attempts</span><span class="dv">${test.max_attempts ? `${submitted.length}/${test.max_attempts} उपयोग हुए • ${left} बचे` : "Unlimited"}</span></div>
     ${test.passing_percent != null ? `<div class="drow"><span class="dl">Pass</span><span class="dv">${test.passing_percent}%</span></div>` : ""}
     ${+test.negative_marking ? `<div class="drow"><span class="dl">Negative marking</span><span class="dv">−${test.negative_marking} हर गलत उत्तर पर</span></div>` : ""}
     ${expired ? `<p class="muted">⏰ आपका पिछला attempt समय खत्म होने से रुका था — शुरू करने पर वह पहले जमा (submit) हो जाएगा, फिर नया attempt मिलेगा।</p>`
       : live ? `<p class="muted">▶ आपका attempt पहले से चल रहा है — वहीं से आगे बढ़ेंगे, timer वही रहेगा।</p>`
-      : `<p class="muted">Timer&nbsp;<b>शुरू करें</b>&nbsp;दबाने के बाद ही चलेगा। प्रश्न skip कर सकते हैं, review के लिए mark कर सकते हैं, और उत्तर बाद में बदल सकते हैं।</p>`}
+      : test.instant_feedback
+        ? `<p class="muted">Timer <b>Start</b> दबाने के बाद ही चलेगा। प्रश्न skip कर सकते हैं, review के लिए mark कर सकते हैं — लेकिन Practice में पहला उत्तर ही final होगा, बदला नहीं जा सकेगा।</p>`
+        : `<p class="muted">Timer <b>Start</b> दबाने के बाद ही चलेगा। प्रश्न skip कर सकते हैं, review के लिए mark कर सकते हैं, और Submit से पहले उत्तर बदल सकते हैं।</p>`}
     <button class="gold w-full mt-10" id="csGo">${expired ? "Submit Previous & Start New" : live ? "▶ Continue Test" : submitted.length ? "🔁 Start Retake" : "▶ Start Test"}</button>
     <button class="light w-full mt-sm" id="csCancel">Cancel</button>
   </div>`;
@@ -4478,7 +4497,7 @@ function confirmStartTest(test, myAttempts) {
   ov.querySelector("#csCancel").onclick = close;
   ov.onclick = (e) => { if (e.target === ov) close(); };
   sb.from("test_questions").select("question_id", { count: "exact", head: true }).eq("test_id", test.id)
-    .then(({ count }) => { const el = ov.querySelector("#csQCount"); if (el) el.textContent = (count != null && count > 0 ? count : test.total_marks) + " प्रश्न"; })
+    .then(({ count }) => { const el = ov.querySelector("#csQCount"); if (el) el.textContent = (count != null && count > 0 ? count : test.total_marks); })
     .catch(() => {});
   ov.querySelector("#csGo").onclick = async () => {
     close();
@@ -5132,11 +5151,11 @@ function runHeadHTML() {
       <div class="run-head-top">
         <div class="flex-1-min">
           <div class="run-title">${esc(test.title)}</div>
-          <div class="run-meta">${run.subjName ? esc(run.subjName) + " • " : ""}${qs.length} प्रश्न • ${isUnlimitedTime(test.duration_minutes) ? "Unlimited time" : `${test.duration_minutes} मिनट`}${test.instant_feedback ? " • ⚡ Practice Mode" : ""}</div>
+          <div class="run-meta">${run.subjName ? esc(run.subjName) + " • " : ""}${qs.length} questions • ${isUnlimitedTime(test.duration_minutes) ? "Unlimited time" : `${test.duration_minutes} मिनट`}${test.instant_feedback ? " • ⚡ Practice Mode" : ""}</div>
         </div>
         <span class="timer-pill" id="tTimer">⏱ --:--</span>
       </div>
-      <div class="run-prog-row"><span id="runPos">प्रश्न ${run.idx + 1} / ${qs.length}</span><span class="run-cnt" id="runCount"></span></div>
+      <div class="run-prog-row"><span id="runPos">Question ${run.idx + 1} / ${qs.length}</span><span class="run-cnt" id="runCount"></span></div>
       <div class="prog prog-thin"><div class="bar" id="runProg" style="width:0%"></div></div>
     </div>`;
 }
@@ -5167,7 +5186,7 @@ function renderRun() {
         <span class="muted txt-xs">${test.instant_feedback ? "तुरंत व्याख्या" : "ऑटो-सेव चालू"}</span>
       </div>
       ${block}
-      <label class="checkrow markrow"><input type="checkbox" id="markRev" ${run.review.has(q.question_id) ? "checked" : ""}><span>🔖 रिव्यू के लिए चिह्नित करें</span></label>
+      <label class="checkrow markrow"><input type="checkbox" id="markRev" ${run.review.has(q.question_id) ? "checked" : ""}><span>🔖 Mark for Review</span></label>
     </div>
     <div class="run-nav-stack">
       <div class="run-nav-row">
@@ -5175,7 +5194,7 @@ function renderRun() {
         ${last ? `<button class="gold" id="qReview">📋 Review & Submit →</button>` : `<button class="gold" id="qNext">Next →</button>`}
       </div>
       <div class="run-nav-row run-nav-sub">
-        <button class="light" id="qPal">🔢 List (${n}/${total})</button>
+        <button class="light" id="qPal">🔢 List — Answered ${runAnsweredCount()}/${total}</button>
         ${last ? "" : `<button class="light" id="qSkip">⏭ Skip</button>`}
         <button class="light" id="qSaveExit">💾 Save & Exit</button>
       </div>
@@ -5254,21 +5273,21 @@ function renderRunReview() {
     <div class="card run-head">
       <div class="run-head-top">
         <div class="flex-1-min">
-          <div class="run-title">📋 समीक्षा — Review</div>
-          <div class="run-meta">${esc(run.test.title)} • ${total} प्रश्न</div>
+          <div class="run-title">📋 Review</div>
+          <div class="run-meta">${esc(run.test.title)} • ${total} questions</div>
         </div>
         <span class="timer-pill" id="tTimer">⏱ --:--</span>
       </div>
-      <div class="run-prog-row"><span>उत्तर दिए ${ans} / ${total}</span><span class="run-cnt">${mk} चिह्नित</span></div>
+      <div class="run-prog-row"><span>Answered ${ans} / ${total}</span><span class="run-cnt">${mk} marked</span></div>
       <div class="prog prog-thin"><div class="bar" style="width:${total ? (ans / total) * 100 : 0}%"></div></div>
     </div>
     <div class="card">
-      <h3 class="mt-0">जमा करने से पहले जाँच लें</h3>
+      <h3 class="mt-0">Check Before Submitting</h3>
       <div class="stats rev-stats">
-        <div class="stat"><div class="n">${total}</div><div class="l">कुल प्रश्न</div></div>
-        <div class="stat"><div class="n">${ans}</div><div class="l">उत्तर दिए</div></div>
-        <div class="stat"><div class="n">${total - ans}</div><div class="l">बचे हुए</div></div>
-        <div class="stat"><div class="n">${mk}</div><div class="l">चिह्नित</div></div>
+        <div class="stat"><div class="n">${total}</div><div class="l">Total Questions</div></div>
+        <div class="stat"><div class="n">${ans}</div><div class="l">Answered</div></div>
+        <div class="stat"><div class="n">${total - ans}</div><div class="l">Remaining</div></div>
+        <div class="stat"><div class="n">${mk}</div><div class="l">Marked</div></div>
       </div>
       <div id="palGrid">${palGridHTML()}</div>
       <p class="muted">किसी नंबर पर tap करके उस प्रश्न पर वापस जा सकते हैं।</p>
@@ -5457,7 +5476,7 @@ async function showResult(attemptId, test) {
       <div class="ring-wrap" style="flex-wrap:wrap">
         <div class="trophy-c">⏳</div>
         <div style="flex:1; min-width:170px">
-          <h3 class="mt-0 mb-4">⏳ परिणाम अभी जारी नहीं हुआ</h3>
+          <h3 class="mt-0 mb-4">⏳ Result Not Released Yet</h3>
           <p class="muted" style="margin:2px 0 0">आपका टेस्ट सफलतापूर्वक जमा हो गया है। शिक्षक द्वारा रिज़ल्ट जारी होते ही आपका स्कोर, प्रतिशत और सभी उत्तरों की व्याख्या यहाँ दिखेगी।</p>
         </div>
       </div>
@@ -5478,14 +5497,14 @@ async function showResult(attemptId, test) {
         </div>
       </div>
     </div>`}
-    <div class="card"><h3 class="mt-0">📋 टेस्ट का विवरण</h3>
+    <div class="card"><h3 class="mt-0">📋 Test Details</h3>
       <div class="drow"><span class="dl">टेस्ट का नाम</span><span class="dv">${esc(test ? test.title : "Test Result")}</span></div>
       ${resClass ? `<div class="drow"><span class="dl">कक्षा</span><span class="dv">${esc(resClass)}</span></div>` : ""}
       ${resSubj ? `<div class="drow"><span class="dl">विषय</span><span class="dv">${esc(resSubj)}</span></div>` : ""}
       ${attempt?.time_taken_seconds ? `<div class="drow"><span class="dl">समय लगा</span><span class="dv">${fmtDur43(attempt.time_taken_seconds)}</span></div>` : ""}
       ${attempt?.submitted_at ? `<div class="drow"><span class="dl">तारीख़</span><span class="dv">${new Date(attempt.submitted_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span></div>` : ""}
     </div>
-    ${!resultHidden && cntR ? `<div class="card"><h3 class="mt-0">📊 विस्तृत परिणाम</h3>
+    ${!resultHidden && cntR ? `<div class="card"><h3 class="mt-0">📊 Detailed Result</h3>
       <div class="stats">
         <div class="stat"><div class="n txt-ok">${cntR.right}</div><div class="l">✅ सही उत्तर</div></div>
         ${cntR.partial ? `<div class="stat"><div class="n" style="color:var(--gold)">${cntR.partial}</div><div class="l">🟡 आंशिक अंक</div></div>` : ""}
@@ -5495,7 +5514,7 @@ async function showResult(attemptId, test) {
       ${cntR.pend ? `<p class="muted mt-10">⏳ ${cntR.pend} लिखित उत्तर शिक्षक जाँचेंगे — ऊपर का score, percent और Pass/Fail अभी final नहीं है, जाँच के बाद बदल सकता है।</p>` : ""}
     </div>` : ""}
     ${!resultHidden && !isStaff() && cntR && (cntR.wrong > 0 || cntR.skip > 0) ? `<div class="card booster-card">
-      <h3 class="mt-0">✨ AI कमज़ोर विषय सुधार</h3>
+      <h3 class="mt-0">✨ AI Weak-Topic Help</h3>
       <p class="muted mt-0 mb-12">${cntR.wrong} गलत व ${cntR.skip} छूटे प्रश्नों को आसान हिंदी में समझें।</p>
       <button type="button" class="w-full" id="resBoostAI">🚀 Learn with AI Tutor</button>
     </div>` : ""}
@@ -5570,7 +5589,7 @@ async function renderMore() {
   const myPhoto = moreRes[2].data?.signedUrl || null;
   const feeDueTotal = myFees.reduce((s, r) => s + Math.max(0, +r.amount - +r.paid_amount), 0); // v99: credit bakaaya na chhipaye
   $app.innerHTML = `
-    <div class="prof-head"><h3 class="prof-title">☰ अधिक • More</h3></div>
+    <div class="prof-head"><h3 class="prof-title">☰ More</h3></div>
     <div class="card" style="text-align:center">
       ${myPhoto
         ? `<img src="${myPhoto}" alt="" class="zoomable" title="Tap to view larger" data-zoom="${myPhoto}" style="width:76px; height:76px; border-radius:50%; object-fit:cover; margin:4px auto 10px; display:block; border:3px solid var(--gold)" loading="lazy" decoding="async">`
@@ -5589,36 +5608,36 @@ async function renderMore() {
       </div>` : ""}
     </div>
     ${(profile.role === "student" || profile.role === "parent") ? `
-    <div class="card"><h3>💰 ${profile.role === "parent" ? "बच्चे की फ़ीस • Child's Fees" : "मेरी फ़ीस • My Fees"}</h3>
+    <div class="card"><h3>💰 ${profile.role === "parent" ? "Child's Fees" : "My Fees"}</h3>
       ${feeDueTotal > 0 ? `<p class="txt-bad-b">कुल बकाया: ₹${feeDueTotal.toLocaleString("en-IN")}</p>` : `<p class="ok fw-700">कोई बकाया नहीं 🎉 • No dues</p>`}
       ${myFees.slice(0, 12).map(r => `<div class="item"><div><div class="t txt-md">${esc(r.fee_type)} — ${esc(periodLabel(r.period))}</div>
         <div class="s">₹${r.paid_amount} जमा / कुल ₹${r.amount}${r.due_date ? ` • अंतिम तिथि: ${esc(r.due_date)}` : ""}</div></div>
         <span class="pill ${r.status === "paid" ? "green" : r.status === "partial" ? "gold" : "red"}">${r.status}</span></div>`).join("") || `<p class="muted">अभी कोई फ़ीस रिकॉर्ड नहीं है।</p>`}
     </div>` : ""}
-    <div class="card"><h3>📚 पढ़ाई • Study</h3>
+    <div class="card"><h3>📚 Study</h3>
       <div class="hubrow" data-nav="study"><span class="hic t-blue">📚</span><span class="hub-tx"><span class="hub-t">Notes & Material</span><span class="hub-d">Class notes, PDFs and videos</span></span><span class="arr">›</span></div>
       <div class="hubrow" data-nav="homework"><span class="hic t-green">📒</span><span class="hub-tx"><span class="hub-t">Homework</span><span class="hub-d">${isStaff() ? "दिया गया होमवर्क व submissions" : "Assignments from your teachers"}</span></span><span class="arr">›</span></div>
       <div class="hubrow" data-nav="timetable"><span class="hic t-blue">🗓️</span><span class="hub-tx"><span class="hub-t">Timetable</span><span class="hub-d">${isStaff() ? "Class का समय-सारणी" : "Your class schedule"}</span></span><span class="arr">›</span></div>
       <div class="hubrow" data-nav="live"><span class="hic t-red">📺</span><span class="hub-tx"><span class="hub-t">Live Class</span><span class="hub-d">${isStaff() ? "Live class बनाएँ/देखें" : "Upcoming live sessions"}</span></span><span class="arr">›</span></div>
       ${isStaff() ? "" : `<div class="hubrow" data-nav="studio"><span class="hic t-red">🎬</span><span class="hub-tx"><span class="hub-t">Video Studio</span><span class="hub-d">YouTube lesson → your own notes & MCQs</span></span><span class="arr">›</span></div>`}
     </div>
-    <div class="card"><h3>📝 टेस्ट और प्रगति • Tests & Progress</h3>
+    <div class="card"><h3>📝 Tests & Progress</h3>
       <div class="hubrow" data-nav="tests"><span class="hic t-amber">📝</span><span class="hub-tx"><span class="hub-t">Tests</span><span class="hub-d">Practice tests and exams</span></span><span class="arr">›</span></div>
       <div class="hubrow" data-nav="top"><span class="hic t-amber">🏆</span><span class="hub-tx"><span class="hub-t">Leaderboard</span><span class="hub-d">Top performers of the academy</span></span><span class="arr">›</span></div>
       <div class="hubrow" data-nav="attendance"><span class="hic t-green">✅</span><span class="hub-tx"><span class="hub-t">Attendance</span><span class="hub-d">${isStaff() ? "उपस्थिति लगाएँ व देखें" : "Attendance records"}</span></span><span class="arr">›</span></div>
     </div>
-    <div class="card"><h3>💬 मदद • Help</h3>
+    <div class="card"><h3>💬 Help</h3>
       <div class="hubrow" data-nav="doubts"><span class="hic t-red">❓</span><span class="hub-tx"><span class="hub-t">Doubts</span><span class="hub-d">${isStaff() ? "छात्रों के संदेह" : "Ask a question, get an answer"}</span></span><span class="arr">›</span></div>
       <div class="hubrow" data-nav="tutor"><span class="hic t-blue">🤖</span><span class="hub-tx"><span class="hub-t">AI Tutor</span><span class="hub-d">Learn anything, step by step</span></span><span class="arr">›</span></div>
       <div class="hubrow" data-nav="notif"><span class="hic t-amber">🔔</span><span class="hub-tx"><span class="hub-t">Notifications</span><span class="hub-d">All the latest updates</span></span><span class="arr">›</span></div>
     </div>
-    ${isStaff() ? `<div class="card"><h3>🛠 बनाएँ और प्रबंधन • Create & Manage</h3>
+    ${isStaff() ? `<div class="card"><h3>🛠 Create & Manage</h3>
       <div class="hubrow" data-nav="studio"><span class="hic t-red">🎬</span><span class="hub-tx"><span class="hub-t">Video Studio</span><span class="hub-d">YouTube lesson → notes & MCQs</span></span><span class="arr">›</span></div>
       <div class="hubrow" data-nav="manage"><span class="hic t-blue">🛠️</span><span class="hub-tx"><span class="hub-t">Manage</span><span class="hub-d">Classes, subjects, questions & content</span></span><span class="arr">›</span></div>
       <div class="hubrow" data-nav="grading"><span class="hic t-amber">✏️</span><span class="hub-tx"><span class="hub-t">Grading</span><span class="hub-d">Check MCQ-multi, short & descriptive answers</span></span><span class="arr">›</span></div>
       ${profile.role === "admin" ? `<div class="hubrow" data-nav="users"><span class="hic t-amber">👥</span><span class="hub-tx"><span class="hub-t">Users</span><span class="hub-d">Students, teachers & enrollments</span></span><span class="arr">›</span></div>` : ""}
     </div>` : ""}
-    <div class="card"><h3>👤 खाता • Account</h3>
+    <div class="card"><h3>👤 Account</h3>
       <div class="hubrow" data-nav="fees"><span class="hic t-amber">💰</span><span class="hub-tx"><span class="hub-t">${isStaff() ? "Fees" : "My Fees"}</span><span class="hub-d">${isStaff() ? "फ़ीस, बकाया और रसीदें" : "Fee records and payments"}</span>${(profile.role === "student" || profile.role === "parent") && feeDueTotal > 0 ? `<span class="hub-d txt-bad-b">Total due: ₹${feeDueTotal.toLocaleString("en-IN")}</span>` : ""}</span><span class="arr">›</span></div>
       ${profile.role === "student" ? `<div class="menu-item"><span class="mi">🎓</span>My Classes<span class="arr">${esc(classNames.join(", ") || "—")}</span></div>` : ""}
       ${profile.roll_number ? `<div class="menu-item"><span class="mi">🔢</span>Roll Number<span class="arr">${esc(profile.roll_number)}</span></div>` : ""}
@@ -5675,7 +5694,7 @@ async function renderProfile() {
   const pushOn = pushSupported() && Notification.permission === "granted" && pushVerified;
   const row = (nav, ic, bg, t, d) => `<div class="hubrow" data-nav="${nav}"><span class="hic" style="background:${bg}">${ic}</span><span class="hub-tx"><span class="hub-t">${t}</span>${d ? `<span class="hub-d">${d}</span>` : ""}</span><span class="arr">›</span></div>`;
   $app.innerHTML = `
-    <div class="prof-head"><h3 class="prof-title">प्रोफ़ाइल</h3><button class="light small prof-gear" id="profGear" aria-label="Settings / Notifications">⚙️</button></div>
+    <div class="prof-head"><h3 class="prof-title">Profile</h3><button class="light small prof-gear" id="profGear" aria-label="Settings">⚙️</button></div>
     <div class="card" style="text-align:center">
       ${myPhoto
         ? `<img src="${myPhoto}" alt="" class="zoomable" data-zoom="${myPhoto}" style="width:76px; height:76px; border-radius:50%; object-fit:cover; margin:4px auto 10px; display:block; border:3px solid var(--gold)" loading="lazy" decoding="async">`
@@ -5688,18 +5707,18 @@ async function renderProfile() {
         <button class="gold small mt-sm" id="profPhotoGo">📷 Change Photo</button>
       </div>
     </div>
-    <div class="card"><h3>📋 मेरी जानकारी</h3>
-      <div class="menu-item"><span class="mi">👤</span>नाम<span class="arr">${esc(profile.full_name)}</span></div>
-      <div class="menu-item"><span class="mi">✉️</span>ईमेल<span class="arr">${esc(me.email || "—")}</span></div>
-      ${profile.phone ? `<div class="menu-item"><span class="mi">📱</span>फ़ोन<span class="arr">${esc(profile.phone)}</span></div>` : ""}
-      <div class="menu-item"><span class="mi">🎓</span>कक्षाएँ<span class="arr">${esc(classNames || "—")}</span></div>
-      <div class="menu-item"><span class="mi">🔢</span>रोल नंबर<span class="arr">${esc(profile.roll_number || "—")}</span></div>
-      <div class="menu-item"><span class="mi">📆</span>सत्र<span class="arr">${esc(profile.session || "—")}</span></div>
-      ${profile.created_at ? `<div class="menu-item"><span class="mi">📅</span>खाता बना<span class="arr">${new Date(profile.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span></div>` : ""}
+    <div class="card"><h3>📋 My Information</h3>
+      <div class="menu-item"><span class="mi">👤</span>Name<span class="arr">${esc(profile.full_name)}</span></div>
+      <div class="menu-item"><span class="mi">✉️</span>Email<span class="arr">${esc(me.email || "—")}</span></div>
+      ${profile.phone ? `<div class="menu-item"><span class="mi">📱</span>Phone<span class="arr">${esc(profile.phone)}</span></div>` : ""}
+      <div class="menu-item"><span class="mi">🎓</span>Classes<span class="arr">${esc(classNames || "—")}</span></div>
+      ${profile.roll_number ? `<div class="menu-item"><span class="mi">🔢</span>Roll No.<span class="arr">${esc(profile.roll_number)}</span></div>` : ""}
+      ${profile.session ? `<div class="menu-item"><span class="mi">📆</span>Session<span class="arr">${esc(profile.session)}</span></div>` : ""}
+      ${profile.created_at ? `<div class="menu-item"><span class="mi">📅</span>Account Created<span class="arr">${new Date(profile.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span></div>` : ""}
       <div class="menu-item"><span class="mi">🏫</span>Target Academy<span class="arr">Manikpur, Gopalganj</span></div>
       <div class="menu-item"><span class="mi">👨‍🏫</span>Director<span class="arr">Ashutosh Kumar</span></div>
     </div>
-    <div class="card"><h3>🔗 जल्दी पहुँच</h3>
+    <div class="card"><h3>🔗 Quick Access</h3>
       ${row("fees", "💰", "#fff4cf", "फ़ीस विवरण", "फ़ीस की स्थिति और रिकॉर्ड")}
       ${row("attendance", "✅", "#e2f4ec", "उपस्थिति रिपोर्ट", "मेरी हाज़िरी का हाल")}
       ${row("tests", "📝", "#e8f1fe", "परिणाम", "दिए गए टेस्ट और नंबर")}
@@ -5711,22 +5730,22 @@ async function renderProfile() {
       ${row("timetable", "🗓️", "#e8f1fe", "Timetable", "क्लास का समय")}
       ${row("notif", "🔔", "#fff4cf", "नोटिफ़िकेशन", "सभी ताज़ा अपडेट")}
     </div>
-    <div class="card"><h3>📲 फ़ोन सूचना</h3>
+    <div class="card" id="profSettings"><h3>⚙️ Settings — Phone Notifications</h3>
       ${pushSupported()
         ? (pushOn
           ? `<p class="m-0">✅ इस फ़ोन पर सूचनाएँ चालू हैं।</p>`
           : `<p class="muted mt-0">नई सूचना, टेस्ट और जवाब सीधे फ़ोन पर पाएँ — ऐप बंद होने पर भी।</p><button class="gold w-full" id="profPush">📲 Enable Phone Notifications</button>`)
         : `<p class="muted m-0">यह ब्राउज़र फ़ोन सूचना नहीं देता — ऐप को Chrome में खोलें।</p>`}
     </div>
-    <div class="card"><h3>🔑 पासवर्ड बदलें</h3>
-      <label>अभी का पासवर्ड</label><input type="password" id="np0" autocomplete="current-password" placeholder="अभी वाला पासवर्ड">
-      <label>नया पासवर्ड</label><input type="password" id="np1" autocomplete="new-password" placeholder="कम से कम 6 अक्षर">
-      <label>नया पासवर्ड फिर से</label><input type="password" id="np2" autocomplete="new-password" placeholder="दोबारा लिखें">
+    <div class="card"><h3>🔑 Change Password</h3>
+      <label>Current Password</label><input type="password" id="np0" autocomplete="current-password" placeholder="Current password">
+      <label>New Password</label><input type="password" id="np1" autocomplete="new-password" placeholder="At least 6 characters">
+      <label>Repeat New Password</label><input type="password" id="np2" autocomplete="new-password" placeholder="Type again">
       <div class="error" id="npErr"></div>
       <button class="gold w-full" id="npGo">Change Password</button>
     </div>
     <button class="danger w-full" id="profLogout">🚪 Logout</button>`;
-  document.getElementById("profGear").onclick = () => { tab = "notif"; renderShell(); };
+  document.getElementById("profGear").onclick = () => { document.getElementById("profSettings")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
   const ppf = document.getElementById("profPhotoFile");
   if (ppf) {
     enhanceFilePicker(ppf, { imageOnly: true });
@@ -5764,9 +5783,9 @@ sb.auth.onAuthStateChange((event) => {
   if (event === "PASSWORD_RECOVERY") {
     document.body.classList.add("auth-mode");
     $tabbar.classList.add("hidden"); $logout.classList.add("hidden");
-    $app.innerHTML = `<div class="card"><h3>🔑 नया पासवर्ड बनाएँ</h3>
-      <label>नया पासवर्ड</label><input type="password" id="rec1" autocomplete="new-password" placeholder="कम से कम 6 अक्षर">
-      <label>नया पासवर्ड फिर से</label><input type="password" id="rec2" autocomplete="new-password" placeholder="दोबारा लिखें">
+    $app.innerHTML = `<div class="card"><h3>🔑 Create New Password</h3>
+      <label>New Password</label><input type="password" id="rec1" autocomplete="new-password" placeholder="At least 6 characters">
+      <label>Repeat New Password</label><input type="password" id="rec2" autocomplete="new-password" placeholder="Type again">
       <div class="error" id="recErr"></div>
       <button class="gold w-full" id="recGo">Save Password</button></div>`;
     document.getElementById("recGo").onclick = async () => {
@@ -5827,7 +5846,7 @@ async function renderNotifs(force) {
   const unread = (rows || []).filter(n => !n.is_read).length;
   $app.innerHTML = `
     ${isStaff() ? `<div class="card"><button class="gold w-full" id="goPostNotice">📢 Post a Notice</button></div>` : ""}
-    ${(anns && anns.length) ? `<div class="card"><h3 class="mt-0 mb-4">📢 सूचनाएँ • Academy Notices</h3>
+    ${(anns && anns.length) ? `<div class="card"><h3 class="mt-0 mb-4">📢 Academy Notices</h3>
       <div class="row" style="margin:10px 0 4px; gap:6px; flex-wrap:wrap">${ANN_CATS.map(c => `<button type="button" class="chip ${annFilter === c ? "on" : ""}" data-annf="${c}">${ANN_CAT_EN[c] || c}</button>`).join("")}</div>
       ${((annFilter === "सभी" ? (anns || []) : (anns || []).filter(a => annCatOf(a) === annFilter)).length
         ? (annFilter === "सभी" ? (anns || []) : (anns || []).filter(a => annCatOf(a) === annFilter)).map(a => { const bd = a.body ? String(a.body) : ""; const cm = annCatMeta[annCatOf(a)]; return `<div class="item"><div style="display:flex; gap:10px; align-items:flex-start">
@@ -5838,7 +5857,7 @@ async function renderNotifs(force) {
           <span class="pill ${cm.pill}">${ANN_CAT_EN[annCatOf(a)] || annCatOf(a)}</span></div>`; }).join("")
         : `<p class="muted mt-sm">इस श्रेणी में अभी कोई सूचना नहीं है।</p>`)}
     </div>` : ""}
-    <div class="card"><h3 class="m-0">📲 फ़ोन पर सूचना • Notifications on Phone</h3>
+    <div class="card"><h3 class="m-0">📲 Notifications on Phone</h3>
       <p class="muted mt-xs">चालू करने पर हर नई सूचना (नोटिस, टेस्ट, Doubt का जवाब, Live Class) सीधे आपके फ़ोन पर आएगी — ऐप बंद होने पर भी।</p>
       ${pushSupported()
         ? (Notification.permission === "granted" && pushVerified
@@ -5850,7 +5869,7 @@ async function renderNotifs(force) {
             : `<button id="npBtn" style="margin-top:10px">📲 Turn on Phone Notifications</button>`)
         : `<p class="mt-10">यह ब्राउज़र फ़ोन सूचना नहीं देता — ऐप को Chrome में खोलें।</p>`}
     </div>
-    <div class="card"><h3 class="m-0">🔔 मेरी सूचनाएँ • My Notifications ${unread ? `<span class="pill green">${unread} new</span>` : ""}</h3>
+    <div class="card"><h3 class="m-0">🔔 My Notifications ${unread ? `<span class="pill green">${unread} new</span>` : ""}</h3>
       <p class="muted mt-xs">Academy की सभी ताज़ा जानकारी — नोटिस, नए टेस्ट, Doubt के जवाब — यहाँ मिलेगी।</p>
       ${unread ? `<button class="light mt-10" id="nReadAll">✓ Mark all as read</button>` : ""}
     </div>
@@ -6819,7 +6838,7 @@ async function renderHomework(force) {
     <div class="card fee-summary">
       <div class="fee-sum-head">
         <div>
-          <h3 class="m-0">📒 होमवर्क हब • Homework</h3>
+          <h3 class="m-0">📒 Homework</h3>
           <p class="muted mt-4 txt-sm">${isStaff() ? "होमवर्क दें, सबमिशन देखें और अंक दें" : "समय पर होमवर्क जमा करें और +15 XP पाएँ"}</p>
         </div>
       </div>
@@ -6857,7 +6876,7 @@ async function renderHomework(force) {
       </div>
       <div class="fee-list">${cards || `<div class="card"><p class="muted m-0 ta-center">इस फ़िल्टर में कोई होमवर्क नहीं है।</p></div>`}</div>
     ` : `
-      <div class="card"><h3>➕ नया होमवर्क दें • Give Homework</h3>
+      <div class="card"><h3>➕ Give Homework</h3>
         <label>शीर्षक • Title</label><input id="hw_title" placeholder="जैसे: अध्याय 5, प्रश्न 1 से 10">
         <div class="row">
           <div><label>कक्षा • Class</label><select id="hw_class">${myClasses.map(c => `<option value="${c.id}" ${c.id === hwClassId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
@@ -7089,7 +7108,7 @@ async function renderAttendance() {
       <div class="card fee-summary">
         <div class="fee-sum-head">
           <div>
-            <h3 class="m-0">✅ उपस्थिति लगाएँ • Mark Attendance</h3>
+            <h3 class="m-0">✅ Mark Attendance</h3>
             <p class="muted mt-4 txt-sm">एक क्लिक में सभी को उपस्थित करें और सिर्फ़ अनुपस्थित छात्र बदलें</p>
           </div>
           <button type="button" class="light small" id="att_csv">⬇ CSV</button>
@@ -7218,13 +7237,13 @@ async function renderAttendance() {
     }
     const stPill = { present: ["Present", "green"], absent: ["Absent", "red"], leave: ["Leave", "gold"] };
     $app.innerHTML = `
-      <div class="card"><h3 class="mt-0">✅ उपस्थिति • Attendance</h3>
+      <div class="card"><h3 class="mt-0">✅ Attendance</h3>
         <div class="cal-head"><button class="light small" id="attPrev">‹ Prev Month</button><div class="mo">${moName}</div><button class="light small" id="attNext" ${isCurMonth ? "disabled" : ""}>Next Month ›</button></div>
         <div class="cal-grid" id="attCalGrid">${["सो", "मं", "बु", "गु", "शु", "श", "र"].map(d => `<div class="cal-dow">${d}</div>`).join("")}${cells}</div>
         <div class="cal-legend"><span><span class="dot" style="background:#0e9f6e"></span>उपस्थित</span><span><span class="dot" style="background:#d64541"></span>अनुपस्थित</span><span><span class="dot" style="background:#f2b705"></span>छुट्टी</span></div>
       </div>
       <div class="card"><div class="ring-wrap" style="flex-wrap:wrap">
-        <div style="flex:1; min-width:180px"><h3 class="mt-0 mb-4">📊 इस महीने का सार</h3>
+        <div style="flex:1; min-width:180px"><h3 class="mt-0 mb-4">📊 This Month's Summary</h3>
           <div class="drow"><span class="dl">कुल क्लास</span><span class="dv">${mTotal}</span></div>
           <div class="drow"><span class="dl">उपस्थित</span><span class="dv txt-ok">${mPresent}</span></div>
           <div class="drow"><span class="dl">अनुपस्थित</span><span class="dv txt-bad">${mAbsent}</span></div>
@@ -7236,7 +7255,7 @@ async function renderAttendance() {
           <div class="ring-c">${mPct === null ? "—" : mPct + "%"}<br><span style="font-size:11px; color:var(--muted)">${mPct === null ? "रिकॉर्ड नहीं" : "उपस्थिति"}</span></div>
         </div>
       </div></div>
-      <div class="card"><h3 class="mt-0">📋 विवरण • Details</h3>
+      <div class="card"><h3 class="mt-0">📋 Details</h3>
         ${[...mrows].reverse().map(r => `<div class="item"><div><div class="t txt-md">${new Date(r.on_date + "T00:00:00").toLocaleDateString("hi-IN", { weekday: "short", day: "numeric", month: "short" })}</div>
           <div class="s">${esc(clsName(r.class_id))}${r.session_slot ? " • Slot " + r.session_slot : ""}</div></div>
           <span class="pill ${(stPill[r.status] || ["—", "grey"])[1]}">${(stPill[r.status] || ["—"])[0]}</span></div>`).join("") || `<p class="muted m-0">इस महीने कोई उपस्थिति दर्ज नहीं है।</p>`}

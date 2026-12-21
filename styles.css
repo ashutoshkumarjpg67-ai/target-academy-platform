@@ -2081,3 +2081,10 @@ button,a,input,select,textarea,summary,
 
 
 
+
+/* v126: test buttons chipke hue neeche, titles kate nahi */
+.run-nav-stack{position:sticky; bottom:0; z-index:20; background:var(--bg,#fff); padding:8px 0 calc(8px + env(safe-area-inset-bottom)); margin-bottom:0}
+.stile .ssub{white-space:normal; overflow:visible; text-overflow:clip; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere}
+.stile .sv{white-space:normal; overflow:visible; text-overflow:clip; overflow-wrap:anywhere}
+.fee-sname{overflow-wrap:anywhere}
+#testSubjFilter{min-width:150px}
