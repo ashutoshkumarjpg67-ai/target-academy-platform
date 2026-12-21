@@ -2013,3 +2013,45 @@ body.auth-mode #topbar{
 #taScrollTop:hover{border-color:var(--accent); color:var(--accent); background:var(--card)}
 @media (min-width:900px){ #taScrollTop{right:24px; bottom:24px} }
 
+/* ==========================================================================
+   v124 INSTANT PERFORMANCE & 60FPS MOBILE RESPONSIVENESS LAYER
+   Eliminates 300ms tap delay, skips offscreen layout/paint via
+   content-visibility, isolates card reflows, and adapts GPU blur on mobile.
+   ========================================================================== */
+button,a,input,select,textarea,summary,
+.option,.pw-subj-card,.pw-hub-item,.stile,.qa,.chip,.pal-btn,.fee-mode-pill{
+  touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent;
+}
+#splash{transition:opacity .22s ease, visibility .22s ease}
+
+/* Isolate layout & style recalculation inside cards so toggling a drawer never reflows the page */
+.card,.fee-card,.test-card,.stile,.pw-subj-card,.pw-hub-item,.qa{
+  contain:layout style;
+}
+
+/* Skip layout & paint for offscreen list items on long Tests / Fees / Study screens */
+.fee-list > .fee-card,
+.fee-list > .test-card,
+.fee-list > .fee-del-card,
+.v45rows > .item,
+.sitem{
+  content-visibility:auto;
+  contain-intrinsic-size:auto 150px;
+}
+
+/* Adaptive GPU blur: full glass on desktop, lightweight blur on mobile for locked 60fps */
+@media (max-width:899px){
+  #topbar,#tabbar{
+    backdrop-filter:saturate(150%) blur(8px);
+    -webkit-backdrop-filter:saturate(150%) blur(8px);
+  }
+}
+@media (prefers-reduced-transparency:reduce){
+  #topbar,#tabbar,#taScrollTop{
+    backdrop-filter:none; -webkit-backdrop-filter:none;
+    background:var(--card);
+  }
+}
+
+
