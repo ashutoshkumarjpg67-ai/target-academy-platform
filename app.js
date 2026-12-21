@@ -3766,7 +3766,7 @@ function confirmStartTest(test, myAttempts) {
   ov.className = "pal-overlay";
   ov.innerHTML = `<div class="pal-sheet">
     <div class="pal-head"><b>📝 ${esc(test.title)}</b><button class="light small" id="csClose">✕</button></div>
-    <div class="drow"><span class="dl">Mode</span><span class="dv">${test.instant_feedback ? "⚡ Practice — उत्तर चुनते ही सही/गलत + व्याख्या, उत्तर बदल भी सकते हैं" : "🎓 Exam — सही उत्तर Submit के बाद दिखेंगे"}</span></div>
+    <div class="drow"><span class="dl">Mode</span><span class="dv">${test.instant_feedback ? "⚡ Practice — उत्तर चुनते ही सही/गलत + व्याख्या, पहला उत्तर ही final होगा — बदल नहीं सकते" : "🎓 Exam — सही उत्तर Submit के बाद दिखेंगे"}</span></div>
     <div class="drow"><span class="dl">प्रश्न</span><span class="dv" id="csQCount">…</span></div>
     <div class="drow"><span class="dl">कुल अंक</span><span class="dv">${test.total_marks}</span></div>
     <div class="drow"><span class="dl">समय</span><span class="dv">${isUnlimitedTime(test.duration_minutes) ? "Unlimited" : test.duration_minutes + " मिनट"}</span></div>
@@ -4187,11 +4187,15 @@ function qBlockHTML(q, n) {
   if (q.qtype === "mcq_single" || q.qtype === "mcq_multi" || q.qtype === "true_false") {
     const keyLabel = (o, oi) => esc(o.key === "true" ? "✓" : o.key === "false" ? "✗" : ("ABCDEFGH"[oi] || o.key));
     let body;
+    // v116: Practice me pehla jawab lock — feedback ke baad (ya resume par
+    // jawab pehle se save ho to) option button band, badalna mumkin nahi.
+    const locked = !!(run.test.instant_feedback && curArr.length && String(cur ?? "").trim() !== "");
+    const dis = locked ? " disabled" : "";
     if (fb) {
       const rightSet = new Set((Array.isArray(fb.correct_answer) ? fb.correct_answer : []).map(String));
-      body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${rightSet.has(String(o.key)) ? "right" : curArr.includes(String(o.key)) ? "wrong" : ""}" data-optq="${q.question_id}" data-opt="${esc(o.key)}"><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>` + explHTML(fb);
+      body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${rightSet.has(String(o.key)) ? "right" : curArr.includes(String(o.key)) ? "wrong" : ""}" data-optq="${q.question_id}" data-opt="${esc(o.key)}"${dis}><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>` + explHTML(fb);
     } else {
-      body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${curArr.includes(String(o.key)) ? "sel" : ""}" data-optq="${q.question_id}" data-opt="${esc(o.key)}"><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>`;
+      body = `<div class="${q.qtype === "true_false" ? "tfrow" : ""}">` + opts.map((o, oi) => `<button class="option ${curArr.includes(String(o.key)) ? "sel" : ""}" data-optq="${q.question_id}" data-opt="${esc(o.key)}"${dis}><span class="k">${keyLabel(o, oi)}</span>${esc(o.text)}</button>`).join("") + `</div>`;
     }
     const hint = q.qtype === "mcq_multi" ? `<p class="muted" style="margin:4px 0">Select all correct answers</p>` : "";
     return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)} <span class="qmarks">[${q.marks}]</span></div>${imgHTML}${hint}${body}</div>`;
@@ -4199,10 +4203,10 @@ function qBlockHTML(q, n) {
   if (q.qtype === "fill_blank") {
     const parts = String(q.question_text).split(/_____+/);
     const fbCls = fb ? (fb.is_correct ? " mok" : " mbad") : "";
-    const blankIn = `<input class="blank-in${fbCls}" data-fillq="${q.question_id}" value="${esc(cur ?? "")}" placeholder="……">`;
+    const blankIn = `<input class="blank-in${fbCls}" data-fillq="${q.question_id}" value="${esc(cur ?? "")}" placeholder="……"${fb ? " disabled" : ""}>`;
     // Old questions without _____ still get an answer box at the end.
     const sentence = parts.length > 1 ? parts.map(p => esc(p)).join(blankIn) : `${esc(q.question_text)} ${blankIn}`;
-    const chkBtn = run.test.instant_feedback ? `<div class="mt-sm"><button type="button" class="light small" data-fillchk="${q.question_id}">✓ उत्तर जाँचें</button></div>` : "";
+    const chkBtn = (run.test.instant_feedback && !fb) ? `<div class="mt-sm"><button type="button" class="light small" data-fillchk="${q.question_id}">✓ उत्तर जाँचें</button></div>` : "";
     return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${sentence} <span class="qmarks">[${q.marks}]</span></div>${imgHTML}${chkBtn}${fb ? explHTML(fb, { showRightText: true }) : ""}</div>`;
   }
   return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)} <span class="qmarks">[${q.marks}]</span></div>${imgHTML}
@@ -4216,7 +4220,7 @@ function matchRowHTML(q, n) {
   return `<div class="qblock mrow" id="qq-${q.question_id}" data-n="${n}">
     <div class="mlabel"><span class="qno">${n}.</span> ${esc(matchLabel(q))}</div>
     ${questionImageHTML(q.image_path)}
-    <select data-matchq="${q.question_id}" class="${fb ? (fb.is_correct ? "mok" : "mbad") : ""}">
+    <select data-matchq="${q.question_id}" class="${fb ? (fb.is_correct ? "mok" : "mbad") : ""}"${(run.test.instant_feedback && cur != null && String(cur).trim() !== "") ? " disabled" : ""}>
       <option value="">Choose</option>
       ${opts.map((o, oi) => `<option value="${esc(o.key)}" ${String(cur) === String(o.key) ? "selected" : ""}>(${"abcdefgh"[oi] || esc(String(o.key).toLowerCase())}) ${esc(o.text)}</option>`).join("")}
     </select>
@@ -4255,6 +4259,14 @@ async function onPickOption(qid, key) {
     return [...curSet];
   };
   if (run.test.instant_feedback) {
+    // v116: pehla jawab final hai — ek baar jawab save/feedback ke baad
+    // dusra option click jawab nahi badlega (cheating rok).
+    const existing = run.answers.get(qid);
+    if (existing && existing.length && String(existing[0] ?? "").trim() !== "") {
+      toast("उत्तर lock हो गया है — Practice में पहला उत्तर ही final होता है", 3000);
+      refreshQBlock(q); updateRunMeta();
+      return;
+    }
     if (key === null) {
       run.answers.delete(qid);
       run.cleared.add(qid);
@@ -4284,7 +4296,7 @@ async function onPickOption(qid, key) {
       if (fbM) run.feedback.set(qid, fbM);
       refreshQBlock(q); updateRunMeta(); return;
     }
-    // v87: practice me jawab badal sakte hain — pehla tap lock nahi hai.
+    // v116: practice me pehla tap hi lock hai (upar guard).
     run.answers.set(qid, [key]);
     run.cleared.delete(qid);
     run.synced.delete(qid);
@@ -4327,17 +4339,14 @@ async function onTextAnswer(qid, value, revealNow = false) {
   const attId = run.attempt.id;
   const v = value ?? "";
   const trimmed = String(v).trim();
+  const q = run.qs.find(x => x.question_id === qid);
+  // v116: check/feedback ke baad fill-blank jawab lock — local copy bhi nahi badlegi.
+  if (run.test.instant_feedback && q && q.qtype === "fill_blank" && run.feedback.get(qid)) {
+    refreshQBlock(q); updateRunMeta(); return;
+  }
   if (trimmed === "") { run.answers.delete(qid); run.cleared.add(qid); } else { run.answers.set(qid, [v]); run.cleared.delete(qid); }
   run.synced.delete(qid); taQueueStore(attId, qid);
-  const q = run.qs.find(x => x.question_id === qid);
   if (run.test.instant_feedback && q && q.qtype === "fill_blank" && trimmed !== "") {
-    const prevFb = run.feedback.get(qid);
-    if (prevFb && prevFb.correct_answer !== undefined) {
-      prevFb.is_correct = checkFillBlank(v, prevFb.correct_answer);
-      saveAnswer(qid, true);
-      refreshQBlock(q); updateRunMeta();
-      return;
-    }
     if (revealNow) {
       updateRunMeta();
       await saveAnswer(qid, true);
