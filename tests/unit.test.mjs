@@ -23,6 +23,7 @@ import {
   roundCurrency,
   formatPayNote,
   computeFeeStatus,
+  createTTLStore,
 } from "../js/core.js";
 import { aiHTML, aiMath } from "../js/ai-format.js";
 import { subscribeRealtime, unsubscribeRealtime } from "../js/enhancements.js";
@@ -177,5 +178,69 @@ test("Fee Hub helpers (istMonthPeriod, roundCurrency, formatPayNote, computeFeeS
   assert.equal(computeFeeStatus(800, 300), "partial");
   assert.equal(computeFeeStatus(800, 800), "paid");
 });
+
+test("createTTLStore coalesces concurrent requests, respects TTL, skips errors, and clears by prefix", async () => {
+  let now = 1000;
+  const store = createTTLStore(() => now);
+  let calls = 0;
+
+  // 1) Concurrent calls coalesce into a single in-flight loader invocation
+  const [a, b] = await Promise.all([
+    store.get("subjects", 5000, async () => {
+      calls++;
+      await new Promise((r) => setTimeout(r, 10));
+      return { data: ["Maths", "Science"], error: null };
+    }),
+    store.get("subjects", 5000, async () => {
+      calls++;
+      return { data: ["ShouldNotRun"], error: null };
+    }),
+  ]);
+  assert.equal(calls, 1);
+  assert.deepEqual(a.data, ["Maths", "Science"]);
+  assert.deepEqual(b.data, ["Maths", "Science"]);
+  assert.equal(store.size(), 1);
+
+  // 2) Subsequent call within TTL hits memory cache instantly without calling loader
+  now = 4000;
+  const cached = await store.get("subjects", 5000, async () => {
+    calls++;
+    return { data: ["Fresh"], error: null };
+  });
+  assert.equal(calls, 1);
+  assert.deepEqual(cached.data, ["Maths", "Science"]);
+
+  // 3) After TTL expires, loader runs again
+  now = 7000;
+  const refreshed = await store.get("subjects", 5000, async () => {
+    calls++;
+    return { data: ["Fresh"], error: null };
+  });
+  assert.equal(calls, 2);
+  assert.deepEqual(refreshed.data, ["Fresh"]);
+
+  // 4) Error responses are NOT cached
+  let errCalls = 0;
+  const errRes = await store.get("chapters", 5000, async () => {
+    errCalls++;
+    return { data: null, error: { message: "network down" } };
+  });
+  assert.ok(errRes.error);
+  const okRes = await store.get("chapters", 5000, async () => {
+    errCalls++;
+    return { data: ["Ch1"], error: null };
+  });
+  assert.equal(errCalls, 2);
+  assert.deepEqual(okRes.data, ["Ch1"]);
+
+  // 5) Prefix clear only evicts matching keys; full clear wipes all
+  await store.get("avatar:1", 5000, async () => ({ data: "u1", error: null }));
+  await store.get("avatar:2", 5000, async () => ({ data: "u2", error: null }));
+  store.clear("avatar:");
+  assert.equal(store.size(), 2); // subjects + chapters remain
+  store.clear();
+  assert.equal(store.size(), 0);
+});
+
 
 

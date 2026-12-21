@@ -1,6 +1,6 @@
 import { createClient } from "./vendor/supabase-2.89.0.js"; // v93: local pinned bundle (SW precache) — CDN round-trip gaya
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=16";
-import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, roundCurrency, formatPayNote, computeFeeStatus } from "./js/core.js?v=3";
+import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, roundCurrency, formatPayNote, computeFeeStatus, createTTLStore } from "./js/core.js?v=4";
 import { downloadCSV } from "./js/csv.js?v=3";
 import { fmtKB, compressImageFile, enhanceFilePicker } from "./js/media.js?v=1";
 import { applyBrandLogo } from "./js/branding.js?v=1";
@@ -208,20 +208,16 @@ function fillChapterSelect(sel, chapters, subjectId, noneLabel) {
 }
 /* plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr live in js/core.js */
 const isStaff = () => profile && (profile.role === "admin" || profile.role === "teacher");
-/* v93 speed: chhoti, kam-badalne wali lists (subjects/chapters) memory
-   cache me — har tab par dobara download nahi. Edit par taCacheClear. */
-const taCache = new Map();
-async function taCached(key, ttlMs, loader) {
-  const hit = taCache.get(key);
-  if (hit && Date.now() - hit.t < ttlMs) return hit.v;
-  const v = await loader();
-  if (v && !v.error) taCache.set(key, { t: Date.now(), v });
-  return v;
-}
-function taCacheClear(prefix) {
-  if (!prefix) { taCache.clear(); return; }
-  [...taCache.keys()].forEach(k => { if (k.startsWith(prefix)) taCache.delete(k); });
-}
+/* v124 speed: coalesced in-memory TTL store for static curriculum/reference lists
+   (subjects/chapters/staff_list/avatars ONLY — Fees, Attendance & Results are NEVER cached). */
+const taCache = createTTLStore();
+const taCached = (key, ttlMs, loader) => taCache.get(key, ttlMs, loader);
+const taCacheClear = (prefix) => taCache.clear(prefix);
+const runWhenIdle = (fn, fallbackMs = 140) => {
+  if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(() => fn(), { timeout: 600 });
+  else setTimeout(fn, fallbackMs);
+};
+let navSeq = 0; // v124: monotonic navigation token preventing stale async tab overwrites
 const fetchSubjects = () => taCached("subjects", 180000, () =>
   sb.from("subjects").select("id,name,name_hi,class_id,sort_order").order("sort_order"));
 const fetchChapters = () => taCached("chapters", 180000, () =>
@@ -348,16 +344,22 @@ async function enablePush() {
   toast(okPush ? "📲 Phone notifications are on!" : "⚠️ Permission मिल गई पर notification save नहीं हुआ — दोबारा try करें", 4500);
   if (tab === "notif") renderNotifs();
 }
-/* ---------------- Splash (Phase 1, design photo 1) ---------------- */
-const hideSplash = () => { try { sessionStorage.setItem("ta_splashed", "1"); } catch (_) {} const s = document.getElementById("splash"); if (!s || s.classList.contains("gone")) return; s.classList.add("gone"); setTimeout(() => s.remove(), 550); };
-window.addEventListener("load", () => setTimeout(hideSplash, 500)); // v81: 1200 → 500, splash kam der dikhe
-setTimeout(hideSplash, 3400);
+/* ---------------- Splash (v124 instant-dismiss on first paint) ---------------- */
+const hideSplash = () => {
+  try { sessionStorage.setItem("ta_splashed", "1"); } catch (_) {}
+  const s = document.getElementById("splash");
+  if (!s || s.classList.contains("gone")) return;
+  s.classList.add("gone");
+  setTimeout(() => s.remove(), 260);
+};
+setTimeout(hideSplash, 1200);
 
 const roleName = (r) => ({admin:"Admin", teacher:"Teacher", student:"Student", parent:"Parent"}[r] || r);
 
 /* ---------------- Auth screens ---------------- */
 let authRole = "student";
 function renderAuth(mode = "login") {
+  hideSplash();
   document.body.classList.add("auth-mode");
   $tabbar.classList.add("hidden"); $logout.classList.add("hidden"); if ($bell) $bell.classList.add("hidden"); if ($cmdBtn) $cmdBtn.classList.add("hidden");
   const roleTabs = `
@@ -424,27 +426,30 @@ function renderAuth(mode = "login") {
   };
 }
 
-/* ---------------- Boot / session ---------------- */
+/* ---------------- Boot / session (v124 zero-waterfall fast boot) ---------------- */
 async function boot() {
   applyBrandLogo();
   // v93: session phone se turant (localStorage) — getUser ka network
   // round-trip boot se hata. Session na ho to getUser se pakka karo.
   let sessUser = null;
   try { const { data: sess } = await sb.auth.getSession(); sessUser = sess?.session?.user || null; } catch (_) {}
-  if (sessUser) me = sessUser;
-  else {
+  if (sessUser) {
+    me = sessUser;
+    // v124: paint instant dashboard skeleton & clear splash in <50ms while profile loads
+    document.body.classList.remove("auth-mode");
+    $app.innerHTML = skeletonHTML("dashboard");
+    hideSplash();
+  } else {
     const { data } = await sb.auth.getUser();
     me = data?.user || null;
   }
   if (!me) { renderAuth("login"); return; }
-  // v81: profile + classes + enrollments EK SAATH fetch karo — pehle ye
-  // chaar round-trip ek-ke-baad-ek hote the (getUser → profile → classes →
-  // enrollments), har ek kamzor network par 300-500ms. Ab sirf getUser
-  // sequential hai, baaki teeno parallel.
+  // v124: profile + classes + enrollments + static subjects warmup in 1 parallel burst
   const [{ data: prof, error }, { data: cls }, { data: enr }] = await Promise.all([
     sb.from("profiles").select("id,full_name,role,phone,photo_path,roll_number,session,created_at,is_active").eq("id", me.id).single(),
     sb.from("classes").select("id,name,sort_order").is("archived_at", null).order("sort_order"),
     sb.from("enrollments").select("class_id").eq("user_id", me.id),
+    fetchSubjects().catch(() => null),
   ]);
   if (error || !prof) {
     // v93: session expire ho gaya ho to login screen, galat error nahi
@@ -487,11 +492,19 @@ async function boot() {
   }
   $logout.classList.remove("hidden");
   if ($cmdBtn) { $cmdBtn.classList.remove("hidden"); $cmdBtn.onclick = () => openCommandPalette(); }
-  if ($bell) { $bell.classList.remove("hidden"); $bell.onclick = () => { tab = "notif"; renderShell(); }; refreshBell(); }
-  subscribeRealtime(sb, me.id, (n) => { refreshBell(); toast("🔔 " + ((n && n.title) || "नई सूचना")); });
-  watchSnapshots($app, () => ({ userId: me && me.id, tab, view: curView, online: navigator.onLine !== false }));
-  syncPush().then(() => { if (tab === "profile" || tab === "notif") renderShell(); });
+  if ($bell) { $bell.classList.remove("hidden"); $bell.onclick = () => { tab = "notif"; renderShell(); }; }
+  hideSplash();
+  // Fire visible screen FIRST so Dashboard gets 100% of network priority
   renderShell();
+  // Defer non-critical background work (bell count, realtime, push, static chapters warmup)
+  runWhenIdle(() => {
+    if (!me) return;
+    if ($bell) refreshBell();
+    subscribeRealtime(sb, me.id, (n) => { refreshBell(); toast("🔔 " + ((n && n.title) || "नई सूचना")); });
+    watchSnapshots($app, () => ({ userId: me && me.id, tab, view: curView, online: navigator.onLine !== false }));
+    syncPush().then(() => { if (tab === "profile" || tab === "notif") renderShell(); });
+    fetchChapters().catch(() => null);
+  });
 }
 
 /* v123: Spotlight Quick Jump Command Palette (Ctrl+K / Cmd+K / Topbar 🔍) */
@@ -641,14 +654,25 @@ function hidePageHead() {
   const ph = document.getElementById("pagehead");
   if (ph) ph.className = "hidden";
 }
+function prefetchTabMeta(t) {
+  if (!me || navigator.onLine === false) return;
+  // Static curriculum reference metadata ONLY (Fees, Attendance & Results are NEVER prefetched/cached).
+  if (["study", "tests", "doubts", "timetable", "manage", "studio", "home"].includes(t)) {
+    fetchSubjects().catch(() => null);
+    if (["study", "tests", "manage", "studio"].includes(t)) fetchChapters().catch(() => null);
+  }
+}
 function renderShell() {
+  navSeq++;
+  const tabChanged = lastTab !== null && tab !== lastTab;
   if (lastTab === null) { try { history.replaceState({ tab }, ""); } catch (e) {} }
   else if (tab !== lastTab && !navFromPop) { try { history.pushState({ tab }, ""); } catch (e) {} }
   // v100: origin yaad rakho. Sub-page se doosre sub-page par jaane par
   // origin nahi badalta (warna back loop ban jata); main section
   // (Home/Profile/More/...) se khulne par wahi origin banta hai.
-  if (lastTab !== null && tab !== lastTab && !navFromPop && BACK_TABS.includes(tab) && !BACK_TABS.includes(lastTab)) tabOrigin = lastTab;
+  if (tabChanged && !navFromPop && BACK_TABS.includes(tab) && !BACK_TABS.includes(lastTab)) tabOrigin = lastTab;
   lastTab = tab; navFromPop = false; curView = "tab";
+  if (tabChanged) window.scrollTo({ top: 0 });
   if (tab !== "manage") qEditId = null; // v98: stale edit state tab chhodne par saaf
   const tabs = [
     { id: "home", ic: "🏠", label: "Dashboard" },
@@ -701,12 +725,18 @@ function renderShell() {
   }).join("");
   $tabbar.innerHTML = navHTML;
   $tabbar.classList.remove("hidden");
+  const wireNavBtn = (b) => {
+    const target = b.dataset.tab;
+    b.onclick = () => { if (tab === target && curView === "tab") return; tab = target; renderShell(); };
+    b.addEventListener("pointerdown", () => prefetchTabMeta(target), { passive: true });
+    b.addEventListener("mouseenter", () => prefetchTabMeta(target), { passive: true });
+  };
   const $sidenav = document.getElementById("sidenav");
   if ($sidenav) {
     $sidenav.innerHTML = sideHTML;
-    $sidenav.querySelectorAll("button").forEach(b => b.onclick = () => { tab = b.dataset.tab; renderShell(); });
+    $sidenav.querySelectorAll("button").forEach(wireNavBtn);
   }
-  $tabbar.querySelectorAll("button").forEach(b => b.onclick = () => { tab = b.dataset.tab; renderShell(); });
+  $tabbar.querySelectorAll("button").forEach(wireNavBtn);
   setPageHead();
   if (navigator.onLine === false) {
     const snap = loadSnapshot(me.id, tab);
@@ -785,6 +815,7 @@ function startExamCountdown() {
 }
 
 async function renderHome() {
+  const mySeq = navSeq;
   if (examCdTimer) { clearInterval(examCdTimer); examCdTimer = null; }
   $app.innerHTML = skeletonHTML("dashboard");
   if (!isStaff()) {
@@ -811,6 +842,7 @@ async function renderHome() {
       // v81: avatar signed URL bhi isi batch me — pehle ye alag round-trip tha
       profile.photo_path ? sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600) : Promise.resolve({ data: null }),
     ]);
+    if (mySeq !== navSeq) return;
     if (firstErr(...homeRes.slice(0, 11))) { showLoadError("🏠 Home", renderHome); return; }
     const [{ data: subjects }, { data: attempts }, { data: anns }, { data: lives }, { data: tt }, { data: att }, { data: pubTests }, { data: liveAtts }, { data: assigns }, { data: subs }, { data: feeRecs }, { data: sg }] = homeRes;
     // v81: sg upar wale Promise.all se aaya hai — koi alag wait nahi
@@ -966,12 +998,14 @@ async function renderHome() {
     // v81: avatar signed URL bhi isi batch me — pehle ye alag round-trip tha
     profile.photo_path ? sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600) : Promise.resolve({ data: null }),
   ]);
+  if (mySeq !== navSeq) return;
   if (firstErr(...staffRes.slice(0, 14))) { showLoadError("🏠 Dashboard", renderHome); return; }
   const [{ count: sc }, { count: qc }, { count: tc }, { data: recentUsers }, { data: recentAttempts }, { data: anns }, { count: dc }, { data: sLives }, { data: feeSumRows }, { data: attToday }, { data: ttAll }, { data: subjAll }, , { data: recentFees }, { data: sg }] = staffRes;
   // Phase 2: names only for the students actually shown above (previously
   // every profile row was downloaded for this lookup).
   const profIds = [...new Set([...(recentAttempts || []).map(a => a.student_id), ...(recentFees || []).map(r => r.student_id)].filter(Boolean))];
   const { data: profs } = profIds.length ? await sb.from("profiles").select("id,full_name").in("id", profIds) : { data: [] };
+  if (mySeq !== navSeq) return;
   const nameOf = (id) => (profs || []).find(p => p.id === id)?.full_name || "Student";
   // v81: sg upar wale Promise.all se aaya hai — koi alag wait nahi
   const greetPhoto = sg?.signedUrl || null;
@@ -1328,9 +1362,12 @@ async function renderFeesPage() {
   renderFees();
 }
 
+let feeRenderSeq = 0;
 async function renderFees(retryingPage = false) {
   const host = document.getElementById("fees");
   if (!host) return;
+  const mySeq = navSeq;
+  const myFeeSeq = ++feeRenderSeq;
   const isAdmin = profile && profile.role === "admin";
   if (feeAdminTab === "deleted" && !isAdmin) feeAdminTab = "records";
 
@@ -1369,6 +1406,7 @@ async function renderFees(retryingPage = false) {
           .limit(50)
       : Promise.resolve({ data: [] }),
   ]);
+  if (mySeq !== navSeq || myFeeSeq !== feeRenderSeq) return;
 
   const plans = plansRes.data || [];
   const enrAll = enrRes.data || [];
@@ -1410,6 +1448,7 @@ async function renderFees(retryingPage = false) {
   const { data: studs } = needProfIds.length
     ? await sb.from("profiles").select("id,full_name,phone").in("id", needProfIds)
     : { data: [] };
+  if (mySeq !== navSeq || myFeeSeq !== feeRenderSeq) return;
 
   const recById = new Map(recs.map(r => [r.id, r]));
   const studById = new Map((studs || []).map(s => [s.id, s]));
@@ -1817,7 +1856,7 @@ async function renderFees(retryingPage = false) {
         await renderFees();
         const n = document.getElementById("feeSearchIn");
         if (n) { n.focus(); const v = n.value; n.setSelectionRange(v.length, v.length); }
-      }, 400);
+      }, 240);
     };
   }
   const cSel = document.getElementById("feeClsFilter");
@@ -2890,6 +2929,7 @@ async function uploadTo(bucket, classId, file) {
 
 let studyDataCache = null; // v93: filter/tab/search par refetch nahi
 async function renderStudy(force) {
+  const mySeq = navSeq;
   const studyClassIds = myClasses.map(c => c.id);
   const studyClsQ = (qb) => studyClassIds.length ? qb.in("class_id", studyClassIds) : qb.eq("class_id", -1);
   let subjects, chapters, notes, materials, bms, prog;
@@ -2910,6 +2950,7 @@ async function renderStudy(force) {
       sb.from("bookmarks").select("item_type,item_id").eq("user_id", me.id),
       sb.from("content_progress").select("item_type,item_id,completed,last_opened_at").eq("user_id", me.id),
     ]);
+    if (mySeq !== navSeq) return;
     if (firstErr(studyRes[0], studyRes[1], studyRes[2], studyRes[3])) { showLoadError("📚 Study Material", () => renderStudy(true)); return; }
     subjects = (studyRes[0].data || []).filter(x => isStaff() || studyClassIds.includes(x.class_id));
     const subjIdSet = new Set(subjects.map(x => x.id));
@@ -3467,6 +3508,7 @@ async function fetchPickerQuestions(classId, subjectId) {
 let testsDataCache = null; // v115: in-memory snapshot for local filter/search only — attempts/results always fetched fresh on navigation
 async function renderTests(force, filterOnly = false) {
   if (run) { renderRun(); return; }
+  const mySeq = navSeq;
   $tabbar.classList.remove("hidden");
   const useCache = filterOnly && !force && testsDataCache;
   if (!useCache) $app.innerHTML = skeletonHTML("dashboard");
@@ -3485,6 +3527,7 @@ async function renderTests(force, filterOnly = false) {
       fetchSubjects(),
       fetchChapters(),
     ]);
+    if (mySeq !== navSeq || run) return;
     if (firstErr(testsRes[0], testsRes[1], testsRes[2])) { showLoadError("📝 Tests", () => renderTests(true)); return; }
     tests = testsRes[0].data; myAttempts = testsRes[1].data;
     subjects = testsRes[2].data; chapters = testsRes[3].data;
@@ -3502,6 +3545,7 @@ async function renderTests(force, filterOnly = false) {
           (pendRows || []).forEach(r => pendingAttemptIds.add(r.attempt_id));
         }
       } catch (_) { /* pending na mile to purana score hi dikhega */ }
+      if (mySeq !== navSeq || run) return;
     }
     testsDataCache = { t: Date.now(), tests, myAttempts, subjects, chapters, pendingAttemptIds };
   }
@@ -3748,7 +3792,7 @@ async function renderTests(force, filterOnly = false) {
       renderTests(false, true);
       const again = document.getElementById("testSearchIn");
       if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch (e) {} }
-    }, 350);
+    }, 120);
   };
   const tsSub = document.getElementById("testSubjFilter");
   if (tsSub) tsSub.onchange = () => { testFilterSubj = tsSub.value; renderTests(false, true); };

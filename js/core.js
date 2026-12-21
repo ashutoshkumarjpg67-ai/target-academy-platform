@@ -124,4 +124,42 @@ export function computeFeeStatus(amount, paidAmount) {
   return "unpaid";
 }
 
+/* In-memory TTL store with in-flight Promise coalescing (for static curriculum/reference metadata only). */
+export function createTTLStore(nowFn = () => Date.now()) {
+  const entries = new Map();
+  const inflight = new Map();
+  return {
+    get(key, ttlMs, loader) {
+      const hit = entries.get(key);
+      if (hit && nowFn() - hit.t < ttlMs) return Promise.resolve(hit.v);
+      const pending = inflight.get(key);
+      if (pending) return pending;
+      const p = Promise.resolve()
+        .then(loader)
+        .then((v) => {
+          if (v && !v.error) entries.set(key, { t: nowFn(), v });
+          return v;
+        })
+        .finally(() => {
+          inflight.delete(key);
+        });
+      inflight.set(key, p);
+      return p;
+    },
+    clear(prefix) {
+      if (!prefix) {
+        entries.clear();
+        inflight.clear();
+        return;
+      }
+      for (const k of [...entries.keys()]) if (k.startsWith(prefix)) entries.delete(k);
+      for (const k of [...inflight.keys()]) if (k.startsWith(prefix)) inflight.delete(k);
+    },
+    size() {
+      return entries.size;
+    },
+  };
+}
+
+
 
