@@ -80,3 +80,16 @@ export function questionImageURL(path, supabaseUrl) {
 export function emptyStateHTML(icon, title, subtitle = "") {
   return `<div class="empty-state"><div class="es-ic" aria-hidden="true">${icon}</div><div class="es-t">${esc(title)}</div>${subtitle ? `<div class="es-s">${esc(subtitle)}</div>` : ""}</div>`;
 }
+
+/* Unlimited Test rule: every published test must enforce max_attempts = 0 and duration_minutes = 99999. */
+export function publishTestPayload(publishing) {
+  return publishing
+    ? { status: "published", duration_minutes: 99999, max_attempts: 0 }
+    : { status: "draft" };
+}
+
+/* Canonical snapshot key for comparing saved vs. current answer + review flag to prevent stale-sync races. */
+export function answerSnapKey(answer, markedForReview) {
+  return JSON.stringify([answer ?? null, !!markedForReview]);
+}
+
