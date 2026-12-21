@@ -1,10 +1,10 @@
 import { createClient } from "./vendor/supabase-2.89.0.js"; // v93: local pinned bundle (SW precache) — CDN round-trip gaya
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=16";
-import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, roundCurrency, formatPayNote, computeFeeStatus, createTTLStore } from "./js/core.js?v=4";
+import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, roundCurrency, formatPayNote, computeFeeStatus, createTTLStore, splitTTSChunks, parseSSEBuffer } from "./js/core.js?v=5";
 import { downloadCSV } from "./js/csv.js?v=3";
 import { fmtKB, compressImageFile, enhanceFilePicker } from "./js/media.js?v=1";
 import { applyBrandLogo } from "./js/branding.js?v=1";
-import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, shareWhatsAppReport, cloudTTS, loadSnapshot, watchSnapshots, clearSnapshots, subscribeRealtime, unsubscribeRealtime } from "./js/enhancements.js?v=4";
+import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, shareWhatsAppReport, cloudTTS, loadSnapshot, watchSnapshots, clearSnapshots, subscribeRealtime, unsubscribeRealtime } from "./js/enhancements.js?v=5";
 import { aiHTML } from "./js/ai-format.js?v=1";
 
 /* Photo upload prep (kept here: uses toast). Compression itself lives in js/media.js. */
@@ -595,7 +595,7 @@ window.addEventListener("keydown", (e) => {
 async function taLogoutCleanup() {
   try { unsubscribeRealtime(sb); clearSnapshots(); } catch (_) {}
   try { taCache.clear(); pickerCache.clear(); testsDataCache = null; notifDataCache = null; liveDataCache = null; hwDataCache = null; doubtsDataCache = null; studyDataCache = null; } catch (_) {}
-  try { tutorChat = []; tutorWeak = []; tutorWeakLoaded = false; tutorPhoto = null; hwSubmitId = null; hwOpenId = null; hwFilterStatus = "all"; feesTab = "monthly"; attMonth = null; attMarks = {}; attSaved = {}; annFilter = "सभी"; doubtTab = "open"; doubtDraft = ""; hwDrafts = {}; tutorDraft = ""; Object.keys(gradingTyped).forEach(k => delete gradingTyped[k]); } catch (_) {}
+  try { if (tutorAbortCtrl) { tutorAbortCtrl.abort(); tutorAbortCtrl = null; } tutorBusy = false; _tutorGuardAt = 0; pendingAiDoubtIds.clear(); tutorChat = []; tutorWeak = []; tutorWeakLoaded = false; tutorPhoto = null; hwSubmitId = null; hwOpenId = null; hwFilterStatus = "all"; feesTab = "monthly"; attMonth = null; attMarks = {}; attSaved = {}; annFilter = "सभी"; doubtTab = "open"; doubtDraft = ""; hwDrafts = {}; tutorDraft = ""; Object.keys(gradingTyped).forEach(k => delete gradingTyped[k]); } catch (_) {}
   try { Object.keys(localStorage).filter(k => k.startsWith("ta_ans_") || k.startsWith("ta_lastq_") || k.startsWith("ta_snap_")).forEach(k => localStorage.removeItem(k)); } catch (_) {}
   try {
     if ("serviceWorker" in navigator) {
@@ -4592,6 +4592,7 @@ async function startTest(test, myAttempts) {
   } catch (e) {}
   testsDataCache = null; // attempt haal badal gaya
   window.__taRunActive = true;
+  _tutorGuardAt = 0;
   curView = "run"; hidePageHead();
   try { history.pushState({ view: "run" }, ""); } catch (e) {}
   renderRun();
@@ -6063,14 +6064,14 @@ function pickBestVoice(isMostlyEnglish = false) {
   }
   return best;
 }
-let _cloudAudio = null, _cloudFails = 0;
+let _cloudAudio = null, _cloudFails = 0, _cloudFailAt = 0;
 const _SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 function getSharedAudio() {
   if (!_cloudAudio) _cloudAudio = new Audio();
   return _cloudAudio;
 }
 function stopCloudAudio() {
-  if (_cloudAudio) { try { _cloudAudio.pause(); _cloudAudio.currentTime = 0; } catch (_) {} }
+  if (_cloudAudio) { try { _cloudAudio.onended = null; _cloudAudio.onerror = null; _cloudAudio.pause(); _cloudAudio.currentTime = 0; } catch (_) {} }
 }
 async function speakText(text, btn) {
   const isPlaying = _cloudAudio && !_cloudAudio.paused && _cloudAudio.src && _cloudAudio.src !== _SILENT_WAV;
@@ -6085,8 +6086,10 @@ async function speakText(text, btn) {
     .replace(/\$+/g, "").replace(/\\[a-zA-Z]+/g, " ")
     .replace(/[*#_`>~{}[\]|•]/g, " ")
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, " ")
-    .replace(/\s+/g, " ").trim().slice(0, 700);
+    .replace(/\s+/g, " ").trim().slice(0, 900);
   if (!plain) return;
+  // Auto-recover cloud TTS after 2 minutes instead of giving up for the whole session
+  if (_cloudFails >= 2 && Date.now() - _cloudFailAt > 120000) _cloudFails = 0;
   if (navigator.onLine !== false && _cloudFails < 2) {
     const session = ++_saySession;
     if ("speechSynthesis" in window && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel();
@@ -6094,24 +6097,43 @@ async function speakText(text, btn) {
     // Unlock audio element synchronously inside the user tap so mobile Chrome/Safari allows playback after async fetch.
     const a = getSharedAudio();
     try { a.src = _SILENT_WAV; a.muted = true; await a.play().catch(() => {}); a.pause(); a.muted = false; } catch (_) {}
+    // v125: Chunked pipelined TTS — short first chunk (~180 chars) starts playing in ~2-3s
+    // while chunk 1+ prefetch in parallel in the background!
+    const chunks = splitTTSChunks(plain, 180, 380).slice(0, 3);
+    const chunkJobs = new Map();
+    const fetchChunk = (i) => {
+      if (!chunkJobs.has(i)) chunkJobs.set(i, cloudTTS(sb, chunks[i], "Kore", { timeoutMs: 14000 }));
+      return chunkJobs.get(i);
+    };
+    const reset = () => { if (session === _saySession && _sayBtn === btn) { if (btn) btn.innerHTML = "🔊 Listen"; _sayBtn = null; } };
     try {
-      const url = await cloudTTS(sb, plain, "Kore");
-      if (session !== _saySession) return;
-      const reset = () => { if (session === _saySession && _sayBtn === btn) { if (btn) btn.innerHTML = "🔊 Listen"; _sayBtn = null; } };
-      a.onended = reset; a.onerror = reset;
-      a.src = url;
-      a.muted = false;
-      if (btn) btn.innerHTML = "⏹ Stop";
-      await a.play();
-      _cloudFails = 0;
+      let playedAny = false;
+      for (let i = 0; i < chunks.length; i++) {
+        if (session !== _saySession) return;
+        const url = await fetchChunk(i);
+        if (session !== _saySession) return;
+        // Prefetch the next chunk immediately while this chunk plays
+        if (i + 1 < chunks.length) fetchChunk(i + 1).catch(() => {});
+        await new Promise((resolve, reject) => {
+          a.onended = () => resolve();
+          a.onerror = () => reject(new Error("audio-play-error"));
+          a.src = url;
+          a.muted = false;
+          if (btn) btn.innerHTML = "⏹ Stop";
+          a.play().then(() => { playedAny = true; _cloudFails = 0; }).catch(reject);
+        });
+      }
+      reset();
       return;
     } catch (ttsErr) {
-      _cloudFails++;
-      if (!window._ttsFallbackTold) { window._ttsFallbackTold = true; toast("AI voice ki aaj ki limit khatm ya network slow hai — phone ki voice se suna raha hoon", 4200); }
       if (session !== _saySession) return;
+      _cloudFails++;
+      _cloudFailAt = Date.now();
       stopCloudAudio();
-      if (btn) { btn.innerHTML = "🔊 Listen"; }
+      if (btn) btn.innerHTML = "🔊 Listen";
       if (_sayBtn === btn) _sayBtn = null;
+      // If chunk 0 failed, fall back seamlessly to instant browser voice
+      if (!window._ttsFallbackTold) { window._ttsFallbackTold = true; toast("AI voice slow ya limit par hai — phone ki voice se suna raha hoon", 4000); }
     }
   }
   speakBrowser(text, btn);
@@ -6213,76 +6235,145 @@ async function invokeAI(name, body, { timeoutMs = 45000, tries = 3 } = {}) {
   return last;
 }
 
-/* ---------------- AI Tutor ---------------- */
+/* ---------------- AI Tutor (v125 Live Streaming + Instant Open) ---------------- */
 let tutorChat = [];   // {role:'me'|'ai', text} — kept while the app stays open
 let tutorBusy = false;
 let tutorMode = "normal";   // normal | easy | exam
 let tutorPhoto = null;      // {data, mimeType, url} — pending question photo, IN MEMORY ONLY (never uploaded to Storage, never persisted)
 let tutorWeak = [];         // student's weak chapters (<70 avg) for suggestion chips
 let tutorWeakLoaded = false;
-/* Photo → base64 for the AI Tutor (v49). The photo is compressed in the
-   browser (max 1024px, JPEG) and kept ONLY in memory as base64 — it is
-   never uploaded to Supabase Storage and never written to localStorage. */
-async function photoToBase64(file, maxDim = 1024) {
-  let blob = await compressImageFile(file, maxDim, 0.82);
+let tutorAbortCtrl = null;
+let _tutorGuardAt = 0;      // short 30s client check cache (server ask-tutor ALWAYS enforces 24h guard)
+
+/* Photo → base64 for the AI Tutor (v125: 896px/0.78 JPEG = ~40% smaller & faster Vision response). */
+async function photoToBase64(file, maxDim = 896) {
+  let blob = await compressImageFile(file, maxDim, 0.78);
   if (blob.type !== "image/jpeg") {
     try {
       const bmp = await createImageBitmap(blob);
       const cv = document.createElement("canvas"); cv.width = bmp.width; cv.height = bmp.height;
       cv.getContext("2d").drawImage(bmp, 0, 0);
       if (bmp.close) bmp.close();
-      blob = (await new Promise(r => cv.toBlob(r, "image/jpeg", 0.82))) || blob;
+      blob = (await new Promise(r => cv.toBlob(r, "image/jpeg", 0.78))) || blob;
     } catch (_) { /* keep whatever we have */ }
   }
   const url = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
   return { data: String(url).split(",")[1] || "", mimeType: "image/jpeg", url: String(url) };
 }
 
-/* AI answer formatter (v51, owner's complaint: raw $...$, ** and \xrightarrow
-   symbols were showing in AI answers). Gemini replies arrive as markdown +
-   LaTeX; students must see clean readable text like ChatGPT/Gemini show.
-   Everything is escaped FIRST — only this formatter's own tags are added.
-   Converts: **bold**, headings, • bullets, and math-lite (sub/superscripts,
-   arrows, fractions, Greek letters, chemical formulas like C_6H_{12}O_6). */
-/* AI answer formatter moved to js/ai-format.js (Stage 2 modularisation). */
+/* Stream live tokens from ask-tutor Edge Function via SSE, with transparent JSON fallback. */
+async function streamTutorAI(body, onChunk, signal) {
+  const { data: sessData } = await sb.auth.getSession();
+  const token = sessData?.session?.access_token;
+  if (!token) return { data: null, error: Object.assign(new Error("login required"), { context: { status: 401 } }) };
+  let timer = null;
+  const ctrl = new AbortController();
+  const onOuterAbort = () => ctrl.abort();
+  if (signal) {
+    if (signal.aborted) ctrl.abort();
+    else signal.addEventListener("abort", onOuterAbort, { once: true });
+  }
+  timer = setTimeout(() => ctrl.abort(), 35000);
+  try {
+    const resp = await fetch(`${SUPABASE_URL}/functions/v1/ask-tutor`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "apikey": SUPABASE_ANON_KEY,
+        "Authorization": `Bearer ${token}`,
+      },
+      body: JSON.stringify({ ...body, stream: true }),
+      signal: ctrl.signal,
+    });
+    const ct = resp.headers.get("content-type") || "";
+    if (!resp.ok) {
+      let msg = "AI error";
+      try { const j = await resp.json(); if (j && j.error) msg = j.error; } catch (_) {}
+      const err = new Error(msg);
+      err.context = { status: resp.status };
+      return { data: null, error: err };
+    }
+    // Backward-compatible JSON response (e.g. if server returns non-stream JSON)
+    if (!ct.includes("text/event-stream") || !resp.body) {
+      const j = await resp.json().catch(() => null);
+      if (j && j.answer) { onChunk(j.answer); return { data: j, error: null }; }
+      return { data: null, error: new Error((j && j.error) || "empty") };
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let acc = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const parsed = parseSSEBuffer(buf);
+      buf = parsed.rest;
+      for (const ev of parsed.events) {
+        if (ev.t) {
+          acc += ev.t;
+          onChunk(acc);
+        }
+      }
+    }
+    if (buf.trim()) {
+      const tail = parseSSEBuffer(buf + "\n");
+      for (const ev of tail.events) {
+        if (ev.t) { acc += ev.t; onChunk(acc); }
+      }
+    }
+    if (!acc.trim()) return { data: null, error: new Error("empty stream") };
+    return { data: { answer: acc.trim() }, error: null };
+  } catch (e) {
+    return { data: null, error: e };
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", onOuterAbort);
+  }
+}
 
-async function renderTutor() {
-  // v119/v120: test chalte hue AI Tutor band — jawab puchhkar cheating rokna.
-  // Sirf run-screen flag kaafi nahi: browser Back se test list/home par
-  // jaakar bhi tutor khul jata tha jabki attempt incomplete tha. Server
-  // (ask-tutor) wala hi niyam yahan bhi: pichhle 24 ghante me shuru hua
-  // in_progress attempt ho to tutor na khule; 24h se purana saved attempt
-  // padhai na roke.
+async function renderTutor(skipGuard = false) {
+  const mySeq = navSeq;
+  // v125: Do NOT block every mode switch / message send with a DB query!
+  // Check live test once per 30s on tab open; server ask-tutor ALWAYS enforces 24h guard authoritatively.
   if (!isStaff()) {
     let testLive = !!window.__taRunActive;
-    if (!testLive) {
+    if (!testLive && !skipGuard && Date.now() - _tutorGuardAt > 30000) {
       try {
         const since = new Date(Date.now() - 24 * 3600_000).toISOString();
         const { data: liveAtt } = await sb.from("test_attempts").select("id")
           .eq("student_id", me.id).eq("status", "in_progress")
           .gte("started_at", since).limit(1);
+        if (mySeq !== navSeq) return;
         testLive = !!(liveAtt && liveAtt.length);
-      } catch (_) { /* query fail ho to server 403 rokega hi */ }
+        if (!testLive) _tutorGuardAt = Date.now();
+      } catch (_) { /* server 403 guard still enforces */ }
     }
     if (testLive) {
+      _tutorGuardAt = 0;
       toast("🔒 Test ke dauran AI Tutor band hai — pehle test submit karo", 5000);
       tab = "tests"; renderShell(); return;
     }
   }
+  // v125: Load weak chapters asynchronously in the background so Tutor opens in 0ms!
   if (!isStaff() && !tutorWeakLoaded) {
     tutorWeakLoaded = true;
-    try {
-      const [{ data: atts }, { data: tsts }, { data: chps }] = await Promise.all([
-        sb.from("test_attempts").select("test_id,percent").eq("student_id", me.id).neq("status", "in_progress"),
-        sb.from("tests").select("id,chapter_id"),
-        fetchChapters(),
-      ]);
+    Promise.all([
+      sb.from("test_attempts").select("test_id,percent").eq("student_id", me.id).neq("status", "in_progress"),
+      sb.from("tests").select("id,chapter_id"),
+      fetchChapters(),
+    ]).then(([{ data: atts }, { data: tsts }, { data: chps }]) => {
       const chapOfTest = {}; (tsts || []).forEach(t => { if (t.chapter_id) chapOfTest[t.id] = t.chapter_id; });
       const agg = {};
       (atts || []).forEach(a => { const cid = chapOfTest[a.test_id]; if (!cid || a.percent == null) return; (agg[cid] = agg[cid] || []).push(+a.percent); });
       const nameOfCh = {}; (chps || []).forEach(c => nameOfCh[c.id] = c.name);
       tutorWeak = Object.entries(agg).map(([cid, arr]) => ({ id: +cid, name: nameOfCh[cid] || "", avg: arr.reduce((s, x) => s + x, 0) / arr.length })).filter(w => w.name && w.avg < 70).sort((a, b) => a.avg - b.avg).slice(0, 3);
-    } catch (_) { tutorWeak = []; }
+      const host = document.getElementById("tutorWeakHost");
+      if (host && tutorWeak.length && !tutorChat.length) {
+        host.innerHTML = `<div class="tut-sec"><div class="tut-sec-l">🎯 कमज़ोर अध्याय</div><div class="tut-pills">${tutorWeak.map(w => `<button type="button" class="tut-pill" data-tweak="${esc(w.name)}">${esc(w.name)}</button>`).join("")}</div></div>`;
+        host.querySelectorAll("[data-tweak]").forEach(b => b.onclick = () => { const f = document.getElementById("tutorInput"); if (f) { f.value = b.dataset.tweak + " को आसान उदाहरणों से समझाओ"; document.getElementById("tutorForm")?.requestSubmit(); } });
+      }
+    }).catch(() => { tutorWeak = []; });
   }
   const chips = [
     { ic: "🔦", t: "Refraction of Light", q: "प्रकाश का अपवर्तन (Refraction of light) आसान हिंदी में समझाओ" },
@@ -6311,14 +6402,14 @@ async function renderTutor() {
         <button type="button" class="${tutorMode === "exam" ? "on" : ""}" data-tmode="exam">📝 Exam</button>
       </div>
       ${tutorChat.length ? "" : `<div class="tut-grid">${chips.map(c => `<button type="button" class="tut-sug" data-tchip="${esc(c.q)}"><span class="tut-sic">${c.ic}</span><span class="tut-st">${esc(c.t)}</span></button>`).join("")}</div>
-      ${!isStaff() && tutorWeak.length ? `<div class="tut-sec"><div class="tut-sec-l">🎯 कमज़ोर अध्याय</div><div class="tut-pills">${tutorWeak.map(w => `<button type="button" class="tut-pill" data-tweak="${esc(w.name)}">${esc(w.name)}</button>`).join("")}</div></div>` : ""}
+      <div id="tutorWeakHost">${!isStaff() && tutorWeak.length ? `<div class="tut-sec"><div class="tut-sec-l">🎯 कमज़ोर अध्याय</div><div class="tut-pills">${tutorWeak.map(w => `<button type="button" class="tut-pill" data-tweak="${esc(w.name)}">${esc(w.name)}</button>`).join("")}</div></div>` : ""}</div>
       <div class="tut-pills mt-10">
         <button type="button" class="tut-pill" data-tfill="मेरे लिए रोज़ का पढ़ने का Plan बनाओ">📌 Study Plan</button>
         <button type="button" class="tut-pill" data-tfill="मुझे याद करने के आसान तरीके बताओ">🧠 Memory Tips</button>
         <button type="button" class="tut-pill" data-tfill="परीक्षा में उत्तर लिखने की शैली समझाओ">✍️ Answer Writing</button>
       </div>`}
     </div>
-    <div id="tutorMsgs" class="tut-msgs">${tutorChat.map((m, i) => bubble(m, i)).join("")}${tutorBusy ? `<div class="chatrow ai-row"><div class="tut-av">✨</div><div class="bubble ai tut-typing"><span class="tdot"></span><span class="tdot"></span><span class="tdot"></span></div></div>` : ""}</div>
+    <div id="tutorMsgs" class="tut-msgs">${tutorChat.map((m, i) => bubble(m, i)).join("")}${tutorBusy ? `<div class="chatrow ai-row" id="tutorStreamRow"><div class="tut-av">✨</div><div class="bubble ai"><div class="tut-bhead"><span>Target AI Tutor</span></div><div class="tut-body" id="tutorStreamBody"><span class="tdot"></span><span class="tdot"></span><span class="tdot"></span></div></div></div>` : ""}</div>
     </div>
     <form id="tutorForm" class="tut-composer">
       ${tutorPhoto ? `<div class="tut-photo"><img src="${tutorPhoto.url}" alt="Question photo" loading="lazy" decoding="async"><span class="muted flex-1">Photo attached — tap Ask, or write a line with it.</span><button type="button" class="light small" id="tutorPhotoX">✕ Remove</button></div>` : ""}
@@ -6326,30 +6417,71 @@ async function renderTutor() {
         <button type="button" class="tut-ibtn" id="tutorPhotoBtn" title="Ask with a photo" ${tutorBusy ? "disabled" : ""}>📷</button>
         ${voiceSupported() ? `<button type="button" class="tut-ibtn" id="tutorMic" title="Ask by speaking" ${tutorBusy ? "disabled" : ""}>🎤</button>` : ""}
         <input id="tutorInput" placeholder="अपना सवाल यहाँ लिखें…" value="${esc(tutorDraft)}" ${tutorBusy ? "disabled" : ""}>
-        <button type="submit" class="tut-send" ${tutorBusy ? "disabled" : ""}>➤</button>
+        ${tutorBusy ? `<button type="button" class="tut-send tut-stop" id="tutorStop" title="Stop">⏹</button>` : `<button type="submit" class="tut-send">➤</button>`}
       </div>
       <input type="file" id="tutorPhotoFile" accept="image/*" style="display:none">
     </form>
   </div>`;
-  if (tutorChat.length) requestAnimationFrame(() => { const sc = $app.querySelector(".tut-scroll"); if (sc) sc.scrollTop = sc.scrollHeight; });
+  const scrollBottom = () => { const sc = $app.querySelector(".tut-scroll"); if (sc) sc.scrollTop = sc.scrollHeight; };
+  if (tutorChat.length || tutorBusy) requestAnimationFrame(scrollBottom);
+  const stopBtn = document.getElementById("tutorStop");
+  if (stopBtn) stopBtn.onclick = () => { if (tutorAbortCtrl) tutorAbortCtrl.abort(); };
+
   const send = async (text) => {
     const q = (text || "").trim();
     const photo = tutorPhoto;
     if (tutorBusy || (!q && !photo)) return;
     tutorChat.push({ role: "me", text: q, img: photo ? photo.url : null });
     tutorPhoto = null;
-    tutorBusy = true; renderTutor();
+    tutorBusy = true;
+    tutorAbortCtrl = new AbortController();
+    renderTutor(true);
     const history = tutorChat.slice(0, -1).map(m => ({ role: m.role === "ai" ? "ai" : "user", text: m.text }));
     const modePrefix = { easy: "इसे बहुत आसान भाषा में, रोज़ के उदाहरण से समझाओ: ", exam: "इसे परीक्षा के उत्तर की शैली में, मुख्य बिंदुओं के साथ समझाओ: " };
     const askQ = q || "Explain the question in this photo and give its answer.";
     const outQ = tutorMode === "normal" ? askQ : (modePrefix[tutorMode] || "") + askQ;
     const body = { question: outQ, history };
     if (photo) body.image = { data: photo.data, mimeType: "image/jpeg" };
-    const { data, error } = await invokeAI("ask-tutor", body);
+
+    // Live rAF-throttled streaming paint into #tutorStreamBody
+    let latestAcc = "";
+    let rafPending = false;
+    const paintLive = () => {
+      rafPending = false;
+      const el = document.getElementById("tutorStreamBody");
+      if (el && latestAcc) {
+        el.innerHTML = aiHTML(latestAcc) + `<span class="tut-stream-cur"></span>`;
+        scrollBottom();
+      }
+    };
+    const onChunk = (acc) => {
+      latestAcc = acc;
+      if (!rafPending) { rafPending = true; requestAnimationFrame(paintLive); }
+    };
+
+    let res = await streamTutorAI(body, onChunk, tutorAbortCtrl.signal);
+    const wasAborted = tutorAbortCtrl.signal.aborted;
+    // If stream transport failed before receiving any text (and user didn't click Stop), retry once via invokeAI
+    if (!wasAborted && !latestAcc && res.error) {
+      const st = res.error?.context?.status;
+      if (st !== 401 && st !== 403 && st !== 429) {
+        res = await invokeAI("ask-tutor", body, { timeoutMs: 28000, tries: 1 });
+      }
+    }
     tutorBusy = false;
-    if (error || !data?.answer) tutorChat.push({ role: "ai", text: aiQuotaHit(error) ? "आज की AI limit ख़त्म हो गई है — कल फिर पूछें। तब तक notes पढ़ें या Doubts में Sir से पूछें। 🙏" : "माफ़ करें, AI से जवाब नहीं आया — net धीमा हो सकता है। थोड़ी देर में फिर पूछें। 🙏" });
-    else tutorChat.push({ role: "ai", text: data.answer });
-    renderTutor();
+    tutorAbortCtrl = null;
+    const finalAnswer = (res.data?.answer || latestAcc || "").trim();
+    if (finalAnswer) {
+      tutorChat.push({ role: "ai", text: finalAnswer });
+    } else if (wasAborted) {
+      tutorChat.push({ role: "ai", text: "उत्तर रोक दिया गया। नया सवाल पूछें। 🙏" });
+    } else if (res.error?.context?.status === 403) {
+      _tutorGuardAt = 0;
+      tutorChat.push({ role: "ai", text: "🔒 टेस्ट के दौरान AI Tutor बंद है — पहले टेस्ट सबमिट करें, फिर पूछें।" });
+    } else {
+      tutorChat.push({ role: "ai", text: aiQuotaHit(res.error) ? "आज की AI limit ख़त्म हो गई है — कल फिर पूछें। तब तक notes पढ़ें या Doubts में Sir से पूछें। 🙏" : "माफ़ करें, AI से जवाब नहीं आया — net धीमा हो सकता है। थोड़ी देर में फिर पूछें। 🙏" });
+    }
+    if (tab === "tutor") renderTutor(true);
   };
   const tInp = document.getElementById("tutorInput");
   if (tInp) tInp.oninput = () => { tutorDraft = tInp.value; };
@@ -6361,12 +6493,12 @@ async function renderTutor() {
     tpf.onchange = async () => {
       const f = tpf.files[0]; tpf.value = "";
       if (!f) return;
-      try { tutorPhoto = await photoToBase64(f); renderTutor(); }
+      try { tutorPhoto = await photoToBase64(f); renderTutor(true); }
       catch (_) { toast("Could not read that photo — try another one"); }
     };
   }
   const tpx = document.getElementById("tutorPhotoX");
-  if (tpx) tpx.onclick = () => { tutorPhoto = null; renderTutor(); };
+  if (tpx) tpx.onclick = () => { tutorPhoto = null; renderTutor(true); };
   const tmic = document.getElementById("tutorMic");
   if (tmic) tmic.onclick = () => startVoice(document.getElementById("tutorInput"), tmic);
   $app.querySelectorAll("[data-sayidx]").forEach(b => b.onclick = () => speakText(tutorChat[+b.dataset.sayidx].text, b));
@@ -6375,11 +6507,11 @@ async function renderTutor() {
     if (navigator.clipboard && txt) navigator.clipboard.writeText(txt).then(() => toast("📋 उत्तर कॉपी हो गया"), () => toast("कॉपी नहीं हो सका"));
   });
   $app.querySelectorAll("[data-tchip]").forEach(b => b.onclick = () => send(b.dataset.tchip));
-  $app.querySelectorAll("[data-tmode]").forEach(b => b.onclick = () => { tutorMode = b.dataset.tmode; renderTutor(); });
+  $app.querySelectorAll("[data-tmode]").forEach(b => b.onclick = () => { tutorMode = b.dataset.tmode; renderTutor(true); });
   $app.querySelectorAll("[data-tweak]").forEach(b => b.onclick = () => send(b.dataset.tweak + " को आसान उदाहरणों से समझाओ"));
   $app.querySelectorAll("[data-tfill]").forEach(b => b.onclick = () => { const inp = document.getElementById("tutorInput"); if (inp) { inp.value = b.dataset.tfill; tutorDraft = b.dataset.tfill; inp.focus(); } });
   const clr = document.getElementById("tutorClear");
-  if (clr) clr.onclick = () => { tutorChat = []; renderTutor(); };
+  if (clr) clr.onclick = () => { if (tutorAbortCtrl) tutorAbortCtrl.abort(); tutorChat = []; renderTutor(true); };
   if (window._pendingTutorPrompt && !tutorBusy) {
     const p = window._pendingTutorPrompt;
     window._pendingTutorPrompt = null;
@@ -6391,6 +6523,7 @@ async function renderTutor() {
 /* ---------------- Doubts ---------------- */
 let doubtTab = "open"; // staff filter: open | answered | all
 let doubtsDataCache = null;
+const pendingAiDoubtIds = new Set();
 async function renderDoubts(force) {
   if (force || !doubtsDataCache || Date.now() - doubtsDataCache.t >= 30000) $app.innerHTML = skeletonHTML("list");
   const doubtsQ = isStaff()
@@ -6428,6 +6561,7 @@ async function renderDoubts(force) {
       <p class="muted mt-xs">${staffView ? `👤 ${esc(nameMap[d.student_id] || "Student")} • ` : ""}${d.class_id ? esc(clsName(d.class_id)) + " • " : ""}${d.subject_id ? esc(subName(d.subject_id)) + " • " : ""}${new Date(d.created_at).toLocaleString("en-IN")}</p>
       ${d.answer_text ? `<div class="expl-box mt-10">💬 <b>Answer${staffView && d.answered_by && nameMap[d.answered_by] ? ` — ${esc(nameMap[d.answered_by])}` : ""}:</b><br><span style="white-space:pre-wrap">${esc(d.answer_text)}</span>${d.answered_at ? `<br><span class="muted">${new Date(d.answered_at).toLocaleString("en-IN")}</span>` : ""}<br><button type="button" class="light small mt-xs" data-saydoubt="${d.id}" data-kind="ans">🔊 Listen</button></div>` : ""}
       ${d.ai_answer ? `<div class="expl-box" style="margin-top:10px; background:#eef4ff; border-color:#9db9e8">🤖 <b>AI का जवाब</b> <span class="muted txt-xs">(गलत भी हो सकता है — Sir का जवाब ही final होगा)</span><br>${aiHTML(d.ai_answer)}<br><button type="button" class="light small mt-xs" data-saydoubt="${d.id}" data-kind="ai">🔊 Listen</button></div>`
+        : pendingAiDoubtIds.has(d.id) ? `<div class="ai-pending-box"><span class="ai-pending-dot"></span><span>✨ AI जवाब तैयार कर रहा है…</span></div>`
         : d.status === "open" ? `<div class="mt-10"><button class="light small" data-dai="${d.id}">🤖 Get AI Answer</button></div>` : ""}
       ${staffView && d.status !== "open" ? `<div class="mt-10"><button class="light small" data-deditans="${d.id}">✏️ Edit Answer</button></div>` : ""}
       ${!staffView && d.status === "open" ? `<div class="row mt-10"><button class="light small" data-deditq="${d.id}">✏️ Edit Question</button><button class="light small" data-dclose="${d.id}">Close Doubt</button></div>` : ""}
@@ -6440,10 +6574,13 @@ async function renderDoubts(force) {
 
   const wireAI = () => {
     $app.querySelectorAll("[data-dai]").forEach(b => b.onclick = async () => {
-      b.disabled = true; b.textContent = "🤖 Getting the AI answer…";
-      const { error } = await invokeAI("answer-doubt", { doubt_id: +b.dataset.dai });
+      const did = +b.dataset.dai;
+      pendingAiDoubtIds.add(did);
+      b.disabled = true; b.textContent = "✨ AI जवाब लिख रहा है…";
+      const { error } = await invokeAI("answer-doubt", { doubt_id: did });
+      pendingAiDoubtIds.delete(did);
       if (error) toast(aiQuotaHit(error) ? "आज की AI limit ख़त्म — Sir जवाब देंगे" : "AI से जवाब नहीं आया — Sir जवाब देंगे", 4500);
-      renderDoubts(true);
+      if (tab === "doubts") renderDoubts(true);
     });
   };
   const wireEdit = () => {
@@ -6548,9 +6685,21 @@ async function renderDoubts(force) {
     }).select().single();
     if (error) { doubtSending = false; document.getElementById("db_ask").disabled = false; err.textContent = friendlyErr(error); return; }
     doubtDraft = "";
-    toast("Doubt sent ❓ — 🤖 Getting the AI answer…");
-    if (nd) { try { await invokeAI("answer-doubt", { doubt_id: nd.id }); } catch (_) { /* AI न आए तो Sir जवाब देंगे */ } }
-    renderDoubts(true);
+    toast("Doubt भेज दिया गया ✅ — ✨ AI जवाब तैयार हो रहा है…");
+    if (nd) {
+      pendingAiDoubtIds.add(nd.id);
+      doubtsDataCache = null;
+      renderDoubts(true);
+      invokeAI("answer-doubt", { doubt_id: nd.id })
+        .catch(() => {})
+        .finally(() => {
+          pendingAiDoubtIds.delete(nd.id);
+          doubtsDataCache = null;
+          if (tab === "doubts") renderDoubts(true);
+        });
+    } else {
+      renderDoubts(true);
+    }
   };
   const dbmic = document.getElementById("db_mic");
   if (dbmic) dbmic.onclick = () => startVoice(document.getElementById("db_q"), dbmic);

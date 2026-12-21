@@ -1,13 +1,20 @@
 // answer-doubt — Supabase Edge Function (Deno)
-// Called by the app right after a student posts a doubt.
-// Reads the doubt with the CALLER's JWT (RLS decides access),
-// asks Gemini for a simple Hindi explanation, and saves it into
-// doubts.ai_answer using the service-role key (auto-provided).
-// Secret needed: GEMINI_API_KEY (set in Edge Functions secrets).
+// v125 AI Turbo Engine:
+// - Single reused admin client + parallel DB preflight (profiles + live-test
+//   guard + doubt read in ONE Promise.all; subject lookup + quota in parallel).
+// - Lite-first fast model order + lastGoodModel memory (no cold-start model
+//   list round-trip on hot path; discovery is fallback only).
+// - Disables hidden thinking tokens (thinkingBudget: 0) & tight 12s timeout.
+// - 24h CORS preflight caching (Access-Control-Max-Age: 86400).
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"];
+const FAST_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-flash",
+];
 const ALLOWED_ORIGINS = new Set([
   "https://ashutoshkumarjpg67-ai.github.io",
   "http://localhost:3000",
@@ -21,20 +28,34 @@ const corsFor = (req: Request) => {
     "Access-Control-Allow-Origin": ALLOWED_ORIGINS.has(origin) ? origin : "https://ashutoshkumarjpg67-ai.github.io",
     "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
   };
 };
 
-let cachedModels: string[] | null = null;
+let _adminClient: SupabaseClient | null = null;
+function getAdminClient(): SupabaseClient {
+  if (!_adminClient) {
+    _adminClient = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+      { auth: { persistSession: false } },
+    );
+  }
+  return _adminClient;
+}
+
+let lastGoodModel: string | null = null;
+let cachedDiscovered: string[] | null = null;
 let cachedAt = 0;
 const MODEL_CACHE_TTL_MS = 10 * 60_000;
 
 async function discoverStableFlashModels(key: string): Promise<string[]> {
-  if (cachedModels && Date.now() - cachedAt < MODEL_CACHE_TTL_MS) return cachedModels;
+  if (cachedDiscovered && Date.now() - cachedAt < MODEL_CACHE_TTL_MS) return cachedDiscovered;
   try {
     const lr = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
       headers: { "x-goog-api-key": key },
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.timeout(6_000),
     });
     if (lr.ok) {
       const lj = await lr.json();
@@ -45,18 +66,56 @@ async function discoverStableFlashModels(key: string): Promise<string[]> {
         .filter((n: string) =>
           n.includes("flash") &&
           !n.includes("image") && !n.includes("tts") && !n.includes("audio") && !n.includes("embedding") &&
-          !n.includes("preview") && !n.includes("omni") && !n.includes("exp") && !n.includes("thinking"))
-        .sort()
-        .reverse();
+          !n.includes("preview") && !n.includes("omni") && !n.includes("exp") && !n.includes("thinking"));
       if (found.length) {
-        const merged = [...GEMINI_MODELS.filter((m) => found.includes(m)), ...found];
-        cachedModels = [...new Set(merged)].slice(0, 5);
+        const score = (n: string) => (n.includes("lite") ? 0 : 10);
+        found.sort((a: string, b: string) => score(a) - score(b) || b.localeCompare(a));
+        cachedDiscovered = [...new Set(found)].slice(0, 5);
         cachedAt = Date.now();
-        return cachedModels;
+        return cachedDiscovered;
       }
     }
-  } catch (_) { /* fall back to the static list */ }
-  return GEMINI_MODELS;
+  } catch (_) { /* fall back */ }
+  return [];
+}
+
+function buildGenConfig(model: string, allowThinkingOff: boolean): Record<string, unknown> {
+  const cfg: Record<string, unknown> = { temperature: 0.4, maxOutputTokens: 700 };
+  if (allowThinkingOff && /^gemini-(2\.5|3\.)/.test(model)) {
+    cfg.thinkingConfig = { thinkingBudget: 0 };
+  }
+  return cfg;
+}
+
+async function generateFast(key: string, models: string[], prompt: string, errs: string[]): Promise<string> {
+  for (const model of models) {
+    try {
+      const send = (withThinkingOff: boolean) =>
+        fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          signal: AbortSignal.timeout(12_000),
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: buildGenConfig(model, withThinkingOff),
+          }),
+        });
+      let resp = await send(true);
+      if (!resp.ok && resp.status === 400) {
+        const txt = await resp.text().catch(() => "");
+        if (/thinking/i.test(txt)) resp = await send(false);
+        else { errs.push(`${model} -> HTTP 400`); continue; }
+      }
+      if (!resp.ok) { errs.push(`${model} -> HTTP ${resp.status}`); await resp.text().catch(() => {}); continue; }
+      const data = await resp.json();
+      const ans = (data?.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || "").join("").trim();
+      if (ans) { lastGoodModel = model; return ans; }
+      errs.push(`${model} -> empty answer`);
+    } catch (err) {
+      errs.push(`${model} -> ${err instanceof Error ? err.name : "error"}`);
+    }
+  }
+  return "";
 }
 
 Deno.serve(async (req) => {
@@ -66,9 +125,6 @@ Deno.serve(async (req) => {
 
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
-    const { doubt_id } = await req.json();
-    if (!doubt_id) return json({ error: "doubt_id required" }, 400);
-
     const authHeader = req.headers.get("Authorization") || "";
     if (!authHeader) return json({ error: "login required" }, 401);
     const userClient = createClient(
@@ -76,46 +132,44 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_ANON_KEY")!,
       { global: { headers: { Authorization: authHeader } } },
     );
-    const { data: userData, error: userErr } = await userClient.auth.getUser();
+    const [{ data: userData, error: userErr }, body] = await Promise.all([
+      userClient.auth.getUser(),
+      req.json().catch(() => ({})),
+    ]);
     if (userErr || !userData?.user) return json({ error: "login required" }, 401);
+    const doubt_id = (body as { doubt_id?: unknown }).doubt_id;
+    if (!doubt_id) return json({ error: "doubt_id required" }, 400);
 
-    // Test chalte hue AI madad band (cheating rokna) — wahi guard jo
-    // ask-tutor me hai. Student ka in_progress attempt pichhle 24 ghante
-    // me shuru hua ho to jawab nahi, cached ai_answer bhi nahi.
-    // Staff par ye rok nahi hai. Purana saved attempt (24h se purana) par
-    // madad khuli rahegi taaki padhai na ruke.
-    const usage0 = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-    const { data: prof } = await usage0.from("profiles").select("role").eq("id", userData.user.id).maybeSingle();
-    if (prof?.role === "student") {
-      const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-      const { data: live } = await usage0.from("test_attempts").select("id")
+    // Parallel pre-flight: role + active 24h test guard + RLS-checked doubt read in ONE round-trip.
+    const admin = getAdminClient();
+    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const [{ data: prof }, { data: live }, { data: doubt, error: readErr }] = await Promise.all([
+      admin.from("profiles").select("role").eq("id", userData.user.id).maybeSingle(),
+      admin.from("test_attempts").select("id")
         .eq("student_id", userData.user.id).eq("status", "in_progress")
-        .gte("started_at", since).limit(1);
-      if (live && live.length) {
-        return json({ error: "Test ke dauran AI madad band hai — pehle test submit karo, phir puchho." }, 403);
-      }
+        .gte("started_at", since).limit(1),
+      userClient.from("doubts").select("id, question_text, subject_id, ai_answer").eq("id", doubt_id).single(),
+    ]);
+    if (prof?.role === "student" && live && live.length) {
+      return json({ error: "Test ke dauran AI madad band hai — pehle test submit karo, phir puchho." }, 403);
     }
-
-    const { data: doubt, error: readErr } = await userClient
-      .from("doubts")
-      .select("id, question_text, subject_id, ai_answer")
-      .eq("id", doubt_id)
-      .single();
     if (readErr || !doubt) return json({ error: "doubt not found or not allowed" }, 404);
     if (doubt.ai_answer) return json({ ai_answer: doubt.ai_answer, cached: true });
 
-    let subjectName = "";
-    if (doubt.subject_id) {
-      const { data: s } = await userClient.from("subjects").select("name").eq("id", doubt.subject_id).single();
-      subjectName = s?.name || "";
-    }
-
     const key = Deno.env.get("GEMINI_API_KEY");
     if (!key) return json({ error: "AI key not configured" }, 500);
-    const usage = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-    const limit = await usage.rpc("ta_consume_ai_quota", { p_actor: userData.user.id, p_feature: "answer-doubt" });
+    const key2 = Deno.env.get("GEMINI_API_KEY_2") || Deno.env.get("GEMINI_API_KEY_02") || "";
+
+    // Subject lookup + quota check in parallel.
+    const [subjRes, limit] = await Promise.all([
+      doubt.subject_id
+        ? userClient.from("subjects").select("name").eq("id", doubt.subject_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+      admin.rpc("ta_consume_ai_quota", { p_actor: userData.user.id, p_feature: "answer-doubt" }),
+    ]);
     if (limit.error) return json({ error: "AI usage check is unavailable" }, 503);
     if (!limit.data) return json({ error: "Daily AI limit reached. Please try again tomorrow." }, 429);
+    const subjectName = (subjRes.data as { name?: string } | null)?.name || "";
 
     const prompt =
       `तुम Target Academy Coaching Centre (Bihar) के एक अनुभवी और प्यारे शिक्षक हो। ` +
@@ -126,38 +180,20 @@ Deno.serve(async (req) => {
       (subjectName ? `Subject: ${subjectName}\n` : "") +
       `Student का सवाल: ${doubt.question_text}`;
 
-    let answer = "";
     const errs: string[] = [];
-    const models = await discoverStableFlashModels(key);
-    for (const model of models) {
-      try {
-        const resp = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-            signal: AbortSignal.timeout(25_000),
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: { temperature: 0.4, maxOutputTokens: 700 },
-            }),
-          },
-        );
-        if (!resp.ok) { errs.push(model + " -> HTTP " + resp.status); await resp.text(); continue; }
-        const data = await resp.json();
-        answer = (data?.candidates?.[0]?.content?.parts || []).map((p: { text?: string }) => p.text || "").join("").trim();
-        if (answer) break;
-        errs.push(model + " -> empty answer");
-      } catch (err) {
-        errs.push(model + " -> " + (err instanceof Error ? err.name : "error"));
-      }
+    const ordered = [...new Set(lastGoodModel ? [lastGoodModel, ...FAST_MODELS] : FAST_MODELS)];
+    let answer = await generateFast(key, ordered, prompt, errs);
+    if (!answer && key2) answer = await generateFast(key2, ordered, prompt, errs);
+    if (!answer) {
+      const discovered = await discoverStableFlashModels(key);
+      const extra = discovered.filter((m) => !FAST_MODELS.includes(m));
+      if (extra.length) answer = await generateFast(key, extra, prompt, errs);
     }
     if (!answer) {
       console.error("[answer-doubt] all models failed:", errs.join(" | "));
       return json({ error: "AI service is temporarily unavailable. Please try again." }, 502);
     }
 
-    const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
     const { error: upErr } = await admin
       .from("doubts")
       .update({ ai_answer: answer, ai_answered_at: new Date().toISOString() })

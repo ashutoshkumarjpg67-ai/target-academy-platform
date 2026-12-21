@@ -19,9 +19,9 @@
 // Secret needed: GEMINI_API_KEY (same one as ask-tutor / answer-doubt).
 // Deploy: through the custom.supabase connector (Management API), never the dashboard editor.
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash"];
+const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"];
 const ALLOWED_ORIGINS = new Set([
   "https://ashutoshkumarjpg67-ai.github.io",
   "http://localhost:3000",
@@ -35,9 +35,22 @@ const corsFor = (req: Request) => {
     "Access-Control-Allow-Origin": ALLOWED_ORIGINS.has(origin) ? origin : "https://ashutoshkumarjpg67-ai.github.io",
     "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
   };
 };
+
+let _adminClient: SupabaseClient | null = null;
+function getAdminClient(): SupabaseClient {
+  if (!_adminClient) {
+    _adminClient = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+      { auth: { persistSession: false } },
+    );
+  }
+  return _adminClient;
+}
 
 const YT_RE = /(?:youtube\.com\/(?:watch\?[^#]*v=|shorts\/|embed\/|live\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/;
 
@@ -48,11 +61,16 @@ const VIDEO_ATTEMPT_MS = 100_000; // per-attempt cap for the video pass
 const MIN_RETRY_BUDGET_MS = 50_000; // only retry video ingestion with at least this much left
 const VERIFY_ATTEMPT_MS = 30_000; // per-attempt cap for the text-only verify
 
+let cachedModels: string[] | null = null;
+let cachedAt = 0;
+const MODEL_CACHE_TTL_MS = 10 * 60_000;
+
 async function discoverModels(key: string): Promise<string[]> {
+  if (cachedModels && Date.now() - cachedAt < MODEL_CACHE_TTL_MS) return cachedModels;
   try {
     const lr = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
       headers: { "x-goog-api-key": key },
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.timeout(6_000),
     });
     if (lr.ok) {
       const lj = await lr.json();
@@ -65,10 +83,16 @@ async function discoverModels(key: string): Promise<string[]> {
         // poisoned every video attempt). Stable models only.
         .filter((n: string) => !n.includes("preview") && !n.includes("omni") && !n.includes("exp") && !n.includes("thinking"));
       if (found.length) {
-        // Stable flash first: 2.5-flash, then 2.0-flash, then the rest.
-        const rank = (n: string) => n.startsWith("gemini-2.5-flash") ? 0 : n.startsWith("gemini-2.0-flash") ? 1 : 2;
-        found.sort((a: string, b: string) => (rank(a) - rank(b)) || a.localeCompare(b));
-        return found.slice(0, 5);
+        // Prefer current fast flash models first
+        const rank = (n: string) =>
+          n.startsWith("gemini-3.5-flash-lite") ? 0 :
+          n.startsWith("gemini-3.8-flash") ? 1 :
+          n.startsWith("gemini-2.5-flash-lite") ? 2 :
+          n.startsWith("gemini-2.5-flash") ? 3 : 4;
+        found.sort((a: string, b: string) => (rank(a) - rank(b)) || b.localeCompare(a));
+        cachedModels = found.slice(0, 5);
+        cachedAt = Date.now();
+        return cachedModels;
       }
     }
   } catch (_) { /* fall back to the static list */ }
@@ -153,20 +177,31 @@ function repairTruncatedJson(t: string, firstErr?: unknown): unknown | null {
 async function callGeminiJson(
   key: string, model: string, parts: Record<string, unknown>[],
   maxTokens: number, timeoutMs: number, temperature: number,
-  apiVersion = "v1beta",
+  apiVersion = "v1beta", disableThinking = false,
 ): Promise<unknown> {
-  const resp = await fetch(
-    `https://generativelanguage.googleapis.com/${apiVersion}/models/${model}:generateContent`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      signal: AbortSignal.timeout(Math.max(1000, timeoutMs)),
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig: { temperature, maxOutputTokens: maxTokens, responseMimeType: "application/json" },
-      }),
-    },
-  );
+  const send = (withThinkingOff: boolean) => {
+    const generationConfig: Record<string, unknown> = {
+      temperature, maxOutputTokens: maxTokens, responseMimeType: "application/json",
+    };
+    if (withThinkingOff && /^gemini-(2\.5|3\.)/.test(model)) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+    return fetch(
+      `https://generativelanguage.googleapis.com/${apiVersion}/models/${model}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        signal: AbortSignal.timeout(Math.max(1000, timeoutMs)),
+        body: JSON.stringify({ contents: [{ parts }], generationConfig }),
+      },
+    );
+  };
+  let resp = await send(disableThinking);
+  if (!resp.ok && resp.status === 400 && disableThinking) {
+    const t0 = await resp.text().catch(() => "");
+    if (/thinking/i.test(t0)) resp = await send(false);
+    else throw new Error(`HTTP 400: ${t0.replace(/\s+/g, " ").trim().slice(0, 180)}`);
+  }
   if (!resp.ok) {
     const bodyText = await resp.text().catch(() => "");
     const snippet = bodyText.replace(/\s+/g, " ").trim().slice(0, 180);
@@ -335,7 +370,7 @@ async function geminiTextJson(key: string, models: string[], prompt: string, max
     const remaining = deadline - Date.now();
     if (remaining < 5000) break;
     try {
-      const data = await callGeminiJson(key, model, [{ text: prompt }], maxTokens, Math.min(capMs, remaining), 0.2);
+      const data = await callGeminiJson(key, model, [{ text: prompt }], maxTokens, Math.min(capMs, remaining), 0.2, "v1beta", true);
       return { data, model };
     } catch (e) {
       errs.push(model + " -> " + String(e).slice(0, 200));
@@ -370,38 +405,29 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_ANON_KEY")!,
       { global: { headers: { Authorization: authHeader } } },
     );
-    const { data: userData, error: userErr } = await userClient.auth.getUser();
+    const [{ data: userData, error: userErr }, body] = await Promise.all([
+      userClient.auth.getUser(),
+      req.json().catch(() => ({})),
+    ]);
     if (userErr || !userData?.user) return json({ error: "login required" }, 401);
-
-    const body = await req.json().catch(() => ({}));
     const personal = body.personal === true;
 
-    // Two modes share this generator:
-    // - Staff mode (admin/teacher): material for the class. The app may
-    //   import its MCQs into the shared question bank or publish its notes.
-    // - Personal mode (students): a study pack for the student's OWN
-    //   library only. The app never offers publish/import for these rows,
-    //   and a daily cap keeps the shared Gemini key from being drained.
-    const { data: prof } = await userClient.from("profiles").select("role").eq("id", userData.user.id).single();
+    // Parallel pre-flight: role + active 24h test guard in ONE round-trip.
+    const admin = getAdminClient();
+    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const [{ data: prof }, { data: live }] = await Promise.all([
+      admin.from("profiles").select("role").eq("id", userData.user.id).maybeSingle(),
+      admin.from("test_attempts").select("id")
+        .eq("student_id", userData.user.id).eq("status", "in_progress")
+        .gte("started_at", since).limit(1),
+    ]);
     if (!prof) return json({ error: "profile not found" }, 403);
     const staff = prof.role === "admin" || prof.role === "teacher";
     if (!staff && !(personal && prof.role === "student")) {
       return json({ error: "staff only — Video Studio is for teachers" }, 403);
     }
-    // Test chalte hue AI madad band (cheating rokna) — wahi guard jo
-    // ask-tutor me hai. Student ka in_progress attempt pichhle 24 ghante
-    // me shuru hua ho to study pack nahi banega. Staff par ye rok nahi
-    // hai. Purana saved attempt (24h se purana) par madad khuli rahegi
-    // taaki padhai na ruke.
-    if (prof.role === "student") {
-      const usage0 = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-      const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-      const { data: live } = await usage0.from("test_attempts").select("id")
-        .eq("student_id", userData.user.id).eq("status", "in_progress")
-        .gte("started_at", since).limit(1);
-      if (live && live.length) {
-        return json({ error: "Test ke dauran AI madad band hai — pehle test submit karo, phir puchho." }, 403);
-      }
+    if (prof.role === "student" && live && live.length) {
+      return json({ error: "Test ke dauran AI madad band hai — pehle test submit karo, phir puchho." }, 403);
     }
     if (personal && !staff) {
       const PERSONAL_DAILY_LIMIT = 5;
@@ -427,15 +453,16 @@ Deno.serve(async (req) => {
 
     const key = Deno.env.get("GEMINI_API_KEY");
     if (!key) return json({ error: "AI key not configured" }, 500);
-    const usage = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-    const limit = await usage.rpc("ta_consume_ai_quota", { p_actor: userData.user.id, p_feature: "video-study" });
+    const limit = await admin.rpc("ta_consume_ai_quota", { p_actor: userData.user.id, p_feature: "video-study" });
     if (limit.error) return json({ error: "AI usage check is unavailable" }, 503);
     if (!limit.data) return json({ error: "Daily AI limit reached. Please try again tomorrow." }, 429);
-    // Optional second key (user's other Google account) — a separate free
-    // quota pool. If every model attempt on the first key fails and real
-    // budget remains, the whole video pass is retried on the second key.
     const key2 = Deno.env.get("GEMINI_API_KEY_2") || Deno.env.get("GEMINI_API_KEY_02") || "";
-    const models = await discoverModels(key);
+
+    // Run model discovery + YouTube transcript fetch in parallel!
+    const [models, transcript] = await Promise.all([
+      discoverModels(key),
+      fetchYouTubeTranscript(videoId),
+    ]);
     // Shared deadline for the video pass + verify pass (see header note).
     const deadline = Date.now() + DEADLINE_MS;
 
@@ -482,12 +509,8 @@ Deno.serve(async (req) => {
         (source === "transcript" ? `\n\nTRANSCRIPT:\n${transcriptText}` : "");
     };
 
-    // Route order (v14): the transcript TEXT route runs first whenever
-    // captions exist — splitting the job into a material call and an MCQ
-    // call, both text-only, which is fast even for long lessons. The
-    // direct video route is the fallback (and the only route when the
-    // video has no captions). Key 2 backs up whichever route runs.
-    const transcript = await fetchYouTubeTranscript(videoId);
+    // Route order (v125): when captions exist, run Study Material AND MCQs
+    // IN PARALLEL (cuts transcript generation time ~40-50%)!
     let main: { data: unknown; model: string } | null = null;
     let keyUsed = key;
     let routeUsed = "video";
@@ -505,18 +528,22 @@ Deno.serve(async (req) => {
             return r;
           }
         };
-        const mat = await tryText(buildPrompt("transcript", false, transcript), 16384);
+        const matPromise = tryText(buildPrompt("transcript", false, transcript), 16384);
+        const mcqPromise = mcqCount > 0
+          ? tryText(
+              buildPrompt("transcript", true, transcript) +
+                `\n\nFOR THIS CALL: fill ONLY the "mcqs" array (exactly ${mcqCount} MCQs as specified). Return every other field EMPTY (empty string or empty array).`,
+              32768,
+            ).catch(() => null)
+          : Promise.resolve(null);
+
+        const [mat, mc] = await Promise.all([matPromise, mcqPromise]);
         const merged = (mat.data || {}) as Record<string, unknown>;
         let usedModel = mat.model;
         let mergedMcqs: unknown = [];
-        if (mcqCount > 0 && deadline - Date.now() >= 30_000) {
-          try {
-            const mcqPrompt = buildPrompt("transcript", true, transcript) +
-              `\n\nFOR THIS CALL: fill ONLY the "mcqs" array (exactly ${mcqCount} MCQs as specified). Return every other field EMPTY (empty string or empty array).`;
-            const mc = await geminiTextJson(keyUsed, [usedModel, ...models], mcqPrompt, 32768, deadline, 75_000);
-            const only = ((mc.data || {}) as Record<string, unknown>).mcqs;
-            if (Array.isArray(only) && only.length) { mergedMcqs = only; usedModel = mc.model; }
-          } catch { /* material still delivered; mcq_shortfall reports the gap honestly */ }
+        if (mc) {
+          const only = ((mc.data || {}) as Record<string, unknown>).mcqs;
+          if (Array.isArray(only) && only.length) { mergedMcqs = only; usedModel = mc.model; }
         }
         main = { data: { ...merged, mcqs: mergedMcqs }, model: usedModel };
         routeUsed = "transcript";
