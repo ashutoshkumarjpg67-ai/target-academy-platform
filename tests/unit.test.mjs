@@ -278,6 +278,41 @@ test("parseSSEBuffer extracts incremental JSON SSE frames and preserves incomple
   assert.equal(step2.rest, "");
 });
 
+test("lazy-loaded staff-fees, staff-users, and studio modules export valid factories", async () => {
+  const dummyCtx = {
+    sb: {}, $app: {}, getMe: () => ({ id: "u1" }), getProfile: () => ({ role: "admin" }),
+    getMyClasses: () => [], getNavSeq: () => 1, isStaff: () => true, roleName: (r) => r,
+    taCached: async (_k, _t, fn) => fn(), toast: () => {}, toastWithNotify: () => {},
+    taConfirm: async () => false, taPrompt: async () => null, withBusy: async (_b, fn) => fn(),
+    showLoadError: () => {}, guardForm: () => {}, fv: () => "", clearFields: () => {},
+    notifyUsers: async () => ({}), enhanceFilePicker: () => {}, prepareUploadFile: async (f) => f,
+    downloadCSV: async () => {}, fetchSubjects: async () => ({ data: [] }),
+    fetchChapters: async () => ({ data: [] }), fillChapterSelect: () => {}, subjLabel: () => "",
+    clearPickerCache: () => {}, clearStudyCache: () => {},
+  };
+  for (const suffix of [".js", ".min.js"]) {
+    const [feesM, usersM, studioM] = await Promise.all([
+      import(`../js/staff-fees${suffix}`),
+      import(`../js/staff-users${suffix}`),
+      import(`../js/studio${suffix}`),
+    ]);
+    const fees = feesM.createStaffFees(dummyCtx);
+    assert.equal(typeof fees.renderFeesPage, "function");
+    assert.equal(typeof fees.setTab, "function");
+    assert.equal(typeof fees.reset, "function");
+    fees.setTab("create");
+    fees.reset();
+
+    const users = usersM.createStaffUsers(dummyCtx);
+    assert.equal(typeof users.renderUsers, "function");
+
+    const studio = studioM.createStudio(dummyCtx);
+    assert.equal(typeof studio.renderStudio, "function");
+    assert.equal(typeof studio.reset, "function");
+    studio.reset();
+  }
+});
+
 
 
 
