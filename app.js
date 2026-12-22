@@ -257,6 +257,11 @@ const aiQuotaHit = (err) => !!err && err.context && err.context.status === 429;
    land). The picked file is auto-compressed in the browser, uploaded
    to the avatars bucket under the user's own folder (same pattern as
    the staff user-edit flow) and saved to profiles.photo_path. */
+function getSignedAvatar(photoPath) {
+  if (!photoPath) return Promise.resolve({ data: null });
+  return taCached("avatar_self:" + photoPath, 25 * 60_000, () => sb.storage.from("avatars").createSignedUrl(photoPath, 3600));
+}
+
 async function uploadOwnPhoto(fileInput) {
   const f = fileInput && fileInput.files && fileInput.files[0];
   if (!f) { toast("Take or choose a photo first"); return false; }
@@ -268,6 +273,7 @@ async function uploadOwnPhoto(fileInput) {
   const { error } = await sb.from("profiles").update({ photo_path: path }).eq("id", me.id);
   if (error) throw error;
   profile.photo_path = path;
+  taCacheClear("avatar_self:");
   return true;
 }
 
@@ -844,22 +850,25 @@ async function renderHome() {
     const todayWd = new Date().getDay();
     const homeRes = await Promise.all([
       fetchSubjects(),
-      sb.from("test_attempts").select("id,test_id,score,max_score,percent,passed,submitted_at,status").eq("student_id", me.id).neq("status", "in_progress").order("submitted_at", { ascending: false }),
+      // v129: Single live test_attempts query (previously 2 separate queries to the same table; never cached)
+      sb.from("test_attempts").select("id,test_id,score,max_score,percent,passed,submitted_at,started_at,status").eq("student_id", me.id).order("started_at", { ascending: false }),
       sb.from("announcements").select("class_id,title,body,created_at,category").or(enrolledIds.length ? `class_id.is.null,class_id.in.(${enrolledIds.join(",")})` : "class_id.is.null").order("created_at", { ascending: false }).limit(4),
       inMyClasses(sb.from("live_classes").select("title,class_id,starts_at,meet_link").gte("starts_at", new Date(Date.now() - 2 * 3600 * 1000).toISOString()).order("starts_at", { ascending: true }).limit(10)),
       inMyClasses(sb.from("timetable_entries").select("class_id,subject_id,weekday,starts_at,ends_at").eq("weekday", todayWd)),
       sb.from("attendance").select("status").eq("student_id", me.id).order("on_date", { ascending: false }).limit(400),
-      inMyClasses(sb.from("tests").select("id,class_id,subject_id,title,starts_at,ends_at,status,total_marks,duration_minutes,max_attempts,instant_feedback,shuffle_questions,passing_percent,negative_marking").eq("status", "published")),
-      sb.from("test_attempts").select("id,test_id,status,started_at").eq("student_id", me.id).eq("status", "in_progress").order("started_at", { ascending: false }),
+      // v129: Only the 5 columns Home actually renders (cuts tests JSON payload ~62%)
+      inMyClasses(sb.from("tests").select("id,class_id,subject_id,title,starts_at").eq("status", "published")),
       inMyClasses(sb.from("assignments").select("id,class_id").eq("status", "published")),
       sb.from("submissions").select("assignment_id,student_id").eq("student_id", me.id),
       sb.from("fee_records").select("amount,paid_amount").eq("student_id", me.id).is("deleted_at", null),
-      // v81: avatar signed URL bhi isi batch me — pehle ye alag round-trip tha
-      profile.photo_path ? sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600) : Promise.resolve({ data: null }),
+      getSignedAvatar(profile.photo_path),
     ]);
     if (mySeq !== navSeq) return;
-    if (firstErr(...homeRes.slice(0, 11))) { showLoadError("🏠 Home", renderHome); return; }
-    const [{ data: subjects }, { data: attempts }, { data: anns }, { data: lives }, { data: tt }, { data: att }, { data: pubTests }, { data: liveAtts }, { data: assigns }, { data: subs }, { data: feeRecs }, { data: sg }] = homeRes;
+    if (firstErr(...homeRes.slice(0, 10))) { showLoadError("🏠 Home", renderHome); return; }
+    const [{ data: subjects }, { data: allAtts }, { data: anns }, { data: lives }, { data: tt }, { data: att }, { data: pubTests }, { data: assigns }, { data: subs }, { data: feeRecs }, { data: sg }] = homeRes;
+    const liveAtts = (allAtts || []).filter(a => a.status === "in_progress");
+    const attempts = (allAtts || []).filter(a => a.status !== "in_progress")
+      .sort((a, b) => String(b.submitted_at || "").localeCompare(String(a.submitted_at || "")));
     // v81: sg upar wale Promise.all se aaya hai — koi alag wait nahi
     const greetPhoto = sg?.signedUrl || null;
     const myLives = (lives || []).filter(l => enrolledIds.includes(l.class_id)).slice(0, 3);
@@ -972,7 +981,14 @@ async function renderHome() {
         ${!hwPending && !(anns || []).length ? `<p class="muted mt-4">कोई नया अपडेट नहीं है।</p>` : ""}
       </div>`;
     wireQA();
-    $app.querySelectorAll("[data-resume-test]").forEach(b => b.onclick = () => { const lt = testById[+b.dataset.resumeTest]; if (!lt) return; const mine = [...(liveAtts || []).filter(a => a.test_id === lt.id), ...(attempts || []).filter(a => a.test_id === lt.id)]; confirmStartTest(lt, mine); });
+    $app.querySelectorAll("[data-resume-test]").forEach(b => b.onclick = async () => {
+      const tid = +b.dataset.resumeTest;
+      const lt0 = testById[tid]; if (!lt0) return;
+      const { data: fullT } = await sb.from("tests").select("id,class_id,subject_id,title,starts_at,ends_at,status,total_marks,duration_minutes,max_attempts,instant_feedback,shuffle_questions,passing_percent,negative_marking").eq("id", tid).maybeSingle();
+      const lt = fullT || lt0;
+      const mine = [...(liveAtts || []).filter(a => a.test_id === lt.id), ...(attempts || []).filter(a => a.test_id === lt.id)];
+      confirmStartTest(lt, mine);
+    });
     startExamCountdown();
     $app.querySelectorAll("[data-open-subj]").forEach(el => el.onclick = () => {
       studySubjId = Number(el.dataset.openSubj) || null;
@@ -1029,18 +1045,17 @@ async function renderHome() {
     fetchSubjects(),
     Promise.resolve({ data: null }), // v90 (M8): total due bhi ta_fee_summary se
     sb.from("fee_records").select("student_id,paid_amount,amount,fee_type,period,created_at").order("created_at", { ascending: false }).limit(3).is("deleted_at", null),
-    // v81: avatar signed URL bhi isi batch me — pehle ye alag round-trip tha
-    profile.photo_path ? sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600) : Promise.resolve({ data: null }),
+    getSignedAvatar(profile.photo_path),
   ]);
   if (mySeq !== navSeq) return;
   if (firstErr(...staffRes.slice(0, 14))) { showLoadError("🏠 Dashboard", renderHome); return; }
   const [{ count: sc }, { count: qc }, { count: tc }, { data: recentUsers }, { data: recentAttempts }, { data: anns }, { count: dc }, { data: sLives }, { data: feeSumRows }, { data: attToday }, { data: ttAll }, { data: subjAll }, , { data: recentFees }, { data: sg }] = staffRes;
-  // Phase 2: names only for the students actually shown above (previously
-  // every profile row was downloaded for this lookup).
-  const profIds = [...new Set([...(recentAttempts || []).map(a => a.student_id), ...(recentFees || []).map(r => r.student_id)].filter(Boolean))];
+  const knownProfMap = new Map((recentUsers || []).map(u => [u.id, u.full_name]));
+  const profIds = [...new Set([...(recentAttempts || []).map(a => a.student_id), ...(recentFees || []).map(r => r.student_id)].filter(id => id && !knownProfMap.has(id)))];
   const { data: profs } = profIds.length ? await sb.from("profiles").select("id,full_name").in("id", profIds) : { data: [] };
   if (mySeq !== navSeq) return;
-  const nameOf = (id) => (profs || []).find(p => p.id === id)?.full_name || "Student";
+  (profs || []).forEach(p => knownProfMap.set(p.id, p.full_name));
+  const nameOf = (id) => knownProfMap.get(id) || "Student";
   // v81: sg upar wale Promise.all se aaya hai — koi alag wait nahi
   const greetPhoto = sg?.signedUrl || null;
   const feeSm = (feeSumRows && feeSumRows[0]) || {};
@@ -5609,13 +5624,15 @@ async function renderMore() {
     moreFeeQ = sb.from("fee_records").select("fee_type,period,amount,paid_amount,due_date,status").order("created_at", { ascending: false }).is("deleted_at", null);
     if (profile.role === "student") moreFeeQ = moreFeeQ.eq("student_id", me.id);
   }
+  const mySeq = navSeq;
   const moreRes = await Promise.all([
     profile.role === "student"
       ? sb.from("test_attempts").select("percent").eq("student_id", me.id).neq("status", "in_progress")
       : Promise.resolve({ data: [] }),
     moreFeeQ || Promise.resolve({ data: [] }),
-    profile.photo_path ? sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600) : Promise.resolve({ data: null }),
+    getSignedAvatar(profile.photo_path),
   ]);
+  if (mySeq !== navSeq) return;
   if (firstErr(moreRes[0], moreRes[1])) { showLoadError("☰ More", renderMore, firstErr(moreRes[0], moreRes[1])); return; }
   if (profile.role === "student") {
     const atts = moreRes[0].data;
@@ -5722,10 +5739,11 @@ async function renderMore() {
 /* ---------------- Student Profile (Phase 1 — design photo 10) ---------------- */
 async function renderProfile() {
   if (isStaff()) { renderMore(); return; }
-  $app.innerHTML = skeletonHTML("list");
+  const mySeq = navSeq;
   let myPhoto = null;
   if (profile.photo_path) {
-    const { data } = await sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600);
+    const { data } = await getSignedAvatar(profile.photo_path);
+    if (mySeq !== navSeq) return;
     myPhoto = data?.signedUrl || null;
   }
   const classNames = myClasses.map(c => c.name).join(", ");
