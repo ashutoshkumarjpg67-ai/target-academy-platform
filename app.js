@@ -1,6 +1,7 @@
 import { createClient } from "./vendor/supabase-2.89.0.js"; // v93: local pinned bundle (SW precache) — CDN round-trip gaya
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=16";
-import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, normalizePeriod, roundCurrency, formatPayNote, computeFeeStatus, createTTLStore, splitTTSChunks, parseSSEBuffer } from "./js/core.js?v=6";
+import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, friendlyAuthErr, canAccessTab, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, normalizePeriod, roundCurrency, formatPayNote, computeFeeStatus, createTTLStore, splitTTSChunks, parseSSEBuffer } from "./js/core.js?v=7";
+import { icon } from "./js/icons.js?v=1";
 import { applyBrandLogo, resetBrandLogoProbe } from "./js/branding.js?v=2";
 import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, shareWhatsAppReport, cloudTTS, loadSnapshot, watchSnapshots, clearSnapshots, subscribeRealtime, unsubscribeRealtime } from "./js/enhancements.js?v=5";
 
@@ -244,7 +245,11 @@ async function subjectNameOf(subjectId) {
   return sj ? sj.name + (sj.name_hi && sj.name_hi.trim().toLowerCase() !== sj.name.trim().toLowerCase() ? " \u2022 " + sj.name_hi : "") : "";
 }
 function showLoadError(title, retryFn, err) {
-  $app.innerHTML = `<div class="card"><h3>${esc(title)}</h3><p class="muted">डेटा लोड नहीं हो पाया — इंटरनेट जाँचकर दोबारा प्रयास करें। यह खाली सूची नहीं है।${err ? `<br><span class="txt-sm">कारण: ${esc(friendlyErr(err))}</span>` : ""}</p><button class="gold w-full" id="loadRetry">Try Again</button></div>`;
+  $app.innerHTML = `<div class="card error-state" role="alert">
+    <div class="er-head"><span class="er-ic">${icon("alert")}</span><span>${esc(title)}</span></div>
+    <p class="muted m-0">डेटा लोड नहीं हो पाया — इंटरनेट कनेक्शन जाँचकर दोबारा प्रयास करें।${err ? `<br><span class="txt-sm">विवरण: ${esc(friendlyErr(err))}</span>` : ""}</p>
+    <button type="button" class="gold w-full" id="loadRetry">${icon("refresh")} दोबारा प्रयास करें • Try Again</button>
+  </div>`;
   const b = document.getElementById("loadRetry"); if (b) b.onclick = retryFn;
 }
 const aiQuotaHit = (err) => !!err && err.context && err.context.status === 429;
@@ -377,65 +382,144 @@ setTimeout(hideSplash, 1200);
 
 const roleName = (r) => ({admin:"Admin", teacher:"Teacher", student:"Student", parent:"Parent"}[r] || r);
 
-/* ---------------- Auth screens ---------------- */
+/* ---------------- Auth screens (Phase 1 Professional EdTech UX) ---------------- */
 let authRole = "student";
+const AUTH_ROLE_NOTES = {
+  student: "छात्र पोर्टल • Notes, Tests, Homework, Attendance और AI Tutor के लिए लॉगिन करें।",
+  teacher: "शिक्षक पोर्टल • कक्षा प्रबंधन, उपस्थिति, होमवर्क, टेस्ट और उत्तर जाँच के लिए लॉगिन करें।",
+  admin: "एडमिन कंसोल • छात्र, शिक्षक, फ़ीस और अकादमी प्रबंधन के लिए लॉगिन करें।",
+};
 function renderAuth(mode = "login") {
   hideSplash();
   document.body.classList.add("auth-mode");
   $tabbar.classList.add("hidden"); $logout.classList.add("hidden"); if ($bell) $bell.classList.add("hidden"); if ($cmdBtn) $cmdBtn.classList.add("hidden");
-  const roleTabs = `
-    <div class="role-tabs" id="roleTabs">
-      ${[["student", "Student"], ["teacher", "Teacher"], ["admin", "Admin"]].map(([r, l]) => `<button type="button" class="rtab ${authRole === r ? "on" : ""}" data-role="${r}">${l}</button>`).join("")}
-    </div>`;
+  const isLogin = mode === "login";
+  const roleTabs = isLogin ? `
+    <div class="role-tabs" id="roleTabs" role="tablist" aria-label="भूमिका चुनें • Select Role">
+      ${[["student", "Student"], ["teacher", "Teacher"], ["admin", "Admin"]].map(([r, l]) => `<button type="button" role="tab" aria-selected="${authRole === r}" class="rtab ${authRole === r ? "on" : ""}" data-role="${r}">${l}</button>`).join("")}
+    </div>
+    <p class="auth-role-note" id="authRoleNote">${esc(AUTH_ROLE_NOTES[authRole] || AUTH_ROLE_NOTES.student)}</p>` : `
+    <p class="auth-role-note">नया खाता <b>छात्र (Student)</b> के रूप में बनता है — शिक्षक या एडमिन खाता अकादमी द्वारा बनाया जाता है।</p>`;
   $app.innerHTML = `
     <div class="auth-wrap">
       <div class="auth-brand">
         <img src="icon.svg?v=31" alt="Target Academy logo" class="auth-logo brand-logo" data-zoom="icon.svg?v=31">
         <h1 class="ab-name">Target Academy</h1>
-        <div class="ab-sub">Manikpur, Gopalganj</div>
+        <div class="ab-sub">Manikpur, Gopalganj • बिहार बोर्ड (कक्षा 3–12)</div>
       </div>
       <div class="card auth-card">
-        <h3 class="auth-h">${mode === "login" ? "Login" : "Create Account"}</h3>
+        <h3 class="auth-h">${isLogin ? "लॉगिन करें • Login" : "नया खाता बनाएँ • Create Account"}</h3>
         ${roleTabs}
-        ${mode === "signup" ? `<label>Full Name</label><input id="f_name" autocomplete="name" placeholder="e.g. Ravi Kumar">` : ""}
-        <label>Email</label>
-        <input id="f_email" type="email" autocomplete="email" placeholder="you@example.com">
-        <label>Password</label>
-        <div class="pw-wrap"><input id="f_pass" type="password" autocomplete="${mode === "login" ? "current-password" : "new-password"}" placeholder="••••••••"><button type="button" class="pw-eye" id="pwEye" aria-label="Show password">👁️</button></div>
-        ${mode === "login" ? `<div class="auth-row"><span class="muted txt-sm">You will stay logged in</span><button type="button" class="link" id="authForgot">Forgot Password?</button></div>` : ""}
-        <div class="error" id="authErr"></div>
-        <button class="gold w-full" id="authGo">${mode === "login" ? "Login" : "Create Account"}</button>
-        <div class="auth-or"><span>or</span></div>
-        <button type="button" class="btn-outline w-full" id="authSwap">${mode === "login" ? "Create Account" : "Login"}</button>
-        <p class="muted mt-md ta-center txt-xs">New account will be created as a student.</p>
+        <form id="authForm" novalidate>
+          ${!isLogin ? `<label for="f_name">पूरा नाम • Full Name</label><input id="f_name" autocomplete="name" placeholder="जैसे: रवि कुमार" required>` : ""}
+          <label for="f_email">ईमेल • Email</label>
+          <input id="f_email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" required>
+          <label for="f_pass">पासवर्ड • Password</label>
+          <div class="pw-wrap">
+            <input id="f_pass" type="password" autocomplete="${isLogin ? "current-password" : "new-password"}" placeholder="${isLogin ? "अपना पासवर्ड लिखें" : "कम से कम 6 अक्षर"}" required>
+            <button type="button" class="pw-eye" id="pwEye" aria-label="पासवर्ड दिखाएँ • Show password" aria-pressed="false">${icon("eye")}</button>
+          </div>
+          ${isLogin ? `<div class="auth-row"><span class="muted txt-sm">आपका सेशन सुरक्षित रहेगा</span><button type="button" class="link" id="authForgot">पासवर्ड भूल गए? • Forgot?</button></div>` : ""}
+          <div class="error" id="authErr" role="alert" aria-live="assertive"></div>
+          <button type="submit" class="gold w-full" id="authGo">${isLogin ? "लॉगिन करें • Login" : "खाता बनाएँ • Create Account"}</button>
+        </form>
+        <div class="auth-or"><span>या • or</span></div>
+        <button type="button" class="btn-outline w-full" id="authSwap">${isLogin ? "नया छात्र खाता बनाएँ • Create Account" : "पहले से खाता है? लॉगिन करें • Login"}</button>
       </div>
     </div>`;
   applyBrandLogo();
-  $app.querySelectorAll(".rtab").forEach(b => b.onclick = () => { authRole = b.dataset.role; renderAuth(mode); });
-  document.getElementById("pwEye").onclick = () => { const p = document.getElementById("f_pass"); p.type = p.type === "password" ? "text" : "password"; };
-  document.getElementById("authSwap").onclick = () => renderAuth(mode === "login" ? "signup" : "login");
+  $app.querySelectorAll(".rtab").forEach(b => b.onclick = () => {
+    authRole = b.dataset.role;
+    $app.querySelectorAll(".rtab").forEach(x => {
+      const on = x.dataset.role === authRole;
+      x.classList.toggle("on", on);
+      x.setAttribute("aria-selected", String(on));
+    });
+    const note = document.getElementById("authRoleNote");
+    if (note) note.textContent = AUTH_ROLE_NOTES[authRole] || AUTH_ROLE_NOTES.student;
+  });
+  const pwEye = document.getElementById("pwEye");
+  if (pwEye) pwEye.onclick = () => {
+    const p = document.getElementById("f_pass");
+    if (!p) return;
+    const showing = p.type === "password";
+    p.type = showing ? "text" : "password";
+    pwEye.setAttribute("aria-pressed", String(showing));
+    pwEye.setAttribute("aria-label", showing ? "पासवर्ड छुपाएँ • Hide password" : "पासवर्ड दिखाएँ • Show password");
+    pwEye.innerHTML = icon(showing ? "eyeOff" : "eye");
+  };
+  document.getElementById("authSwap").onclick = () => renderAuth(isLogin ? "signup" : "login");
+  const clearInvalid = () => $app.querySelectorAll("#authForm input").forEach(i => i.removeAttribute("aria-invalid"));
+  $app.querySelectorAll("#authForm input").forEach(i => i.addEventListener("input", () => {
+    i.removeAttribute("aria-invalid");
+    const err = document.getElementById("authErr");
+    if (err && err.textContent) err.textContent = "";
+  }));
   const forgot = document.getElementById("authForgot");
   if (forgot) forgot.onclick = async () => {
-    const email = document.getElementById("f_email").value.trim();
+    if (forgot.disabled) return;
+    const emailEl = document.getElementById("f_email");
+    const email = (emailEl?.value || "").trim();
     const err = document.getElementById("authErr");
-    if (!email) { err.textContent = "पहले अपना ईमेल लिखें"; return; }
+    clearInvalid();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      err.textContent = "कृपया पहले अपना सही ईमेल पता लिखें।";
+      if (emailEl) { emailEl.setAttribute("aria-invalid", "true"); emailEl.focus(); }
+      return;
+    }
     err.textContent = "";
-    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
-    if (error) { err.textContent = error.message; return; }
-    toast("📧 पासवर्ड बदलने का लिंक आपके ईमेल पर भेज दिया गया है");
-  };
-  document.getElementById("authGo").onclick = async () => {
-    const email = document.getElementById("f_email").value.trim();
-    const pass = document.getElementById("f_pass").value;
-    const err = document.getElementById("authErr");
-    err.textContent = "";
+    const orig = forgot.textContent;
+    forgot.disabled = true; forgot.textContent = "भेज रहे हैं…";
     try {
-      if (mode === "signup") {
-        const name = document.getElementById("f_name").value.trim();
-        if (!name) throw new Error("कृपया अपना पूरा नाम लिखें");
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+      if (error && /rate limit|too many|network|fetch/i.test(error.message || "")) {
+        err.textContent = friendlyAuthErr(error, "login");
+        return;
+      }
+      toast("यदि यह ईमेल पंजीकृत है, तो पासवर्ड रीसेट लिंक इनबॉक्स में भेज दिया गया है।", 4500);
+    } catch (e) {
+      err.textContent = friendlyAuthErr(e, "login");
+    } finally {
+      forgot.disabled = false; forgot.textContent = orig;
+    }
+  };
+  const form = document.getElementById("authForm");
+  if (form) form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const goBtn = document.getElementById("authGo");
+    if (!goBtn || goBtn.disabled) return;
+    const nameEl = document.getElementById("f_name");
+    const emailEl = document.getElementById("f_email");
+    const passEl = document.getElementById("f_pass");
+    const name = (nameEl?.value || "").trim();
+    const email = (emailEl?.value || "").trim();
+    const pass = passEl?.value || "";
+    const err = document.getElementById("authErr");
+    clearInvalid();
+    err.textContent = "";
+    if (!isLogin && name.length < 2) {
+      err.textContent = "कृपया अपना पूरा नाम लिखें।";
+      if (nameEl) { nameEl.setAttribute("aria-invalid", "true"); nameEl.focus(); }
+      return;
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      err.textContent = "कृपया सही ईमेल पता लिखें।";
+      if (emailEl) { emailEl.setAttribute("aria-invalid", "true"); emailEl.focus(); }
+      return;
+    }
+    if (!pass || (!isLogin && pass.length < 6)) {
+      err.textContent = isLogin ? "कृपया अपना पासवर्ड लिखें।" : "पासवर्ड कम से कम 6 अक्षरों का रखें।";
+      if (passEl) { passEl.setAttribute("aria-invalid", "true"); passEl.focus(); }
+      return;
+    }
+    const orig = goBtn.textContent;
+    goBtn.disabled = true;
+    goBtn.textContent = isLogin ? "लॉगिन हो रहा है…" : "खाता बन रहा है…";
+    try {
+      if (!isLogin) {
         const { error } = await sb.auth.signUp({ email, password: pass, options: { data: { full_name: name } } });
         if (error) throw error;
-        toast("Account created! Now log in (if email confirmation is asked, check your inbox)");
+        toast("खाता बन गया! अब लॉगिन करें (यदि ईमेल पुष्टि माँगे तो इनबॉक्स जाँचें)", 4500);
         renderAuth("login");
       } else {
         pendingRoleHint = authRole;
@@ -443,7 +527,12 @@ function renderAuth(mode = "login") {
         if (error) throw error;
         await boot();
       }
-    } catch (e) { pendingRoleHint = null; err.textContent = e.message; }
+    } catch (e) {
+      pendingRoleHint = null;
+      err.textContent = friendlyAuthErr(e, mode);
+    } finally {
+      if (document.body.contains(goBtn)) { goBtn.disabled = false; goBtn.textContent = orig; }
+    }
   };
 }
 
@@ -528,42 +617,43 @@ async function boot() {
   });
 }
 
-/* v123: Spotlight Quick Jump Command Palette (Ctrl+K / Cmd+K / Topbar 🔍) */
+/* v123 / Phase 1: Spotlight Quick Jump Command Palette (Ctrl+K / Cmd+K / Topbar Search) */
 function openCommandPalette() {
   if (!me || !profile || run || document.getElementById("taCmdOverlay")) return;
+  const opener = document.activeElement;
   const staff = isStaff();
   const isAdmin = profile.role === "admin";
   const items = [
-    { ic: "🏠", label: "Dashboard • होम", kw: "home dashboard मुख्य", go: () => { tab = "home"; renderShell(); } },
-    { ic: "📚", label: "Study • अध्ययन सामग्री", kw: "study notes pdf video chapter नोट्स", go: () => { tab = "study"; renderShell(); } },
-    { ic: "📝", label: "Tests • ऑनलाइन टेस्ट", kw: "tests exam quiz practice टेस्ट परीक्षा", go: () => { tab = "tests"; renderShell(); } },
-    { ic: "💰", label: "Fees • फ़ीस प्रबंधन", kw: "fees payment due receipt फ़ीस बकाया", go: () => { tab = "fees"; renderShell(); } },
+    { ic: icon("home"), label: "Dashboard • होम", kw: "home dashboard मुख्य", go: () => { tab = "home"; renderShell(); } },
+    { ic: icon("study"), label: "Study • अध्ययन सामग्री", kw: "study notes pdf video chapter नोट्स", go: () => { tab = "study"; renderShell(); } },
+    { ic: icon("tests"), label: "Tests • ऑनलाइन टेस्ट", kw: "tests exam quiz practice टेस्ट परीक्षा", go: () => { tab = "tests"; renderShell(); } },
+    { ic: icon("fees"), label: "Fees • फ़ीस प्रबंधन", kw: "fees payment due receipt फ़ीस बकाया", go: () => { tab = "fees"; renderShell(); } },
     ...(staff ? [
-      { ic: "➕", label: "New Fee • नई फ़ीस बनाएँ", kw: "create fee new billing नई फ़ीस", go: () => { _pendingFeeTab = "create"; tab = "fees"; renderShell(); } },
-      { ic: "🛠️", label: "Manage • कक्षा व प्रश्न बैंक", kw: "manage classes question bank notice", go: () => { tab = "manage"; renderShell(); } },
-      { ic: "✏️", label: "Grading • उत्तर जाँच", kw: "grading check subjective marks जाँच", go: () => { tab = "grading"; renderShell(); } },
+      { ic: icon("plus"), label: "New Fee • नई फ़ीस बनाएँ", kw: "create fee new billing नई फ़ीस", go: () => { _pendingFeeTab = "create"; tab = "fees"; renderShell(); } },
+      { ic: icon("manage"), label: "Manage • कक्षा व प्रश्न बैंक", kw: "manage classes question bank notice", go: () => { tab = "manage"; renderShell(); } },
+      { ic: icon("grading"), label: "Grading • उत्तर जाँच", kw: "grading check subjective marks जाँच", go: () => { tab = "grading"; renderShell(); } },
     ] : []),
     ...(isAdmin ? [
-      { ic: "👥", label: "Users • छात्र व स्टाफ़", kw: "users students add student छात्र", go: () => { tab = "users"; renderShell(); } },
+      { ic: icon("users"), label: "Users • छात्र व स्टाफ़", kw: "users students add student छात्र", go: () => { tab = "users"; renderShell(); } },
     ] : []),
-    { ic: "✅", label: "Attendance • उपस्थिति", kw: "attendance present absent उपस्थिति", go: () => { tab = "attendance"; renderShell(); } },
-    { ic: "📒", label: "Homework • गृहकार्य", kw: "homework assignment गृहकार्य", go: () => { tab = "homework"; renderShell(); } },
-    { ic: "📺", label: "Live Class • लाइव कक्षा", kw: "live class meet लाइव", go: () => { tab = "live"; renderShell(); } },
-    { ic: "🗓️", label: "Timetable • समय-सारणी", kw: "timetable schedule समय", go: () => { tab = "timetable"; renderShell(); } },
-    { ic: "❓", label: "Doubts • प्रश्न व संदेह", kw: "doubts ask question सवाल", go: () => { tab = "doubts"; renderShell(); } },
-    { ic: "🤖", label: "AI Tutor • एआई शिक्षक", kw: "ai tutor helper chat एआई", go: () => { tab = "tutor"; renderShell(); } },
-    { ic: "🎬", label: "Video Studio • वीडियो स्टूडियो", kw: "video studio youtube mcq", go: () => { tab = "studio"; renderShell(); } },
-    { ic: "🏆", label: "Leaderboard • लीडरबोर्ड", kw: "leaderboard rank top रैंक", go: () => { tab = "top"; renderShell(); } },
-    { ic: "🔔", label: "Notices • सूचनाएँ", kw: "notices notifications bell सूचना", go: () => { tab = "notif"; renderShell(); } },
-    { ic: "🌗", label: "Toggle Dark / Light Mode", kw: "theme dark light mode थीम डार्क", go: () => { const tb = document.getElementById("themeBtn"); if (tb) tb.click(); } },
-    { ic: staff ? "☰" : "👤", label: staff ? "More • अन्य सेटिंग्स" : "Profile • प्रोफ़ाइल", kw: "profile account more settings प्रोफ़ाइल", go: () => { tab = staff ? "more" : "profile"; renderShell(); } },
+    { ic: icon("attendance"), label: "Attendance • उपस्थिति", kw: "attendance present absent उपस्थिति", go: () => { tab = "attendance"; renderShell(); } },
+    { ic: icon("homework"), label: "Homework • गृहकार्य", kw: "homework assignment गृहकार्य", go: () => { tab = "homework"; renderShell(); } },
+    { ic: icon("live"), label: "Live Class • लाइव कक्षा", kw: "live class meet लाइव", go: () => { tab = "live"; renderShell(); } },
+    { ic: icon("timetable"), label: "Timetable • समय-सारणी", kw: "timetable schedule समय", go: () => { tab = "timetable"; renderShell(); } },
+    { ic: icon("doubts"), label: "Doubts • प्रश्न व संदेह", kw: "doubts ask question सवाल", go: () => { tab = "doubts"; renderShell(); } },
+    { ic: icon("tutor"), label: "AI Tutor • एआई शिक्षक", kw: "ai tutor helper chat एआई", go: () => { tab = "tutor"; renderShell(); } },
+    { ic: icon("studio"), label: "Video Studio • वीडियो स्टूडियो", kw: "video studio youtube mcq", go: () => { tab = "studio"; renderShell(); } },
+    { ic: icon("top"), label: "Leaderboard • लीडरबोर्ड", kw: "leaderboard rank top रैंक", go: () => { tab = "top"; renderShell(); } },
+    { ic: icon("notif"), label: "Notices • सूचनाएँ", kw: "notices notifications bell सूचना", go: () => { tab = "notif"; renderShell(); } },
+    { ic: icon("moon"), label: "Toggle Dark / Light Mode", kw: "theme dark light mode थीम डार्क", go: () => { const tb = document.getElementById("themeBtn"); if (tb) tb.click(); } },
+    { ic: icon(staff ? "more" : "profile"), label: staff ? "More • अन्य सेटिंग्स" : "Profile • प्रोफ़ाइल", kw: "profile account more settings प्रोफ़ाइल", go: () => { tab = staff ? "more" : "profile"; renderShell(); } },
   ];
   const ov = document.createElement("div");
   ov.id = "taCmdOverlay";
   ov.className = "cmd-overlay";
   ov.innerHTML = `<div class="cmd-dialog" role="dialog" aria-modal="true" aria-label="Quick Jump">
     <div class="cmd-head">
-      <span aria-hidden="true">🔍</span>
+      <span aria-hidden="true">${icon("search")}</span>
       <input type="search" id="taCmdInput" placeholder="कहीं भी तुरंत जाएँ — Fees, Tests, Study, Dark Mode…" autocomplete="off">
       <button type="button" class="cmd-esc" id="taCmdClose">ESC</button>
     </div>
@@ -575,7 +665,11 @@ function openCommandPalette() {
   const list = ov.querySelector("#taCmdList");
   let activeIdx = 0;
   let shown = items;
-  const close = () => { document.removeEventListener("keydown", onKey); ov.remove(); };
+  const close = () => {
+    document.removeEventListener("keydown", onKey);
+    ov.remove();
+    try { if (opener && typeof opener.focus === "function" && document.body.contains(opener)) opener.focus(); } catch (_) {}
+  };
   const runSel = (idx) => { const it = shown[idx]; if (!it) return; close(); it.go(); };
   const paint = () => {
     const q = (inp.value || "").trim().toLowerCase();
@@ -642,22 +736,23 @@ async function refreshMyClasses() {
   } catch (_) {}
 }
 
-/* ---------------- Shell + tabs ---------------- */
+/* ---------------- Shell + tabs (Phase 1 SVG Navigation & Role Guard) ---------------- */
 const TABHEAD = {
-  study: ["📚", "Study Material", "नोट्स, PDF व वीडियो"],
-  tests: ["📝", "Tests", "अभ्यास व परीक्षाएँ"],
-  fees: ["💰", "Fees", "रिकॉर्ड व भुगतान"],
-  doubts: ["❓", "Doubts", "सवाल-जवाब"],
-  tutor: ["✨", "AI Tutor", "कदम-दर-कदम समझें"],
-  live: ["📺", "Live Class", "ऑनलाइन कक्षाएँ"],
-  top: ["🏆", "Leaderboard", "टॉप छात्र"],
-  homework: ["📒", "Homework", "आज के कार्य"],
-  attendance: ["✅", "Attendance", "दैनिक रिकॉर्ड"],
-  timetable: ["🗓️", "Timetable", "कक्षा का समय"],
-  notif: ["🔔", "Notifications", "ताज़ा अपडेट"],
-  manage: ["🛠️", "Manage", "कक्षा, विषय व प्रश्न"],
-  users: ["👥", "Users", "छात्र व शिक्षक"],
-  studio: ["🎬", "Video Studio", "YouTube → नोट्स व MCQ"],
+  study: ["study", "Study Material", "नोट्स, PDF व वीडियो"],
+  tests: ["tests", "Tests", "अभ्यास व परीक्षाएँ"],
+  fees: ["fees", "Fees", "रिकॉर्ड व भुगतान"],
+  doubts: ["doubts", "Doubts", "सवाल-जवाब"],
+  tutor: ["tutor", "AI Tutor", "कदम-दर-कदम समझें"],
+  live: ["live", "Live Class", "ऑनलाइन कक्षाएँ"],
+  top: ["top", "Leaderboard", "टॉप छात्र"],
+  homework: ["homework", "Homework", "आज के कार्य"],
+  attendance: ["attendance", "Attendance", "दैनिक रिकॉर्ड"],
+  timetable: ["timetable", "Timetable", "कक्षा का समय"],
+  notif: ["notif", "Notifications", "ताज़ा अपडेट"],
+  manage: ["manage", "Manage", "कक्षा, विषय व प्रश्न"],
+  users: ["users", "Users", "छात्र व शिक्षक"],
+  studio: ["studio", "Video Studio", "YouTube → नोट्स व MCQ"],
+  grading: ["grading", "Grading", "उत्तर जाँच व अंक"],
 };
 function setPageHead() {
   const ph = document.getElementById("pagehead");
@@ -666,7 +761,7 @@ function setPageHead() {
   if (h) {
     ph.className = "pagehead";
     const showBack = BACK_TABS.includes(tab);
-    ph.innerHTML = `${showBack ? `<button type="button" class="ph-back" id="phBack" aria-label="Back">‹</button>` : ""}<div class="ph-ic">${h[0]}</div><div style="min-width:0"><div class="ph-t">${h[1]}</div><div class="ph-s">${h[2]}</div></div>`;
+    ph.innerHTML = `${showBack ? `<button type="button" class="ph-back" id="phBack" aria-label="वापस जाएँ • Back">${icon("chevronLeft")}</button>` : ""}<div class="ph-ic">${icon(h[0])}</div><div style="min-width:0"><div class="ph-t">${h[1]}</div><div class="ph-s">${h[2]}</div></div>`;
     ph.style.animation = "none"; void ph.offsetWidth; ph.style.animation = "";
     const bb = document.getElementById("phBack");
     if (bb) bb.onclick = () => { tab = (tabOrigin && tabOrigin !== tab) ? tabOrigin : "home"; renderShell(); };
@@ -686,63 +781,93 @@ function prefetchTabMeta(t) {
 }
 function renderShell() {
   navSeq++;
+  // Phase 1 Defense-in-depth: block unauthorized role routes cleanly (RLS enforces DB access).
+  if (!canAccessTab(tab, profile?.role)) tab = "home";
   const tabChanged = lastTab !== null && tab !== lastTab;
   if (lastTab === null) { try { history.replaceState({ tab }, ""); } catch (e) {} }
   else if (tab !== lastTab && !navFromPop) { try { history.pushState({ tab }, ""); } catch (e) {} }
-  // v100: origin yaad rakho. Sub-page se doosre sub-page par jaane par
-  // origin nahi badalta (warna back loop ban jata); main section
-  // (Home/Profile/More/...) se khulne par wahi origin banta hai.
   if (tabChanged && !navFromPop && BACK_TABS.includes(tab) && !BACK_TABS.includes(lastTab)) tabOrigin = lastTab;
   lastTab = tab; navFromPop = false; curView = "tab";
   if (tabChanged) window.scrollTo({ top: 0 });
-  if (tab !== "manage") qEditId = null; // v98: stale edit state tab chhodne par saaf
+  if (tab !== "manage") qEditId = null;
+  const isAdmin = profile.role === "admin";
   const tabs = [
-    { id: "home", ic: "🏠", label: "Dashboard" },
-    { id: "study", ic: "📚", label: "Study" },
-    { id: "tests", ic: "📝", label: "Test" },
-    { id: "fees", ic: "💰", label: "Fees" },
-    ...(isStaff() ? [{ id: "manage", ic: "🛠️", label: "Manage" }] : []),
-    ...(profile.role === "admin" ? [{ id: "users", ic: "👥", label: "Users" }] : []),
-    { id: "more", ic: "☰", label: "More" },
+    { id: "home", ic: "home", label: "Dashboard" },
+    { id: "study", ic: "study", label: "Study" },
+    { id: "tests", ic: "tests", label: "Tests" },
+    { id: "fees", ic: "fees", label: "Fees" },
+    ...(isStaff() ? [{ id: "manage", ic: "manage", label: "Manage" }] : []),
+    ...(isAdmin ? [{ id: "users", ic: "users", label: "Users" }] : []),
+    { id: "more", ic: "more", label: "More" },
+    { id: "profile", ic: "profile", label: "Profile" },
   ];
   document.body.classList.remove("auth-mode");
-  const staffBar = [
-    ["home", "🏠", "Dashboard"],
-    ...(profile.role === "admin" ? [["users", "👥", "Students"]] : []),
-    ["manage", "🛠️", "Manage"],
-    ["fees", "💰", "Fees"],
-    ["more", "☰", "More"],
+  const adminBar = [
+    ["home", "home", "Dashboard"],
+    ["users", "users", "Users"],
+    ["manage", "manage", "Manage"],
+    ["fees", "fees", "Fees"],
+    ["more", "more", "More"],
   ];
+  const teacherBar = [
+    ["home", "home", "Dashboard"],
+    ["tests", "tests", "Tests"],
+    ["attendance", "attendance", "Attendance"],
+    ["manage", "manage", "Manage"],
+    ["more", "more", "More"],
+  ];
+  const staffBar = isAdmin ? adminBar : teacherBar;
   const staffBarIds = staffBar.map(([id]) => id);
-  // v99: sub-section (live/homework/fees/...) par sahi parent tab highlight
-  // v100: back-wale sub-page par highlight bhi origin (Home/Profile) ka.
   const navParent = (BACK_TABS.includes(tab) && ["home", "profile"].includes(tabOrigin)) ? tabOrigin
     : { live: "home", homework: "home", attendance: "home", top: "home", notif: "home", timetable: "home", fees: "profile", doubts: "profile", more: "profile", studio: "profile" }[tab] || tab;
   const navHTML = !isStaff()
-    ? [["home", "🏠", "Home"], ["study", "📚", "Study"], ["tests", "📝", "Tests"], ["tutor", "🤖", "AI Tutor"], ["profile", "👤", "Profile"]].map(([id, ic, label]) => `<button data-tab="${id}" class="${navParent === id ? "active" : ""}"><span class="ic">${ic}</span>${label}</button>`).join("")
-    : staffBar.map(([id, ic, label]) => `<button data-tab="${id}" class="${tab === id || (id === "more" && !staffBarIds.includes(tab)) ? "active" : ""}"><span class="ic">${ic}</span>${label}</button>`).join("");
+    ? [["home", "home", "Home"], ["study", "study", "Study"], ["tests", "tests", "Tests"], ["tutor", "tutor", "AI Tutor"], ["profile", "profile", "Profile"]]
+        .map(([id, icName, label]) => {
+          const on = navParent === id;
+          return `<button type="button" data-tab="${id}" class="${on ? "active" : ""}"${on ? ' aria-current="page"' : ""}><span class="ic">${icon(icName)}</span><span>${label}</span></button>`;
+        }).join("")
+    : staffBar.map(([id, icName, label]) => {
+        const on = tab === id || (id === "more" && !staffBarIds.includes(tab));
+        return `<button type="button" data-tab="${id}" class="${on ? "active" : ""}"${on ? ' aria-current="page"' : ""}><span class="ic">${icon(icName)}</span><span>${label}</span></button>`;
+      }).join("");
   const extraTabs = [
-    { id: "doubts", ic: "❓", label: "Doubts" },
-    { id: "tutor", ic: "🤖", label: "AI Tutor" },
-    { id: "live", ic: "📺", label: "Live Class" },
-    { id: "top", ic: "🏆", label: "Leaderboard" },
-    { id: "homework", ic: "📒", label: "Homework" },
-    { id: "attendance", ic: "✅", label: "Attendance" },
-    { id: "timetable", ic: "🗓️", label: "Timetable" },
-    { id: "studio", ic: "🎬", label: "Video Studio" },
-    { id: "grading", ic: "✏️", label: "Grading" },
+    { id: "doubts", ic: "doubts", label: "Doubts" },
+    { id: "tutor", ic: "tutor", label: "AI Tutor" },
+    { id: "live", ic: "live", label: "Live Class" },
+    { id: "top", ic: "top", label: "Leaderboard" },
+    { id: "homework", ic: "homework", label: "Homework" },
+    { id: "attendance", ic: "attendance", label: "Attendance" },
+    { id: "timetable", ic: "timetable", label: "Timetable" },
+    { id: "studio", ic: "studio", label: "Video Studio" },
+    { id: "grading", ic: "grading", label: "Grading" },
   ];
   const byId = {};
   [...tabs, ...extraTabs].forEach(t => { byId[t.id] = t; });
-  const sideGroups = [
-    ["Main", ["home", "study", "tests", "fees"]],
-    ["Learn", ["homework", "live", "timetable", ...(isStaff() ? [] : ["studio"])]],
-    ["Help & Progress", ["doubts", "tutor", "top", "attendance"]],
-    ...(isStaff() ? [["Staff", ["manage", "grading", "studio", ...(profile.role === "admin" ? ["users"] : [])]]] : []),
-    ["Account", ["more"]],
-  ];
+  const sideGroups = !isStaff()
+    ? [
+        ["Learning", ["home", "study", "tests", "homework"]],
+        ["Classes & Tools", ["live", "timetable", "tutor", "studio"]],
+        ["Progress & Support", ["attendance", "doubts", "top", "fees"]],
+        ["Account", ["profile"]],
+      ]
+    : isAdmin
+      ? [
+          ["Administration", ["home", "users", "fees", "attendance"]],
+          ["Academics", ["manage", "tests", "grading", "study"]],
+          ["Daily Operations", ["homework", "live", "timetable", "doubts"]],
+          ["Tools & Account", ["studio", "top", "more"]],
+        ]
+      : [
+          ["Teaching", ["home", "tests", "grading", "attendance"]],
+          ["Classroom", ["homework", "study", "live", "timetable"]],
+          ["Support & Management", ["doubts", "manage", "studio", "fees"]],
+          ["Account", ["top", "more"]],
+        ];
   const sideHTML = sideGroups.map(([label, ids]) => {
-    const btns = ids.map(id => byId[id]).filter(Boolean).map(t => `<button data-tab="${t.id}" class="${tab === t.id ? "active" : ""}"><span class="ic">${t.ic}</span>${t.label}</button>`).join("");
+    const btns = ids.map(id => byId[id]).filter(Boolean).map(t => {
+      const on = tab === t.id;
+      return `<button type="button" data-tab="${t.id}" class="${on ? "active" : ""}"${on ? ' aria-current="page"' : ""}><span class="ic">${icon(t.ic)}</span><span>${t.label}</span></button>`;
+    }).join("");
     return btns ? `<div class="side-group">${label}</div>${btns}` : "";
   }).join("");
   $tabbar.innerHTML = navHTML;

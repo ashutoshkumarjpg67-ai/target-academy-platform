@@ -16,7 +16,7 @@ const SHELL_ASSETS = [
   "vendor/supabase-2.89.0.js",
   "icon.svg?v=31",
   "manifest.webmanifest",
-  "js/core.js?v=6",
+  "js/core.js?v=7",
   "js/icons.js?v=1",
   "js/branding.js?v=2",
   "js/csv.js?v=3",

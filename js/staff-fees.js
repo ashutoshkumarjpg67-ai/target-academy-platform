@@ -1,7 +1,7 @@
 import {
   esc, istToday, istMonthPeriod, normalizePeriod, periodLabel,
   friendlyErr, emptyStateHTML, roundCurrency, formatPayNote, computeFeeStatus,
-} from "./core.js?v=6";
+} from "./core.js?v=7";
 import { skeletonHTML } from "./enhancements.js?v=5";
 
 export function createStaffFees(ctx) {

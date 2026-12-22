@@ -54,7 +54,7 @@ jobs:
                 process.exit(1);
               }
             }
-            for (const mod of ["config.js", "js/core.js", "js/csv.js", "js/media.js", "js/branding.js", "js/enhancements.js", "js/ai-format.js"]) {
+            for (const mod of ["config.js", "js/core.js", "js/icons.js", "js/csv.js", "js/media.js", "js/branding.js", "js/enhancements.js", "js/ai-format.js"]) {
               const re = new RegExp(mod.replace(/\./g, "\\.") + "\\?v=\\d+");
               const a = (app.match(re) || [])[0];
               const s = (sw.match(re) || [])[0];

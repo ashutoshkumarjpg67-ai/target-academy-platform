@@ -1,4 +1,4 @@
-import { esc, safeLink, friendlyErr } from "./core.js?v=6";
+import { esc, safeLink, friendlyErr } from "./core.js?v=7";
 import { skeletonHTML } from "./enhancements.js?v=5";
 
 export function createStudio(ctx) {
