@@ -5,13 +5,13 @@
 // 3) Instant Stale-While-Revalidate for index.html (0ms repeat open + background refresh).
 // 4) version.json always bypasses SW cache so live update checks stay fresh.
 // 5) Web Push notifications for announcements, homework, live classes & tests.
-const CACHE_NAME = "ta-shell-v130";
+const CACHE_NAME = "ta-shell-v131";
 const FONT_CACHE = "ta-fonts-v1";
 const SHELL_ASSETS = [
   "./",
   "index.html",
-  "styles.min.css?v=130",
-  "app.min.js?v=130",
+  "styles.min.css?v=131",
+  "app.min.js?v=131",
   "config.js?v=16",
   "vendor/supabase-2.89.0.js",
   "icon.svg?v=31",
