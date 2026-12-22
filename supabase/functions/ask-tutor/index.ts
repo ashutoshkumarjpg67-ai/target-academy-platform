@@ -5,7 +5,7 @@
 // - Lite-first fast model order + module-cached lastGoodModel (no cold-start
 //   GET /v1beta/models round-trip on the hot path; discovery is fallback only).
 // - Disables hidden thinking tokens (thinkingBudget: 0) for instant Q&A.
-// - Parallel DB pre-flight (profiles + active test guard in 1 round-trip),
+// - v127: no active-test guard — AI Tutor stays open during a test (user order 22 Dec 2026),
 //   reused admin client, and 24h CORS preflight caching (Max-Age: 86400).
 // - Optional photo (inline base64) is processed in memory only — never stored.
 
@@ -173,18 +173,8 @@ Deno.serve(async (req) => {
     if (!q && hasImage) q = "Is photo me diye gaye sawaal ko samjhao aur uska jawab batao.";
     if (!q) return json({ error: "question required" }, 400);
 
-    // Parallel pre-flight: fetch role + check 24h in_progress attempt in ONE round-trip.
+    // v127: test ke dauran bhi AI Tutor khula hai (user order 22 Dec 2026) — adhure attempt par 403 guard hata diya.
     const admin = getAdminClient();
-    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-    const [{ data: prof }, { data: live }] = await Promise.all([
-      admin.from("profiles").select("role").eq("id", userData.user.id).maybeSingle(),
-      admin.from("test_attempts").select("id")
-        .eq("student_id", userData.user.id).eq("status", "in_progress")
-        .gte("started_at", since).limit(1),
-    ]);
-    if (prof?.role === "student" && live && live.length) {
-      return json({ error: "Test ke dauran AI Tutor band hai — pehle test submit karo, phir puchho." }, 403);
-    }
 
     const key = Deno.env.get("GEMINI_API_KEY");
     if (!key) return json({ error: "AI key not configured" }, 500);

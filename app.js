@@ -595,7 +595,7 @@ window.addEventListener("keydown", (e) => {
 async function taLogoutCleanup() {
   try { unsubscribeRealtime(sb); clearSnapshots(); } catch (_) {}
   try { taCache.clear(); pickerCache.clear(); testsDataCache = null; notifDataCache = null; liveDataCache = null; hwDataCache = null; doubtsDataCache = null; studyDataCache = null; } catch (_) {}
-  try { if (tutorAbortCtrl) { tutorAbortCtrl.abort(); tutorAbortCtrl = null; } tutorBusy = false; _tutorGuardAt = 0; pendingAiDoubtIds.clear(); tutorChat = []; tutorWeak = []; tutorWeakLoaded = false; tutorPhoto = null; hwSubmitId = null; hwOpenId = null; hwFilterStatus = "all"; feesTab = "monthly"; attMonth = null; attMarks = {}; attSaved = {}; annFilter = "सभी"; doubtTab = "open"; doubtDraft = ""; hwDrafts = {}; tutorDraft = ""; Object.keys(gradingTyped).forEach(k => delete gradingTyped[k]); } catch (_) {}
+  try { if (tutorAbortCtrl) { tutorAbortCtrl.abort(); tutorAbortCtrl = null; } tutorBusy = false; pendingAiDoubtIds.clear(); tutorChat = []; tutorWeak = []; tutorWeakLoaded = false; tutorPhoto = null; hwSubmitId = null; hwOpenId = null; hwFilterStatus = "all"; feesTab = "monthly"; attMonth = null; attMarks = {}; attSaved = {}; annFilter = "सभी"; doubtTab = "open"; doubtDraft = ""; hwDrafts = {}; tutorDraft = ""; Object.keys(gradingTyped).forEach(k => delete gradingTyped[k]); } catch (_) {}
   try { Object.keys(localStorage).filter(k => k.startsWith("ta_ans_") || k.startsWith("ta_lastq_") || k.startsWith("ta_snap_")).forEach(k => localStorage.removeItem(k)); } catch (_) {}
   try {
     if ("serviceWorker" in navigator) {
@@ -4611,7 +4611,6 @@ async function startTest(test, myAttempts) {
   } catch (e) {}
   testsDataCache = null; // attempt haal badal gaya
   window.__taRunActive = true;
-  _tutorGuardAt = 0;
   curView = "run"; hidePageHead();
   try { history.pushState({ view: "run" }, ""); } catch (e) {}
   renderRun();
@@ -6262,7 +6261,6 @@ let tutorPhoto = null;      // {data, mimeType, url} — pending question photo,
 let tutorWeak = [];         // student's weak chapters (<70 avg) for suggestion chips
 let tutorWeakLoaded = false;
 let tutorAbortCtrl = null;
-let _tutorGuardAt = 0;      // short 30s client check cache (server ask-tutor ALWAYS enforces 24h guard)
 
 /* Photo → base64 for the AI Tutor (v125: 896px/0.78 JPEG = ~40% smaller & faster Vision response). */
 async function photoToBase64(file, maxDim = 896) {
@@ -6351,29 +6349,8 @@ async function streamTutorAI(body, onChunk, signal) {
   }
 }
 
-async function renderTutor(skipGuard = false) {
-  const mySeq = navSeq;
-  // v125: Do NOT block every mode switch / message send with a DB query!
-  // Check live test once per 30s on tab open; server ask-tutor ALWAYS enforces 24h guard authoritatively.
-  if (!isStaff()) {
-    let testLive = !!window.__taRunActive;
-    if (!testLive && !skipGuard && Date.now() - _tutorGuardAt > 30000) {
-      try {
-        const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-        const { data: liveAtt } = await sb.from("test_attempts").select("id")
-          .eq("student_id", me.id).eq("status", "in_progress")
-          .gte("started_at", since).limit(1);
-        if (mySeq !== navSeq) return;
-        testLive = !!(liveAtt && liveAtt.length);
-        if (!testLive) _tutorGuardAt = Date.now();
-      } catch (_) { /* server 403 guard still enforces */ }
-    }
-    if (testLive) {
-      _tutorGuardAt = 0;
-      toast("🔒 Test ke dauran AI Tutor band hai — pehle test submit karo", 5000);
-      tab = "tests"; renderShell(); return;
-    }
-  }
+async function renderTutor() {
+  // v127: AI Tutor test ke dauran bhi khula hai (user order 22 Dec 2026) — adhure attempt par koi rok nahi.
   // v125: Load weak chapters asynchronously in the background so Tutor opens in 0ms!
   if (!isStaff() && !tutorWeakLoaded) {
     tutorWeakLoaded = true;
@@ -6454,7 +6431,7 @@ async function renderTutor(skipGuard = false) {
     tutorPhoto = null;
     tutorBusy = true;
     tutorAbortCtrl = new AbortController();
-    renderTutor(true);
+    renderTutor();
     const history = tutorChat.slice(0, -1).map(m => ({ role: m.role === "ai" ? "ai" : "user", text: m.text }));
     const modePrefix = { easy: "इसे बहुत आसान भाषा में, रोज़ के उदाहरण से समझाओ: ", exam: "इसे परीक्षा के उत्तर की शैली में, मुख्य बिंदुओं के साथ समझाओ: " };
     const askQ = q || "Explain the question in this photo and give its answer.";
@@ -6494,13 +6471,10 @@ async function renderTutor(skipGuard = false) {
       tutorChat.push({ role: "ai", text: finalAnswer });
     } else if (wasAborted) {
       tutorChat.push({ role: "ai", text: "उत्तर रोक दिया गया। नया सवाल पूछें। 🙏" });
-    } else if (res.error?.context?.status === 403) {
-      _tutorGuardAt = 0;
-      tutorChat.push({ role: "ai", text: "🔒 टेस्ट के दौरान AI Tutor बंद है — पहले टेस्ट सबमिट करें, फिर पूछें।" });
     } else {
       tutorChat.push({ role: "ai", text: aiQuotaHit(res.error) ? "आज की AI limit ख़त्म हो गई है — कल फिर पूछें। तब तक notes पढ़ें या Doubts में Sir से पूछें। 🙏" : "माफ़ करें, AI से जवाब नहीं आया — net धीमा हो सकता है। थोड़ी देर में फिर पूछें। 🙏" });
     }
-    if (tab === "tutor") renderTutor(true);
+    if (tab === "tutor") renderTutor();
   };
   const tInp = document.getElementById("tutorInput");
   if (tInp) tInp.oninput = () => { tutorDraft = tInp.value; };
@@ -6512,12 +6486,12 @@ async function renderTutor(skipGuard = false) {
     tpf.onchange = async () => {
       const f = tpf.files[0]; tpf.value = "";
       if (!f) return;
-      try { tutorPhoto = await photoToBase64(f); renderTutor(true); }
+      try { tutorPhoto = await photoToBase64(f); renderTutor(); }
       catch (_) { toast("Could not read that photo — try another one"); }
     };
   }
   const tpx = document.getElementById("tutorPhotoX");
-  if (tpx) tpx.onclick = () => { tutorPhoto = null; renderTutor(true); };
+  if (tpx) tpx.onclick = () => { tutorPhoto = null; renderTutor(); };
   const tmic = document.getElementById("tutorMic");
   if (tmic) tmic.onclick = () => startVoice(document.getElementById("tutorInput"), tmic);
   $app.querySelectorAll("[data-sayidx]").forEach(b => b.onclick = () => speakText(tutorChat[+b.dataset.sayidx].text, b));
@@ -6526,11 +6500,11 @@ async function renderTutor(skipGuard = false) {
     if (navigator.clipboard && txt) navigator.clipboard.writeText(txt).then(() => toast("📋 उत्तर कॉपी हो गया"), () => toast("कॉपी नहीं हो सका"));
   });
   $app.querySelectorAll("[data-tchip]").forEach(b => b.onclick = () => send(b.dataset.tchip));
-  $app.querySelectorAll("[data-tmode]").forEach(b => b.onclick = () => { tutorMode = b.dataset.tmode; renderTutor(true); });
+  $app.querySelectorAll("[data-tmode]").forEach(b => b.onclick = () => { tutorMode = b.dataset.tmode; renderTutor(); });
   $app.querySelectorAll("[data-tweak]").forEach(b => b.onclick = () => send(b.dataset.tweak + " को आसान उदाहरणों से समझाओ"));
   $app.querySelectorAll("[data-tfill]").forEach(b => b.onclick = () => { const inp = document.getElementById("tutorInput"); if (inp) { inp.value = b.dataset.tfill; tutorDraft = b.dataset.tfill; inp.focus(); } });
   const clr = document.getElementById("tutorClear");
-  if (clr) clr.onclick = () => { if (tutorAbortCtrl) tutorAbortCtrl.abort(); tutorChat = []; renderTutor(true); };
+  if (clr) clr.onclick = () => { if (tutorAbortCtrl) tutorAbortCtrl.abort(); tutorChat = []; renderTutor(); };
   if (window._pendingTutorPrompt && !tutorBusy) {
     const p = window._pendingTutorPrompt;
     window._pendingTutorPrompt = null;

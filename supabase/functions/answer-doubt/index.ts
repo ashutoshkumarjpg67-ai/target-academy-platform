@@ -1,7 +1,6 @@
 // answer-doubt — Supabase Edge Function (Deno)
 // v125 AI Turbo Engine:
-// - Single reused admin client + parallel DB preflight (profiles + live-test
-//   guard + doubt read in ONE Promise.all; subject lookup + quota in parallel).
+// - Single reused admin client; v127: no live-test guard (user order 22 Dec 2026)
 // - Lite-first fast model order + lastGoodModel memory (no cold-start model
 //   list round-trip on hot path; discovery is fallback only).
 // - Disables hidden thinking tokens (thinkingBudget: 0) & tight 12s timeout.
@@ -140,19 +139,9 @@ Deno.serve(async (req) => {
     const doubt_id = (body as { doubt_id?: unknown }).doubt_id;
     if (!doubt_id) return json({ error: "doubt_id required" }, 400);
 
-    // Parallel pre-flight: role + active 24h test guard + RLS-checked doubt read in ONE round-trip.
+    // v127: test ke dauran bhi AI madad khuli hai (user order 22 Dec 2026) — adhure attempt par 403 guard hata diya.
     const admin = getAdminClient();
-    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-    const [{ data: prof }, { data: live }, { data: doubt, error: readErr }] = await Promise.all([
-      admin.from("profiles").select("role").eq("id", userData.user.id).maybeSingle(),
-      admin.from("test_attempts").select("id")
-        .eq("student_id", userData.user.id).eq("status", "in_progress")
-        .gte("started_at", since).limit(1),
-      userClient.from("doubts").select("id, question_text, subject_id, ai_answer").eq("id", doubt_id).single(),
-    ]);
-    if (prof?.role === "student" && live && live.length) {
-      return json({ error: "Test ke dauran AI madad band hai — pehle test submit karo, phir puchho." }, 403);
-    }
+    const { data: doubt, error: readErr } = await userClient.from("doubts").select("id, question_text, subject_id, ai_answer").eq("id", doubt_id).single();
     if (readErr || !doubt) return json({ error: "doubt not found or not allowed" }, 404);
     if (doubt.ai_answer) return json({ ai_answer: doubt.ai_answer, cached: true });
 

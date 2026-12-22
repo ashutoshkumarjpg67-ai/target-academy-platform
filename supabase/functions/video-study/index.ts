@@ -412,22 +412,13 @@ Deno.serve(async (req) => {
     if (userErr || !userData?.user) return json({ error: "login required" }, 401);
     const personal = body.personal === true;
 
-    // Parallel pre-flight: role + active 24h test guard in ONE round-trip.
+    // v127: test ke dauran bhi AI madad khuli hai (user order 22 Dec 2026) — adhure attempt par 403 guard hata diya; role check staff/personal ke liye rakha hai.
     const admin = getAdminClient();
-    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-    const [{ data: prof }, { data: live }] = await Promise.all([
-      admin.from("profiles").select("role").eq("id", userData.user.id).maybeSingle(),
-      admin.from("test_attempts").select("id")
-        .eq("student_id", userData.user.id).eq("status", "in_progress")
-        .gte("started_at", since).limit(1),
-    ]);
+    const { data: prof } = await admin.from("profiles").select("role").eq("id", userData.user.id).maybeSingle();
     if (!prof) return json({ error: "profile not found" }, 403);
     const staff = prof.role === "admin" || prof.role === "teacher";
     if (!staff && !(personal && prof.role === "student")) {
       return json({ error: "staff only — Video Studio is for teachers" }, 403);
-    }
-    if (prof.role === "student" && live && live.length) {
-      return json({ error: "Test ke dauran AI madad band hai — pehle test submit karo, phir puchho." }, 403);
     }
     if (personal && !staff) {
       const PERSONAL_DAILY_LIMIT = 5;
