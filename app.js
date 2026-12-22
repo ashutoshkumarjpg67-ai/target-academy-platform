@@ -124,42 +124,62 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
    me chup-chaap dismiss ho jata tha, Submit dead lagta tha. */
 function taConfirm(message, opts = {}) {
   return new Promise((resolve) => {
+    const opener = document.activeElement;
     const ov = document.createElement("div");
     ov.className = "pal-overlay";
-    ov.innerHTML = `<div class="pal-sheet" role="alertdialog" aria-modal="true">
+    ov.innerHTML = `<div class="pal-sheet" role="alertdialog" aria-modal="true" aria-label="${esc(opts.title || "पक्का करें")}">
       <div class="pal-head"><b>${esc(opts.title || "पक्का करें • Confirm")}</b></div>
       <p style="white-space:pre-line; line-height:1.6; margin:14px 0">${esc(message)}</p>
-      <button class="gold w-full" data-tac-ok>${esc(opts.okText || "✅ Yes, Continue")}</button>
-      <button class="light w-full mt-sm" data-tac-cancel>${esc(opts.cancelText || "Cancel")}</button>
+      <button type="button" class="gold w-full" data-tac-ok>${esc(opts.okText || "हाँ, आगे बढ़ें • Continue")}</button>
+      <button type="button" class="light w-full mt-sm" data-tac-cancel>${esc(opts.cancelText || "रद्द करें • Cancel")}</button>
     </div>`;
     document.body.appendChild(ov);
-    const done = (v) => { ov.remove(); if (!v) toast("रद्द किया गया — कोई बदलाव नहीं हुआ"); resolve(v); };
-    ov.querySelector("[data-tac-ok]").onclick = () => done(true);
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); done(false); } };
+    const done = (v) => {
+      document.removeEventListener("keydown", onKey);
+      ov.remove();
+      try { if (opener && typeof opener.focus === "function" && document.body.contains(opener)) opener.focus(); } catch (_) {}
+      if (!v) toast("रद्द किया गया — कोई बदलाव नहीं हुआ");
+      resolve(v);
+    };
+    document.addEventListener("keydown", onKey);
+    const okBtn = ov.querySelector("[data-tac-ok]");
+    okBtn.onclick = () => done(true);
     ov.querySelector("[data-tac-cancel]").onclick = () => done(false);
     ov.onclick = (e) => { if (e.target === ov) done(false); };
+    setTimeout(() => { try { okBtn.focus(); } catch (_) {} }, 20);
   });
 }
 /* v98: modal text-input (native prompt() ka badal) + double-submit guard. */
 function taPrompt(message, def = "", opts = {}) {
   return new Promise((resolve) => {
+    const opener = document.activeElement;
     const ov = document.createElement("div");
     ov.className = "pal-overlay";
-    ov.innerHTML = `<div class="pal-sheet" role="dialog" aria-modal="true">
+    ov.innerHTML = `<div class="pal-sheet" role="dialog" aria-modal="true" aria-label="${esc(opts.title || "लिखें")}">
       <div class="pal-head"><b>${esc(opts.title || "लिखें • Enter")}</b></div>
       <p style="white-space:pre-line; line-height:1.6; margin:14px 0 8px">${esc(message)}</p>
       ${opts.multiline ? `<textarea data-tap-in rows="4" style="width:100%"></textarea>` : `<input data-tap-in style="width:100%" ${opts.type ? `type="${esc(opts.type)}"` : ""}>`}
-      <button class="gold w-full mt-10" data-tap-ok>${esc(opts.okText || "✅ OK")}</button>
-      <button class="light w-full mt-sm" data-tap-cancel>Cancel</button>
+      <button type="button" class="gold w-full mt-10" data-tap-ok>${esc(opts.okText || "सेव करें • OK")}</button>
+      <button type="button" class="light w-full mt-sm" data-tap-cancel>रद्द करें • Cancel</button>
     </div>`;
     document.body.appendChild(ov);
     const inp = ov.querySelector("[data-tap-in]");
     inp.value = def == null ? "" : String(def);
     setTimeout(() => { try { inp.focus(); inp.select(); } catch (_) {} }, 30);
-    const done = (v) => { ov.remove(); if (v === null) toast("रद्द किया गया — कोई बदलाव नहीं हुआ"); resolve(v); };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); done(null); } };
+    const done = (v) => {
+      document.removeEventListener("keydown", onKey);
+      ov.remove();
+      try { if (opener && typeof opener.focus === "function" && document.body.contains(opener)) opener.focus(); } catch (_) {}
+      if (v === null) toast("रद्द किया गया — कोई बदलाव नहीं हुआ");
+      resolve(v);
+    };
+    document.addEventListener("keydown", onKey);
     ov.querySelector("[data-tap-ok]").onclick = () => done(inp.value);
     ov.querySelector("[data-tap-cancel]").onclick = () => done(null);
     ov.onclick = (e) => { if (e.target === ov) done(null); };
-    inp.onkeydown = (e) => { if (e.key === "Enter" && !opts.multiline) done(inp.value); if (e.key === "Escape") done(null); };
+    inp.onkeydown = (e) => { if (e.key === "Enter" && !opts.multiline) done(inp.value); };
   });
 }
 async function withBusy(btn, fn) {
@@ -1357,7 +1377,7 @@ async function renderManage() {
     const name = document.getElementById("newClass").value.trim();
     if (!name) return toast("Enter the class name");
     const { error } = await withBusy(document.getElementById("addClassBtn"), () => sb.from("classes").insert({ name, sort_order: (classes || []).length + 1 })) || {};
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     toast("Class added ✅"); taCacheClear(); await refreshMyClasses(); renderManage();
   };
   guardForm("addClassBtn", ["newClass"], () => fv("newClass").length > 0);
@@ -1379,7 +1399,7 @@ async function renderManage() {
     const name = await taPrompt("Class का नया नाम लिखें:", c.name);
     if (!name || !name.trim() || name.trim() === c.name) return;
     const { data: upd, error } = await sb.from("classes").update({ name: name.trim() }).eq("id", c.id).select("id");
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     if (!upd || !upd.length) return toast("नाम नहीं बदला — अनुमति जाँचें");
     toast("Class renamed ✅"); taCacheClear(); await refreshMyClasses(); renderManage();
   });
@@ -1403,7 +1423,7 @@ async function renderManage() {
     if (!(await taConfirm(warn + `\n\nपक्का archive करें?`))) return;
     // v86 (H6): classes are archived, never deleted, so past results survive.
     const { data: gone, error } = await sb.from("classes").update({ archived_at: new Date().toISOString() }).eq("id", c.id).select("id");
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     if (!gone || !gone.length) return toast("Archive नहीं हुआ \u2014 दोबारा try करें");
     toast("Class archived \ud83d\uddc4\ufe0f"); taCacheClear(); await refreshMyClasses(); renderManage();
   });
@@ -1411,24 +1431,24 @@ async function renderManage() {
     const name = await taPrompt("Subject name (English):"); if (!name) return;
     const name_hi = await taPrompt("Subject name (Hindi) — you may leave it blank:") || null;
     const { error } = await withBusy(b, () => sb.from("subjects").insert({ class_id: +b.dataset.addsub, name: name.trim(), name_hi })) || {};
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     toast("Subject added ✅"); taCacheClear(); renderManage();
   });
   $app.querySelectorAll("[data-addchap]").forEach(b => b.onclick = async () => {
     const name = await taPrompt("Chapter name:"); if (!name) return;
     const { error } = await withBusy(b, () => sb.from("chapters").insert({ subject_id: +b.dataset.addchap, name: name.trim() })) || {};
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     toast("Chapter added ✅"); taCacheClear(); renderManage();
   });
   $app.querySelectorAll("[data-restoreclass]").forEach(b => b.onclick = async () => {
     const { data: upd, error } = await sb.from("classes").update({ archived_at: null }).eq("id", +b.dataset.restoreclass).select("id");
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     if (!upd || !upd.length) return toast("Restore नहीं हुआ — अनुमति जाँचें");
     toast("Class restore हो गई ↩"); taCacheClear(); await refreshMyClasses(); renderManage();
   });
   $app.querySelectorAll("[data-restoretest]").forEach(b => b.onclick = async () => {
     const { data: upd, error } = await sb.from("tests").update({ status: "draft" }).eq("id", +b.dataset.restoretest).select("id");
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     if (!upd || !upd.length) return toast("Restore नहीं हुआ — अनुमति जाँचें");
     toast("Test Draft में restore हो गया ↩ — Tests list से Publish करें"); renderManage();
   });
@@ -1521,7 +1541,7 @@ async function renderManage() {
         applyBrandLogo();
         toast("🏫 Logo updated — the new logo now shows across the app");
         renderManage();
-      } catch (e) { toast("Error: " + e.message); btn.disabled = false; btn.textContent = "Change Logo"; }
+      } catch (e) { toast("त्रुटि: " + friendlyErr(e)); btn.disabled = false; btn.textContent = "Change Logo"; }
     };
   }
   renderQBank(subjects || [], chapters || []);
@@ -2175,7 +2195,7 @@ async function renderStudy(force) {
   $app.querySelectorAll("[data-spub]").forEach(b => b.onclick = async () => {
     const [type, id, st] = b.dataset.spub.split(":");
     const { error } = await sb.from(type === "note" ? "notes" : "materials").update({ status: st === "published" ? "draft" : "published" }).eq("id", +id);
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     toast(st === "published" ? "Unpublished — अब सिर्फ़ staff को दिखेगा" : "Published ✅"); renderStudy(true);
   });
   $app.querySelectorAll("[data-sedit]").forEach(b => b.onclick = async () => {
@@ -2195,7 +2215,7 @@ async function renderStudy(force) {
       patch.external_url = safeLink(url.trim()) || null;
     }
     const { error } = await sb.from(type === "note" ? "notes" : "materials").update(patch).eq("id", +id);
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     toast("Saved ✅"); renderStudy(true);
   });
   $app.querySelectorAll("[data-body]").forEach(b => b.onclick = () => {
@@ -2869,7 +2889,7 @@ async function renderTests(force, filterOnly = false) {
         if (!qn) return toast("खाली test publish नहीं होगा — पहले questions जोड़ें", 4200);
       }
       const { data: upd, error } = await withBusy(b, () => sb.from("tests").update(publishTestPayload(publishing)).eq("id", +id).select("id,status")) || {};
-      if (error) return toast("Error: " + error.message);
+      if (error) return toast("त्रुटि: " + friendlyErr(error));
       if (!upd || !upd.length) return toast("बदलाव save नहीं हुआ — अनुमति जाँचें");
       if (publishing) {
         const t = allTests.find(x => x.id === +id);
@@ -2881,21 +2901,21 @@ async function renderTests(force, filterOnly = false) {
     $app.querySelectorAll("[data-tdel]").forEach(b => b.onclick = async () => {
       if (!(await taConfirm("Test archive करें? Test list से हट जाएगा, पुराने results सुरक्षित रहेंगे।"))) return;
       const { data: upd, error } = await sb.from("tests").update({ status: "archived" }).eq("id", +b.dataset.tdel).select("id");
-      if (error) return toast("Error: " + error.message);
+      if (error) return toast("त्रुटि: " + friendlyErr(error));
       if (!upd || !upd.length) return toast("Archive नहीं हुआ — अनुमति जाँचें");
       toast("Test archived \ud83d\uddc4"); renderTests(true);
     });
     $app.querySelectorAll("[data-trelease]").forEach(b => b.onclick = async () => {
       if (!(await taConfirm("Release results for this test? Students will see score and explanations."))) return;
       const { data: upd, error } = await sb.from("tests").update({ results_released: true }).eq("id", +b.dataset.trelease).select("id");
-      if (error) return toast("Error: " + error.message);
+      if (error) return toast("त्रुटि: " + friendlyErr(error));
       if (!upd || !upd.length) return toast("Release नहीं हुआ — अनुमति जाँचें");
       toast("Results released ✅"); renderTests(true);
     });
     $app.querySelectorAll("[data-tshuffle]").forEach(b => b.onclick = async () => {
       const [id, on] = b.dataset.tshuffle.split(":");
       const { data: upd, error } = await sb.from("tests").update({ shuffle_questions: on !== "1" }).eq("id", +id).select("id");
-      if (error) return toast("Error: " + error.message);
+      if (error) return toast("त्रुटि: " + friendlyErr(error));
       if (!upd || !upd.length) return toast("बदलाव save नहीं हुआ — अनुमति जाँचें");
       toast(on === "1" ? "🔀 Shuffle OFF — sawal wahi kram me milenge" : "🔀 Shuffle ON"); renderTests(true);
     });
@@ -3079,7 +3099,7 @@ async function renderTests(force, filterOnly = false) {
         if (liveN && !(await taConfirm(`${liveN} छात्र(ों) का attempt अभी चल रहा है। Practice Mode ON करने से उन्हें उत्तर चुनते ही सही उत्तर दिखने लगेगा।\n\nफिर भी ON करें?`))) return;
       }
       const { data: upd, error } = await sb.from("tests").update({ instant_feedback: on !== "1" }).eq("id", +id).select("id");
-      if (error) return toast("Error: " + error.message);
+      if (error) return toast("त्रुटि: " + friendlyErr(error));
       if (!upd || !upd.length) return toast("बदलाव save नहीं हुआ — अनुमति जाँचें");
       toast(on === "1" ? "⚡ Practice Mode बंद — उत्तर सबमिट के बाद दिखेंगे" : "⚡ Practice Mode चालू — उत्तर चुनते ही व्याख्या दिखेगी");
       renderTests(true);
@@ -4623,7 +4643,7 @@ async function renderMore() {
       btn.disabled = true; btn.textContent = "Uploading…";
       try {
         if (await uploadOwnPhoto(mpf)) { toast("📷 Photo updated"); renderMore(); return; }
-      } catch (e) { toast("Error: " + e.message); }
+      } catch (e) { toast("त्रुटि: " + friendlyErr(e)); }
       btn.disabled = false; btn.textContent = "📷 Change Photo";
     };
   }
@@ -4703,7 +4723,7 @@ async function renderProfile() {
       btn.disabled = true; btn.textContent = "Uploading…";
       try {
         if (await uploadOwnPhoto(ppf)) { toast("📷 Photo updated"); renderProfile(); return; }
-      } catch (e) { toast("Error: " + e.message); }
+      } catch (e) { toast("त्रुटि: " + friendlyErr(e)); }
       btn.disabled = false; btn.textContent = "📷 Change Photo";
     };
   }

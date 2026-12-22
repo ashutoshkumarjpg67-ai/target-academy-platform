@@ -12,6 +12,8 @@ import {
   correctLabel,
   firstErr,
   friendlyErr,
+  friendlyAuthErr,
+  canAccessTab,
   normBlankAnswer,
   checkFillBlank,
   sortOptions,
@@ -28,6 +30,7 @@ import {
   splitTTSChunks,
   parseSSEBuffer,
 } from "../js/core.js";
+import { icon, ICON_NAMES } from "../js/icons.js";
 import { aiHTML, aiMath } from "../js/ai-format.js";
 import { subscribeRealtime, unsubscribeRealtime } from "../js/enhancements.js";
 
@@ -311,6 +314,53 @@ test("lazy-loaded staff-fees, staff-users, and studio modules export valid facto
     assert.equal(typeof studio.reset, "function");
     studio.reset();
   }
+});
+
+test("friendlyAuthErr returns safe non-enumerating Hindi auth errors without raw stack traces", () => {
+  const badCreds = friendlyAuthErr({ message: "Invalid login credentials" }, "login");
+  assert.match(badCreds, /ईमेल या पासवर्ड गलत/);
+  const dupSignup = friendlyAuthErr({ message: "User already registered" }, "signup");
+  assert.match(dupSignup, /लॉगिन करें|पासवर्ड रीसेट/);
+  assert.ok(!dupSignup.includes("User already registered"));
+  const unconfirmed = friendlyAuthErr({ message: "Email not confirmed" }, "login");
+  assert.match(unconfirmed, /वेरीफाई/);
+  const netErr = friendlyAuthErr({ message: "Failed to fetch" }, "login");
+  assert.match(netErr, /इंटरनेट/);
+  const rawStack = friendlyAuthErr({ message: "PGRST500 relation auth.users stack trace" }, "login");
+  assert.ok(!rawStack.includes("PGRST500"));
+});
+
+test("canAccessTab enforces strict role boundaries for student, teacher, and admin", () => {
+  // Student cannot access admin or staff-only tabs
+  assert.equal(canAccessTab("home", "student"), true);
+  assert.equal(canAccessTab("tests", "student"), true);
+  assert.equal(canAccessTab("tutor", "student"), true);
+  assert.equal(canAccessTab("users", "student"), false);
+  assert.equal(canAccessTab("manage", "student"), false);
+  assert.equal(canAccessTab("grading", "student"), false);
+
+  // Teacher can access teaching/manage/grading tabs, NOT admin-only users tab
+  assert.equal(canAccessTab("manage", "teacher"), true);
+  assert.equal(canAccessTab("grading", "teacher"), true);
+  assert.equal(canAccessTab("attendance", "teacher"), true);
+  assert.equal(canAccessTab("users", "teacher"), false);
+
+  // Admin can access all tabs
+  assert.equal(canAccessTab("users", "admin"), true);
+  assert.equal(canAccessTab("manage", "admin"), true);
+  assert.equal(canAccessTab("fees", "admin"), true);
+});
+
+test("js/icons.js SVG icon set and emptyStateHTML CTA render accessible markup", () => {
+  assert.ok(ICON_NAMES.length >= 25);
+  for (const name of ["home", "study", "tests", "fees", "manage", "users", "tutor", "eye", "eyeOff", "alert", "refresh"]) {
+    const svg = icon(name);
+    assert.ok(svg.startsWith('<svg class="ta-ico"'));
+    assert.ok(svg.includes('aria-hidden="true"'));
+  }
+  const emptyWithCta = emptyStateHTML(icon("tests"), "कोई टेस्ट नहीं", "जल्द जुड़ेगा", '<button class="gold small">शुरू करें</button>');
+  assert.ok(emptyWithCta.includes("es-act"));
+  assert.ok(emptyWithCta.includes("शुरू करें"));
 });
 
 
