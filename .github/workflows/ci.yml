@@ -27,10 +27,10 @@ jobs:
       - name: Run automated unit tests
         run: npm test
 
-      - name: Verify app.min.js is in sync with app.js
+      - name: Verify minified bundles are in sync with sources
         run: |
           npm run build
-          git diff --exit-code app.min.js
+          git diff --exit-code app.min.js styles.min.css js/staff-fees.min.js js/staff-users.min.js js/studio.min.js
 
       - name: Verify Supabase Edge Functions TypeScript syntax
         run: |
@@ -45,8 +45,8 @@ jobs:
             const html = fs.readFileSync("index.html", "utf8");
             const sw = fs.readFileSync("sw.js", "utf8");
             const app = fs.readFileSync("app.js", "utf8");
-            for (const asset of ["styles.css", "app.min.js", "config.js", "js/enhancements.js"]) {
-              const re = new RegExp(asset.replace(".", "\\.") + "\\?v=\\d+");
+            for (const asset of ["styles.min.css", "app.min.js", "config.js", "js/enhancements.js"]) {
+              const re = new RegExp(asset.replace(/\./g, "\\.") + "\\?v=\\d+");
               const h = (html.match(re) || [])[0];
               const s = (sw.match(re) || [])[0];
               if (!h || h !== s) {
@@ -55,7 +55,7 @@ jobs:
               }
             }
             for (const mod of ["config.js", "js/core.js", "js/csv.js", "js/media.js", "js/branding.js", "js/enhancements.js", "js/ai-format.js"]) {
-              const re = new RegExp(mod.replace(".", "\\.") + "\\?v=\\d+");
+              const re = new RegExp(mod.replace(/\./g, "\\.") + "\\?v=\\d+");
               const a = (app.match(re) || [])[0];
               const s = (sw.match(re) || [])[0];
               if (!a || a !== s) {

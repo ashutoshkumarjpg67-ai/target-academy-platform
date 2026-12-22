@@ -1,14 +1,20 @@
 import { createClient } from "./vendor/supabase-2.89.0.js"; // v93: local pinned bundle (SW precache) — CDN round-trip gaya
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=16";
 import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, normalizePeriod, roundCurrency, formatPayNote, computeFeeStatus, createTTLStore, splitTTSChunks, parseSSEBuffer } from "./js/core.js?v=6";
-import { downloadCSV } from "./js/csv.js?v=3";
-import { fmtKB, compressImageFile, enhanceFilePicker } from "./js/media.js?v=2";
-import { applyBrandLogo } from "./js/branding.js?v=1";
+import { applyBrandLogo, resetBrandLogoProbe } from "./js/branding.js?v=2";
 import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, shareWhatsAppReport, cloudTTS, loadSnapshot, watchSnapshots, clearSnapshots, subscribeRealtime, unsubscribeRealtime } from "./js/enhancements.js?v=5";
-import { aiHTML } from "./js/ai-format.js?v=1";
+
+/* Lazy on-demand module loaders (v129): never downloaded/parsed during initial boot. */
+let _csvMod = null, _mediaMod = null, _aiFmtMod = null;
+const loadCSV = () => _csvMod || (_csvMod = import("./js/csv.js?v=3"));
+const loadMedia = () => _mediaMod || (_mediaMod = import("./js/media.js?v=2"));
+const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=1"));
+async function downloadCSV(...args) { return (await loadCSV()).downloadCSV(...args); }
+function enhanceFilePicker(el, opts) { if (el) loadMedia().then((m) => m.enhanceFilePicker(el, opts)).catch(() => {}); }
 
 /* Photo upload prep (kept here: uses toast). Compression itself lives in js/media.js. */
 async function prepareUploadFile(file) {
+  const { compressImageFile, fmtKB } = await loadMedia();
   const out = await compressImageFile(file);
   if (out !== file) toast(`📷 Photo compressed: ${fmtKB(file.size)} → ${fmtKB(out.size)}`);
   return out;
@@ -66,12 +72,21 @@ function linkLabels(root) {
     lab.htmlFor = el.id;
   });
 }
+let _labelMo = null, _labelRaf = 0, _labelStop = 0;
 function linkLabelsSoon() {
   linkLabels($app);
   try {
-    const mo = new MutationObserver(() => linkLabels($app));
-    mo.observe($app, { childList: true, subtree: true });
-    setTimeout(() => mo.disconnect(), 4000);
+    if (_labelMo) { _labelMo.disconnect(); _labelMo = null; }
+    clearTimeout(_labelStop);
+    _labelMo = new MutationObserver(() => {
+      if (_labelRaf) return;
+      _labelRaf = requestAnimationFrame(() => {
+        _labelRaf = 0;
+        linkLabels($app);
+      });
+    });
+    _labelMo.observe($app, { childList: true, subtree: true });
+    _labelStop = setTimeout(() => { if (_labelMo) { _labelMo.disconnect(); _labelMo = null; } }, 2500);
   } catch (_) {}
 }
 let tab = "home";
@@ -242,6 +257,11 @@ const aiQuotaHit = (err) => !!err && err.context && err.context.status === 429;
    land). The picked file is auto-compressed in the browser, uploaded
    to the avatars bucket under the user's own folder (same pattern as
    the staff user-edit flow) and saved to profiles.photo_path. */
+function getSignedAvatar(photoPath) {
+  if (!photoPath) return Promise.resolve({ data: null });
+  return taCached("avatar_self:" + photoPath, 25 * 60_000, () => sb.storage.from("avatars").createSignedUrl(photoPath, 3600));
+}
+
 async function uploadOwnPhoto(fileInput) {
   const f = fileInput && fileInput.files && fileInput.files[0];
   if (!f) { toast("Take or choose a photo first"); return false; }
@@ -253,6 +273,7 @@ async function uploadOwnPhoto(fileInput) {
   const { error } = await sb.from("profiles").update({ photo_path: path }).eq("id", me.id);
   if (error) throw error;
   profile.photo_path = path;
+  taCacheClear("avatar_self:");
   return true;
 }
 
@@ -518,7 +539,7 @@ function openCommandPalette() {
     { ic: "📝", label: "Tests • ऑनलाइन टेस्ट", kw: "tests exam quiz practice टेस्ट परीक्षा", go: () => { tab = "tests"; renderShell(); } },
     { ic: "💰", label: "Fees • फ़ीस प्रबंधन", kw: "fees payment due receipt फ़ीस बकाया", go: () => { tab = "fees"; renderShell(); } },
     ...(staff ? [
-      { ic: "➕", label: "New Fee • नई फ़ीस बनाएँ", kw: "create fee new billing नई फ़ीस", go: () => { feeAdminTab = "create"; tab = "fees"; renderShell(); } },
+      { ic: "➕", label: "New Fee • नई फ़ीस बनाएँ", kw: "create fee new billing नई फ़ीस", go: () => { _pendingFeeTab = "create"; tab = "fees"; renderShell(); } },
       { ic: "🛠️", label: "Manage • कक्षा व प्रश्न बैंक", kw: "manage classes question bank notice", go: () => { tab = "manage"; renderShell(); } },
       { ic: "✏️", label: "Grading • उत्तर जाँच", kw: "grading check subjective marks जाँच", go: () => { tab = "grading"; renderShell(); } },
     ] : []),
@@ -594,6 +615,7 @@ window.addEventListener("keydown", (e) => {
 });
 async function taLogoutCleanup() {
   try { unsubscribeRealtime(sb); clearSnapshots(); } catch (_) {}
+  try { _pendingFeeTab = null; if (_staffFeesMod) _staffFeesMod.reset(); if (_studioMod) _studioMod.reset(); } catch (_) {}
   try { taCache.clear(); pickerCache.clear(); testsDataCache = null; notifDataCache = null; liveDataCache = null; hwDataCache = null; doubtsDataCache = null; studyDataCache = null; } catch (_) {}
   try { if (tutorAbortCtrl) { tutorAbortCtrl.abort(); tutorAbortCtrl = null; } tutorBusy = false; pendingAiDoubtIds.clear(); tutorChat = []; tutorWeak = []; tutorWeakLoaded = false; tutorPhoto = null; hwSubmitId = null; hwOpenId = null; hwFilterStatus = "all"; feesTab = "monthly"; attMonth = null; attMarks = {}; attSaved = {}; annFilter = "सभी"; doubtTab = "open"; doubtDraft = ""; hwDrafts = {}; tutorDraft = ""; Object.keys(gradingTyped).forEach(k => delete gradingTyped[k]); } catch (_) {}
   try { Object.keys(localStorage).filter(k => k.startsWith("ta_ans_") || k.startsWith("ta_lastq_") || k.startsWith("ta_snap_")).forEach(k => localStorage.removeItem(k)); } catch (_) {}
@@ -829,22 +851,25 @@ async function renderHome() {
     const todayWd = new Date().getDay();
     const homeRes = await Promise.all([
       fetchSubjects(),
-      sb.from("test_attempts").select("id,test_id,score,max_score,percent,passed,submitted_at,status").eq("student_id", me.id).neq("status", "in_progress").order("submitted_at", { ascending: false }),
+      // v129: Single live test_attempts query (previously 2 separate queries to the same table; never cached)
+      sb.from("test_attempts").select("id,test_id,score,max_score,percent,passed,submitted_at,started_at,status").eq("student_id", me.id).order("started_at", { ascending: false }),
       sb.from("announcements").select("class_id,title,body,created_at,category").or(enrolledIds.length ? `class_id.is.null,class_id.in.(${enrolledIds.join(",")})` : "class_id.is.null").order("created_at", { ascending: false }).limit(4),
       inMyClasses(sb.from("live_classes").select("title,class_id,starts_at,meet_link").gte("starts_at", new Date(Date.now() - 2 * 3600 * 1000).toISOString()).order("starts_at", { ascending: true }).limit(10)),
       inMyClasses(sb.from("timetable_entries").select("class_id,subject_id,weekday,starts_at,ends_at").eq("weekday", todayWd)),
       sb.from("attendance").select("status").eq("student_id", me.id).order("on_date", { ascending: false }).limit(400),
-      inMyClasses(sb.from("tests").select("id,class_id,subject_id,title,starts_at,ends_at,status,total_marks,duration_minutes,max_attempts,instant_feedback,shuffle_questions,passing_percent,negative_marking").eq("status", "published")),
-      sb.from("test_attempts").select("id,test_id,status,started_at").eq("student_id", me.id).eq("status", "in_progress").order("started_at", { ascending: false }),
+      // v129: Only the 5 columns Home actually renders (cuts tests JSON payload ~62%)
+      inMyClasses(sb.from("tests").select("id,class_id,subject_id,title,starts_at").eq("status", "published")),
       inMyClasses(sb.from("assignments").select("id,class_id").eq("status", "published")),
       sb.from("submissions").select("assignment_id,student_id").eq("student_id", me.id),
       sb.from("fee_records").select("amount,paid_amount").eq("student_id", me.id).is("deleted_at", null),
-      // v81: avatar signed URL bhi isi batch me — pehle ye alag round-trip tha
-      profile.photo_path ? sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600) : Promise.resolve({ data: null }),
+      getSignedAvatar(profile.photo_path),
     ]);
     if (mySeq !== navSeq) return;
-    if (firstErr(...homeRes.slice(0, 11))) { showLoadError("🏠 Home", renderHome); return; }
-    const [{ data: subjects }, { data: attempts }, { data: anns }, { data: lives }, { data: tt }, { data: att }, { data: pubTests }, { data: liveAtts }, { data: assigns }, { data: subs }, { data: feeRecs }, { data: sg }] = homeRes;
+    if (firstErr(...homeRes.slice(0, 10))) { showLoadError("🏠 Home", renderHome); return; }
+    const [{ data: subjects }, { data: allAtts }, { data: anns }, { data: lives }, { data: tt }, { data: att }, { data: pubTests }, { data: assigns }, { data: subs }, { data: feeRecs }, { data: sg }] = homeRes;
+    const liveAtts = (allAtts || []).filter(a => a.status === "in_progress");
+    const attempts = (allAtts || []).filter(a => a.status !== "in_progress")
+      .sort((a, b) => String(b.submitted_at || "").localeCompare(String(a.submitted_at || "")));
     // v81: sg upar wale Promise.all se aaya hai — koi alag wait nahi
     const greetPhoto = sg?.signedUrl || null;
     const myLives = (lives || []).filter(l => enrolledIds.includes(l.class_id)).slice(0, 3);
@@ -957,7 +982,14 @@ async function renderHome() {
         ${!hwPending && !(anns || []).length ? `<p class="muted mt-4">कोई नया अपडेट नहीं है।</p>` : ""}
       </div>`;
     wireQA();
-    $app.querySelectorAll("[data-resume-test]").forEach(b => b.onclick = () => { const lt = testById[+b.dataset.resumeTest]; if (!lt) return; const mine = [...(liveAtts || []).filter(a => a.test_id === lt.id), ...(attempts || []).filter(a => a.test_id === lt.id)]; confirmStartTest(lt, mine); });
+    $app.querySelectorAll("[data-resume-test]").forEach(b => b.onclick = async () => {
+      const tid = +b.dataset.resumeTest;
+      const lt0 = testById[tid]; if (!lt0) return;
+      const { data: fullT } = await sb.from("tests").select("id,class_id,subject_id,title,starts_at,ends_at,status,total_marks,duration_minutes,max_attempts,instant_feedback,shuffle_questions,passing_percent,negative_marking").eq("id", tid).maybeSingle();
+      const lt = fullT || lt0;
+      const mine = [...(liveAtts || []).filter(a => a.test_id === lt.id), ...(attempts || []).filter(a => a.test_id === lt.id)];
+      confirmStartTest(lt, mine);
+    });
     startExamCountdown();
     $app.querySelectorAll("[data-open-subj]").forEach(el => el.onclick = () => {
       studySubjId = Number(el.dataset.openSubj) || null;
@@ -1014,18 +1046,17 @@ async function renderHome() {
     fetchSubjects(),
     Promise.resolve({ data: null }), // v90 (M8): total due bhi ta_fee_summary se
     sb.from("fee_records").select("student_id,paid_amount,amount,fee_type,period,created_at").order("created_at", { ascending: false }).limit(3).is("deleted_at", null),
-    // v81: avatar signed URL bhi isi batch me — pehle ye alag round-trip tha
-    profile.photo_path ? sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600) : Promise.resolve({ data: null }),
+    getSignedAvatar(profile.photo_path),
   ]);
   if (mySeq !== navSeq) return;
   if (firstErr(...staffRes.slice(0, 14))) { showLoadError("🏠 Dashboard", renderHome); return; }
   const [{ count: sc }, { count: qc }, { count: tc }, { data: recentUsers }, { data: recentAttempts }, { data: anns }, { count: dc }, { data: sLives }, { data: feeSumRows }, { data: attToday }, { data: ttAll }, { data: subjAll }, , { data: recentFees }, { data: sg }] = staffRes;
-  // Phase 2: names only for the students actually shown above (previously
-  // every profile row was downloaded for this lookup).
-  const profIds = [...new Set([...(recentAttempts || []).map(a => a.student_id), ...(recentFees || []).map(r => r.student_id)].filter(Boolean))];
+  const knownProfMap = new Map((recentUsers || []).map(u => [u.id, u.full_name]));
+  const profIds = [...new Set([...(recentAttempts || []).map(a => a.student_id), ...(recentFees || []).map(r => r.student_id)].filter(id => id && !knownProfMap.has(id)))];
   const { data: profs } = profIds.length ? await sb.from("profiles").select("id,full_name").in("id", profIds) : { data: [] };
   if (mySeq !== navSeq) return;
-  const nameOf = (id) => (profs || []).find(p => p.id === id)?.full_name || "Student";
+  (profs || []).forEach(p => knownProfMap.set(p.id, p.full_name));
+  const nameOf = (id) => knownProfMap.get(id) || "Student";
   // v81: sg upar wale Promise.all se aaya hai — koi alag wait nahi
   const greetPhoto = sg?.signedUrl || null;
   const feeSm = (feeSumRows && feeSumRows[0]) || {};
@@ -1349,6 +1380,7 @@ async function renderManage() {
         const { error } = await sb.storage.from("images").upload("branding/logo.png", file, { upsert: true, contentType: file.type || "image/png" });
         if (error) throw error;
         try { localStorage.setItem("logo_v", String(Date.now())); } catch (_) {}
+        resetBrandLogoProbe();
         applyBrandLogo();
         toast("🏫 Logo updated — the new logo now shows across the app");
         renderManage();
@@ -1358,983 +1390,40 @@ async function renderManage() {
   renderQBank(subjects || [], chapters || []);
 }
 
-/* ---------------- Fees (staff — v116 modern flexible Fee Hub) ---------------- */
-let feeAdminTab = "records"; // records | create | plans | deleted
-let feeFilterStatus = "all"; // all | pending | partial | paid
-let feeFilterClass = "";
-let feeSearch = "";
-let feeCreateMode = "class"; // class | student | multi
-let feePage = 0;
-const FEE_PAGE_SIZE = 25;
-
-async function fetchFeeSummarySafe(monthPeriod, classId) {
-  if (classId) {
-    const r = await sb.rpc("ta_fee_summary", { p_month: monthPeriod, p_class: +classId });
-    if (!r.error) return { ...r, classScoped: true };
+/* ---------------- Fees (staff — lazy-loaded js/staff-fees.min.js) ---------------- */
+let _staffFeesMod = null;
+let _staffFeesPromise = null;
+let _pendingFeeTab = null;
+async function getStaffFeesMod() {
+  if (_staffFeesMod) return _staffFeesMod;
+  if (!_staffFeesPromise) {
+    _staffFeesPromise = import("./js/staff-fees.min.js?v=1").then((m) => {
+      _staffFeesMod = m.createStaffFees({
+        sb, $app,
+        getMe: () => me,
+        getProfile: () => profile,
+        getMyClasses: () => myClasses,
+        getNavSeq: () => navSeq,
+        toast, toastWithNotify, taConfirm, taPrompt, withBusy,
+        guardForm, fv, clearFields, notifyUsers, downloadCSV,
+      });
+      return _staffFeesMod;
+    }).catch((err) => { _staffFeesPromise = null; throw err; });
   }
-  const r2 = await sb.rpc("ta_fee_summary", { p_month: monthPeriod });
-  return { ...r2, classScoped: false };
+  return _staffFeesPromise;
 }
-
 async function renderFeesPage() {
-  $app.innerHTML = `<div id="fees">${skeletonHTML("dashboard")}</div>`;
-  renderFees();
-}
-
-let feeRenderSeq = 0;
-async function renderFees(retryingPage = false) {
-  const host = document.getElementById("fees");
-  if (!host) return;
   const mySeq = navSeq;
-  const myFeeSeq = ++feeRenderSeq;
-  const isAdmin = profile && profile.role === "admin";
-  if (feeAdminTab === "deleted" && !isAdmin) feeAdminTab = "records";
-
-  const todayIST = istToday();
-  const defaultPeriod = istMonthPeriod();
-  const nextPeriod = istMonthPeriod(Date.now(), 1);
-  const istYear = Number(todayIST.slice(0, 4)) || new Date().getFullYear();
-  const sessionLabel = `Session ${istYear}-${String(istYear + 1).slice(-2)}`;
-
-  // v122: Fees data is NEVER cached — always live from Supabase so new students,
-  // class changes, rates, payments, and totals reflect instantaneously.
-  const [plansRes, enrRes, pageRes, sumRes, cntRes, delRes] = await Promise.all([
-    sb.from("fee_plans").select("class_id,fee_type,amount"),
-    feeAdminTab === "create"
-      ? sb.from("enrollments").select("user_id,class_id")
-      : Promise.resolve({ data: [] }),
-    sb.rpc("ta_fee_page", {
-      p_class: feeFilterClass ? +feeFilterClass : null,
-      p_status: feeFilterStatus,
-      p_search: feeSearch.trim(),
-      p_offset: feePage * FEE_PAGE_SIZE,
-      p_size: FEE_PAGE_SIZE,
-      p_with_ledger: true,
-    }),
-    fetchFeeSummarySafe(defaultPeriod, feeFilterClass || null),
-    sb.rpc("ta_fee_filtered_count", {
-      p_class: feeFilterClass ? +feeFilterClass : null,
-      p_status: feeFilterStatus,
-      p_search: feeSearch.trim(),
-    }),
-    feeAdminTab === "deleted" && isAdmin
-      ? sb.from("fee_records")
-          .select("id,student_id,class_id,fee_type,period,amount,paid_amount,deleted_at,delete_reason")
-          .not("deleted_at", "is", null)
-          .order("deleted_at", { ascending: false })
-          .limit(50)
-      : Promise.resolve({ data: [] }),
-  ]);
-  if (mySeq !== navSeq || myFeeSeq !== feeRenderSeq) return;
-
-  const plans = plansRes.data || [];
-  const enrAll = enrRes.data || [];
-  const recs = pageRes.data || [];
-  const deletedRecs = delRes.data || [];
-  const firstFeeErr = pageRes.error || sumRes.error || plansRes.error || enrRes.error || delRes.error;
-  const feeErr = firstFeeErr ? friendlyErr(firstFeeErr) : "";
-  const sm = (sumRes.data && sumRes.data[0]) || {
-    paid: 0, due: 0, month_paid: 0, record_count: 0, unpaid_count: 0, partial_count: 0, paid_count: 0,
-  };
-
-  const totalPaid = +sm.paid || 0;
-  const totalDue = +sm.due || 0;
-  const grandTotal = totalPaid + totalDue;
-  const colPct = grandTotal ? Math.round((totalPaid / grandTotal) * 100) : 0;
-  const thisMonthPaid = +(sm.month_collected != null ? sm.month_collected : sm.month_paid) || 0;
-  const cntAll = +sm.record_count || 0;
-  const cntPend = +sm.unpaid_count || 0;
-  const cntPart = +sm.partial_count || 0;
-  const cntPaid = +sm.paid_count || 0;
-  const cntFiltered = cntRes && !cntRes.error && cntRes.data != null ? +cntRes.data : cntAll;
-  const totalPages = Math.max(1, Math.ceil(cntFiltered / FEE_PAGE_SIZE));
-
-  // v122: Auto-recover if deleting/paying the last item on Page N makes current page empty.
-  if (feePage > totalPages - 1) {
-    feePage = Math.max(0, totalPages - 1);
-    if (!retryingPage && cntFiltered > 0 && recs.length === 0) {
-      return renderFees(true);
-    }
+  $app.innerHTML = `<div id="fees">${skeletonHTML("dashboard")}</div>`;
+  try {
+    const mod = await getStaffFeesMod();
+    if (mySeq !== navSeq) return;
+    if (_pendingFeeTab) { mod.setTab(_pendingFeeTab); _pendingFeeTab = null; }
+    await mod.renderFeesPage();
+  } catch (err) {
+    if (mySeq === navSeq) showLoadError("💰 Fees", renderFeesPage, err);
   }
-  if (feePage < 0) feePage = 0;
-
-  // Fresh student profiles only when needed for Create or Deleted tabs.
-  const needProfIds = feeAdminTab === "create"
-    ? [...new Set(enrAll.map(e => e.user_id).filter(Boolean))]
-    : feeAdminTab === "deleted"
-      ? [...new Set(deletedRecs.map(r => r.student_id).filter(Boolean))]
-      : [];
-  const { data: studs } = needProfIds.length
-    ? await sb.from("profiles").select("id,full_name,phone").in("id", needProfIds)
-    : { data: [] };
-  if (mySeq !== navSeq || myFeeSeq !== feeRenderSeq) return;
-
-  const recById = new Map(recs.map(r => [r.id, r]));
-  const studById = new Map((studs || []).map(s => [s.id, s]));
-  const clsNameOf = (cid) => (myClasses.find(c => c.id === cid) || {}).name || "";
-  const TYPE_HI = {
-    monthly: "मासिक फ़ीस",
-    yearly: "वार्षिक फ़ीस",
-    admission: "प्रवेश फ़ीस",
-    exam: "परीक्षा फ़ीस",
-    other: "अन्य फ़ीस",
-  };
-  const planOf = (cid, type) => (plans || []).find(p => p.class_id === cid && p.fee_type === type)?.amount ?? "";
-  const nameOf = (id) => {
-    const fromRec = recs.find(r => r.student_id === id);
-    if (fromRec && fromRec.student_name) return fromRec.student_name;
-    return (studById.get(id) || {}).full_name || "Student";
-  };
-  const phoneOf = (id) => {
-    const fromRec = recs.find(r => r.student_id === id);
-    if (fromRec && fromRec.student_phone) return fromRec.student_phone;
-    return (studById.get(id) || {}).phone || "";
-  };
-  const ledgerOf = (rid) => {
-    const r = recById.get(rid);
-    return Array.isArray(r && r.ledger) ? r.ledger : [];
-  };
-  const fmtINR = (n) => Number(n || 0).toLocaleString("en-IN");
-  const ledgerDate = (d) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-  const isOverdue = (r) => {
-    const due = Math.max(0, (+r.amount || 0) - (+r.paid_amount || 0));
-    return due > 0 && r.due_date && String(r.due_date) < todayIST;
-  };
-  const waLink = (phone, text) => {
-    const ph = (phone || "").replace(/\D/g, "");
-    const num = ph.length === 10 ? "91" + ph : ph;
-    return (num ? `https://wa.me/${num}` : "https://wa.me/") + `?text=${encodeURIComponent(text)}`;
-  };
-  const waMessage = (r) => {
-    const due = Math.max(0, +r.amount - +r.paid_amount);
-    const cls = clsNameOf(r.class_id);
-    const tName = TYPE_HI[r.fee_type] || r.fee_type;
-    if (+r.paid_amount > 0) {
-      const pays = ledgerOf(r.id);
-      const rcpt = pays.length && pays[pays.length - 1].id ? `#${pays[pays.length - 1].id}` : `#FR-${r.id}`;
-      return `🙏 नमस्ते! Target Academy Coaching Centre — फ़ीस रसीद ✅\n\nरसीद नं.: ${rcpt}\nछात्र: ${nameOf(r.student_id)}${cls ? ` (${cls})` : ""}\nफ़ीस: ${tName} — ${periodLabel(r.period)}\nजमा: ₹${fmtINR(r.paid_amount)} / ₹${fmtINR(r.amount)}\n${due === 0 ? "स्थिति: पूरी फ़ीस जमा हो गई है ✅" : `बाकी: ₹${fmtINR(due)}`}\n\nधन्यवाद! 🙏`;
-    }
-    return `🙏 नमस्ते! Target Academy Coaching Centre — फ़ीस अनुस्मारक 🧾\n\nछात्र: ${nameOf(r.student_id)}${cls ? ` (${cls})` : ""}\nफ़ीस: ${tName} — ${periodLabel(r.period)}\nकुल: ₹${fmtINR(r.amount)}${+r.paid_amount > 0 ? ` | जमा: ₹${fmtINR(r.paid_amount)}` : ""}\nबकाया: ₹${fmtINR(due)}${r.due_date ? `\nदेय तिथि: ${r.due_date}` : ""}\n\nकृपया समय पर फ़ीस जमा करें। धन्यवाद! 🙏`;
-  };
-
-  const printFeeReceipt = (r) => {
-    const pays = ledgerOf(r.id);
-    const amt = +r.amount || 0;
-    const paid = +r.paid_amount || 0;
-    const due = Math.max(0, amt - paid);
-    const cls = clsNameOf(r.class_id);
-    const ph = phoneOf(r.student_id);
-    let area = document.getElementById("printArea");
-    if (!area) { area = document.createElement("div"); area.id = "printArea"; document.body.appendChild(area); }
-    area.innerHTML = `<div class="pq"><div class="fee-receipt-box">
-      <div class="pq-head">
-        <div class="pq-name">TARGET ACADEMY COACHING CENTRE</div>
-        <div class="pq-sub">Manikpur, Gopalganj (Bihar)</div>
-        <div class="pq-title">🧾 फ़ीस रसीद • FEE RECEIPT (#FR-${r.id})</div>
-      </div>
-      <div class="fee-receipt-grid">
-        <div><b>छात्र:</b> ${esc(nameOf(r.student_id))}</div>
-        <div><b>दिनांक:</b> ${new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</div>
-        <div><b>कक्षा:</b> ${esc(cls || "—")}</div>
-        <div><b>फ़ोन:</b> ${esc(ph || "—")}</div>
-        <div><b>फ़ीस प्रकार:</b> ${esc(TYPE_HI[r.fee_type] || r.fee_type)}</div>
-        <div><b>अवधि:</b> ${esc(periodLabel(r.period))}</div>
-      </div>
-      <table>
-        <tr><th>कुल फ़ीस</th><th>कुल जमा</th><th>शेष बकाया</th><th>स्थिति</th></tr>
-        <tr><td><b>₹${fmtINR(amt)}</b></td><td><b>₹${fmtINR(paid)}</b></td><td><b>₹${fmtINR(due)}</b></td><td>${due === 0 ? "PAID ✅" : paid > 0 ? "PARTIAL" : "PENDING"}</td></tr>
-      </table>
-      ${pays.length ? `<h4 style="margin:14px 0 6px">भुगतान विवरण (Payment Ledger)</h4>
-      <table><tr><th>रसीद #</th><th>तारीख़</th><th>राशि</th><th>माध्यम / नोट</th><th>प्राप्तकर्ता</th></tr>
-      ${pays.map(p => `<tr><td>#${p.id}</td><td>${ledgerDate(p.created_at)}</td><td><b>₹${fmtINR(p.amount)}</b></td><td>${esc(p.note || "Cash")}</td><td>${esc(p.collector || "Staff")}</td></tr>`).join("")}
-      </table>` : `<p class="pq-sub mt-10">अभी कोई भुगतान दर्ज नहीं है।</p>`}
-      <p class="pq-sub mt-12">यह Target Academy द्वारा जनरेट की गई आधिकारिक फ़ीस रसीद है।</p>
-    </div></div>`;
-    document.body.classList.add("printmode");
-    window.print();
-    setTimeout(() => document.body.classList.remove("printmode"), 600);
-  };
-
-  const ledgerHtml = (r) => {
-    const pays = ledgerOf(r.id);
-    const sum = pays.reduce((s2, p) => s2 + (+p.amount || 0), 0);
-    return `<div id="ledger-${r.id}" class="fee-ledger hidden">
-      <div class="fee-ledger-h">🧾 भुगतान रजिस्टर (${pays.length} एंट्री • कुल ₹${fmtINR(sum)})</div>
-      ${pays.length ? pays.map(p => `<div class="fee-lrow">
-        <div>
-          <b>₹${fmtINR(p.amount)}</b>
-          <span class="fee-mode-tag">${esc(p.note || "Cash")}</span>
-          <span>${ledgerDate(p.created_at)} • ${esc(p.collector || "Staff")}</span>
-        </div>
-        ${p.id ? `<button type="button" class="danger small" data-frev="${p.id}" data-frevamt="${+p.amount}" data-frevrec="${r.id}" title="गलत भुगतान वापस करें">↩ Reverse</button>` : ""}
-      </div>`).join("") : `<div class="muted txt-sm">अभी कोई भुगतान दर्ज नहीं है।</div>`}
-    </div>`;
-  };
-
-  const collectDrawerHtml = (r, due) => {
-    const half = Math.max(1, Math.round(due / 2));
-    return `<div id="paybox-${r.id}" class="fee-drawer hidden" data-paymode="Cash">
-      <div class="fee-drawer-h">
-        <span>💰 भुगतान दर्ज करें — ${esc(nameOf(r.student_id))}</span>
-        <button type="button" class="light small" data-fdrawer-close="paybox-${r.id}">✕</button>
-      </div>
-      <div class="fee-mode-pills">
-        ${[["Cash", "💵 Cash"], ["UPI", "📱 UPI"], ["Bank", "🏦 Bank"], ["Cheque", "🧾 Cheque"]].map(([val, lbl], i) =>
-          `<button type="button" class="fee-mode-pill ${i === 0 ? "on" : ""}" data-pmode="${r.id}:${val}">${lbl}</button>`
-        ).join("")}
-      </div>
-      <div class="row">
-        <div style="flex:1 1 130px">
-          <input type="number" id="payin-${r.id}" min="1" max="${due}" step="0.01" value="${due}" placeholder="राशि (₹)">
-          ${due >= 100 ? `<div class="fee-quick-amts">
-            <button type="button" class="light" data-pqamt="${r.id}:${half}">आधा (₹${fmtINR(half)})</button>
-            <button type="button" class="light" data-pqamt="${r.id}:${due}">पूरा (₹${fmtINR(due)})</button>
-          </div>` : ""}
-        </div>
-        <div style="flex:1.4 1 160px">
-          <input type="text" id="paynote-${r.id}" maxlength="120" placeholder="नोट / UPI Ref (वैकल्पिक)">
-        </div>
-      </div>
-      <div class="row mt-sm">
-        <button type="button" class="gold small flex-1" data-fpay-save="${r.id}">✅ जमा दर्ज करें</button>
-        <button type="button" class="light small" data-fdrawer-close="paybox-${r.id}">रद्द करें</button>
-      </div>
-    </div>`;
-  };
-
-  const editDrawerHtml = (r) => `<div id="editbox-${r.id}" class="fee-drawer hidden">
-    <div class="fee-drawer-h">
-      <span>✏️ फ़ीस संपादित करें — ${esc(nameOf(r.student_id))}</span>
-      <button type="button" class="light small" data-fdrawer-close="editbox-${r.id}">✕</button>
-    </div>
-    <div class="fee-edit-grid">
-      <div>
-        <label>कुल राशि (₹) — न्यूनतम ₹${fmtINR(r.paid_amount)}</label>
-        <input type="number" id="fe_amt_${r.id}" min="${Math.max(1, +r.paid_amount || 0)}" step="0.01" value="${+r.amount || 0}">
-      </div>
-      <div>
-        <label>फ़ीस प्रकार</label>
-        <select id="fe_type_${r.id}">
-          ${Object.entries(TYPE_HI).map(([k, v]) => `<option value="${k}" ${r.fee_type === k ? "selected" : ""}>${esc(v)}</option>`).join("")}
-        </select>
-      </div>
-      <div>
-        <label>अवधि (Period)</label>
-        <input type="text" id="fe_per_${r.id}" value="${esc(r.period || "")}" placeholder="जैसे Dec 2026">
-      </div>
-      <div>
-        <label>देय तिथि (Due Date)</label>
-        <input type="date" id="fe_due_${r.id}" value="${esc(r.due_date || "")}">
-      </div>
-    </div>
-    <div class="error mt-xs" id="fe_err_${r.id}"></div>
-    <div class="row mt-sm">
-      <button type="button" class="gold small flex-1" data-fedit-save="${r.id}">💾 बदलाव सेव करें</button>
-      <button type="button" class="light small" data-fdrawer-close="editbox-${r.id}">रद्द करें</button>
-    </div>
-  </div>`;
-
-  const recordCard = (r) => {
-    const amt = +r.amount || 0;
-    const paid = +r.paid_amount || 0;
-    const due = Math.max(0, amt - paid);
-    const pct = amt ? Math.min(100, Math.round((paid / amt) * 100)) : 0;
-    const isPaid = r.status === "paid" || due === 0;
-    const overdue = isOverdue(r);
-    const pillCls = isPaid ? "green" : r.status === "partial" ? "gold" : "red";
-    const pillTxt = isPaid ? "Paid ✓" : r.status === "partial" ? "Partial" : "Pending";
-    const sName = nameOf(r.student_id);
-    const sPhone = phoneOf(r.student_id);
-    const initial = (sName.trim()[0] || "S").toUpperCase();
-    const paysCount = ledgerOf(r.id).length;
-
-    return `<div class="fee-card">
-      <div class="fee-top">
-        <div class="fee-id-row">
-          <div class="fee-av ${isPaid ? "paid" : overdue ? "overdue" : ""}">${esc(initial)}</div>
-          <div class="flex-1-min">
-            <div class="fee-sname">${esc(sName)}</div>
-            <div class="fee-meta">
-              ${clsNameOf(r.class_id) ? `<span>${esc(clsNameOf(r.class_id))}</span>•` : ""}
-              <span>${esc(TYPE_HI[r.fee_type] || r.fee_type)}</span>•
-              <span>${esc(periodLabel(r.period))}</span>
-              ${r.due_date ? `• <span>देय: ${esc(r.due_date)}</span>` : ""}
-              ${sPhone ? `• <span>📞 ${esc(sPhone)}</span>` : ""}
-              ${overdue ? `<span class="fee-overdue">⚠️ Overdue</span>` : ""}
-            </div>
-          </div>
-        </div>
-        <span class="pill ${pillCls}">${pillTxt}</span>
-      </div>
-
-      <div class="fee-money-grid">
-        <div class="fee-mcell"><span class="fee-mlbl">कुल फ़ीस</span><span class="fee-mval">₹${fmtINR(amt)}</span></div>
-        <div class="fee-mcell"><span class="fee-mlbl">जमा</span><span class="fee-mval txt-ok">₹${fmtINR(paid)}</span></div>
-        <div class="fee-mcell"><span class="fee-mlbl">बाकी</span><span class="fee-mval" style="color:${due > 0 ? "var(--bad)" : "var(--ok)"}">${due > 0 ? `₹${fmtINR(due)}` : "₹0 ✓"}</span></div>
-      </div>
-      <div class="prog fee-bar"><div style="width:${pct}%; background:${isPaid ? "var(--ok)" : "linear-gradient(90deg,var(--accent),var(--gold))"}"></div></div>
-
-      <div class="fee-acts">
-        ${!isPaid ? `<button type="button" class="small fee-act-main" data-fcollect="${r.id}">💰 Collect ₹${fmtINR(due)}</button>` : ""}
-        <button type="button" class="light small" data-fprint="${r.id}">🖨 रसीद</button>
-        <a class="fee-wa-link" href="${waLink(sPhone, waMessage(r))}" target="_blank" rel="noopener">📲 ${+r.paid_amount > 0 ? "Receipt" : "Remind"}</a>
-        <button type="button" class="light small" data-ledger="${r.id}">🧾 Ledger${paysCount ? ` (${paysCount})` : ""}</button>
-        <button type="button" class="light small" data-fedit="${r.id}">✏️ Edit</button>
-        ${isAdmin ? `<button type="button" class="light small txt-bad" data-fdel="${r.id}" title="Delete Fee Record">🗑</button>` : ""}
-      </div>
-      ${!isPaid ? collectDrawerHtml(r, due) : ""}
-      ${editDrawerHtml(r)}
-      ${ledgerHtml(r)}
-    </div>`;
-  };
-
-  const hasActiveFilter = !!(feeSearch.trim() || feeFilterClass || feeFilterStatus !== "all");
-  const filterScopeLabel = feeFilterClass && sumRes.classScoped ? ` (${clsNameOf(+feeFilterClass)})` : "";
-
-  host.innerHTML = `
-    <div class="card fee-summary">
-      <div class="fee-sum-head">
-        <div>
-          <h3 class="m-0">💰 Fee Management${esc(filterScopeLabel)}</h3>
-          <p class="muted mt-4 mb-0 txt-sm">कुल ${cntAll} रिकॉर्ड • हर भुगतान व बदलाव पर छात्र को ऑटो नोटिफ़िकेशन</p>
-        </div>
-        <div class="fee-head-acts">
-          <button type="button" class="gold small" id="feeQuickCreate">➕ नई फ़ीस</button>
-          <button type="button" class="light small" id="feesCsvBtn">⬇ CSV</button>
-        </div>
-      </div>
-
-      <div class="fee-kpi-grid">
-        <div class="fee-kpi">
-          <span class="fee-kpi-lbl">✅ कुल वसूली</span>
-          <span class="fee-kpi-val txt-ok">₹${fmtINR(totalPaid)}</span>
-          <span class="fee-kpi-sub">${cntPaid} पूरे जमा</span>
-        </div>
-        <div class="fee-kpi">
-          <span class="fee-kpi-lbl">⏳ कुल बकाया</span>
-          <span class="fee-kpi-val" style="color:${totalDue > 0 ? "var(--bad)" : "var(--ok)"}">₹${fmtINR(totalDue)}</span>
-          <span class="fee-kpi-sub">${cntPend + cntPart} रिकॉर्ड बाकी</span>
-        </div>
-        <div class="fee-kpi">
-          <span class="fee-kpi-lbl">📅 ${esc(defaultPeriod)}</span>
-          <span class="fee-kpi-val">₹${fmtINR(thisMonthPaid)}</span>
-          <span class="fee-kpi-sub">इस माह वसूली</span>
-        </div>
-        <div class="fee-kpi">
-          <span class="fee-kpi-lbl">📊 स्थिति</span>
-          <span class="fee-kpi-val">${colPct}%</span>
-          <span class="fee-kpi-sub">${cntPend} बाकी • ${cntPart} आंशिक</span>
-        </div>
-      </div>
-
-      <div class="fee-col-track">
-        <div class="prog"><div style="width:${colPct}%"></div></div>
-        <span class="fee-col-pct">${colPct}% वसूली</span>
-      </div>
-    </div>
-
-    <div class="seg-tabs mb-14">
-      <button type="button" class="${feeAdminTab === "records" ? "on" : ""}" data-fatab="records">📋 रिकॉर्ड (${cntAll})</button>
-      <button type="button" class="${feeAdminTab === "create" ? "on" : ""}" data-fatab="create">➕ नई फ़ीस</button>
-      <button type="button" class="${feeAdminTab === "plans" ? "on" : ""}" data-fatab="plans">⚙️ कक्षा रेट</button>
-      ${isAdmin ? `<button type="button" class="${feeAdminTab === "deleted" ? "on" : ""}" data-fatab="deleted">🗑 हटाए गए</button>` : ""}
-    </div>
-
-    ${feeAdminTab === "records" ? `
-      ${feeErr ? `<div class="card"><p class="txt-bad-b m-0">⚠️ ${esc(feeErr)}<br><span class="muted txt-xs">इंटरनेट जाँचकर पेज दोबारा खोलें — यह खाली लिस्ट नहीं है।</span></p></div>` : ""}
-      <div class="card fee-toolbar">
-        <div class="fee-filter-row">
-          <input type="search" id="feeSearchIn" value="${esc(feeSearch)}" placeholder="🔍 छात्र, महीना, प्रकार या कक्षा खोजें…">
-          <select id="feeClsFilter">
-            <option value="">सभी कक्षाएँ</option>
-            ${myClasses.map(c => `<option value="${c.id}" ${String(feeFilterClass) === String(c.id) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
-          </select>
-          ${hasActiveFilter ? `<button type="button" class="light small" id="feeClearFilters">✕ फ़िल्टर हटाएँ</button>` : ""}
-        </div>
-        <div class="fee-filter-pills">
-          <button type="button" class="chip ${feeFilterStatus === "all" ? "on" : ""}" data-fst="all">सभी (${cntAll})</button>
-          <button type="button" class="chip ${feeFilterStatus === "pending" ? "on" : ""}" data-fst="pending">🔴 बाकी (${cntPend})</button>
-          <button type="button" class="chip ${feeFilterStatus === "partial" ? "on" : ""}" data-fst="partial">🟡 आंशिक (${cntPart})</button>
-          <button type="button" class="chip ${feeFilterStatus === "paid" ? "on" : ""}" data-fst="paid">🟢 जमा (${cntPaid})</button>
-        </div>
-      </div>
-
-      <div class="fee-list">
-        ${recs.map(recordCard).join("") || `<div class="card">${emptyStateHTML("🧾", hasActiveFilter ? "इस फ़िल्टर में कोई फ़ीस रिकॉर्ड नहीं मिला" : "अभी कोई फ़ीस रिकॉर्ड नहीं है", hasActiveFilter ? "खोज या फ़िल्टर बदलकर देखें।" : "ऊपर '➕ नई फ़ीस' दबाकर पहली फ़ीस बनाएँ।")}</div>`}
-      </div>
-
-      <div class="fee-pager">
-        <button type="button" class="light small" data-fpage="-1" ${feePage <= 0 ? "disabled" : ""}>← पिछला</button>
-        <span class="muted txt-sm">पेज ${feePage + 1} / ${totalPages} • ${cntFiltered} रिकॉर्ड</span>
-        <button type="button" class="light small" data-fpage="1" ${feePage >= totalPages - 1 ? "disabled" : ""}>अगला →</button>
-      </div>
-    ` : ""}
-
-    ${feeAdminTab === "create" ? `
-      <div class="card">
-        <h3 class="mt-0">➕ Create New Fee</h3>
-        <p class="muted mt-0 mb-12 txt-sm">पूरी कक्षा, किसी एक छात्र, या चुने हुए छात्रों के लिए तुरंत फ़ीस जनरेट करें।</p>
-        <div class="seg-tabs mb-12">
-          <button type="button" class="${feeCreateMode === "class" ? "on" : ""}" data-fcmode="class">👥 पूरी कक्षा</button>
-          <button type="button" class="${feeCreateMode === "student" ? "on" : ""}" data-fcmode="student">👤 एक छात्र</button>
-          <button type="button" class="${feeCreateMode === "multi" ? "on" : ""}" data-fcmode="multi">☑️ चुने हुए छात्र</button>
-        </div>
-        <div class="row">
-          <div><label>कक्षा</label><select id="fg_class">${myClasses.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></div>
-          <div><label>फ़ीस प्रकार</label><select id="fg_type">
-            <option value="monthly">मासिक • Monthly</option>
-            <option value="yearly">वार्षिक • Yearly</option>
-            <option value="admission">प्रवेश • Admission</option>
-            <option value="exam">परीक्षा • Exam</option>
-            <option value="other">अन्य • Other</option>
-          </select></div>
-        </div>
-        ${feeCreateMode === "class" ? `<p class="muted txt-sm mt-xs mb-8" id="fg_cls_cnt"></p>` : ""}
-        ${feeCreateMode === "student" ? `<div id="fg_stud_wrap"><label>छात्र चुनें</label><select id="fg_student"></select></div>` : ""}
-        ${feeCreateMode === "multi" ? `<div id="fg_multi_wrap" class="mt-sm">
-          <div class="fee-multi-bar">
-            <b id="fg_multi_cnt">0 छात्र चुने गए</b>
-            <span style="display:flex; gap:6px">
-              <button type="button" class="light small" id="fg_multi_all">सभी चुनें</button>
-              <button type="button" class="light small" id="fg_multi_none">हटाएँ</button>
-            </span>
-          </div>
-          <div id="fg_multi_list" class="fee-multi-box"></div>
-        </div>` : ""}
-        <label>अवधि (Period)</label>
-        <div class="fee-filter-pills mb-8">
-          <button type="button" class="tut-pill" data-fper="${esc(defaultPeriod)}">📅 ${esc(defaultPeriod)}</button>
-          <button type="button" class="tut-pill" data-fper="${esc(nextPeriod)}">⏭ ${esc(nextPeriod)}</button>
-          <button type="button" class="tut-pill" data-fper="${esc(sessionLabel)}">🎓 ${esc(sessionLabel)}</button>
-        </div>
-        <div class="row">
-          <div><label>अवधि लिखें</label><input id="fg_period" value="${esc(defaultPeriod)}" placeholder="जैसे Dec 2026"></div>
-          <div><label>राशि (₹)</label><input id="fg_amount" type="number" min="1" step="0.01" placeholder="जैसे 800"></div>
-          <div><label>देय तिथि (वैकल्पिक)</label><input id="fg_due" type="date"></div>
-        </div>
-        <div class="error mt-xs" id="fg_err"></div>
-        <div class="row mt-sm">
-          <button type="button" class="gold flex-1" id="fg_gen">${feeCreateMode === "class" ? "👥 पूरी कक्षा की फ़ीस बनाएँ" : feeCreateMode === "multi" ? "☑️ चुने छात्रों की फ़ीस बनाएँ" : "👤 छात्र की फ़ीस बनाएँ"}</button>
-          <button type="button" class="light" id="fg_cancel">रीसेट</button>
-        </div>
-      </div>
-    ` : ""}
-
-    ${feeAdminTab === "plans" ? `
-      <div class="card">
-        <h3 class="mt-0">⚙️ Class-wise Fee Rates</h3>
-        <p class="muted mt-0 mb-12 txt-sm">हर कक्षा का मासिक व वार्षिक रेट तय करें — नई फ़ीस बनाते समय राशि अपने-आप भर जाएगी। रेट हटाने के लिए बॉक्स खाली छोड़कर Save दबाएँ।</p>
-        <div class="fee-plan-grid">
-          ${myClasses.map(c => `<div class="fee-plan-card">
-            <div class="fee-plan-name">
-              <span>🎓 ${esc(c.name)}</span>
-              ${planOf(c.id, "monthly") || planOf(c.id, "yearly") ? `<span class="pill green">Set</span>` : `<span class="pill grey">Not Set</span>`}
-            </div>
-            <div class="row">
-              <div><label>मासिक (₹)</label><input type="number" min="1" step="0.01" id="fp_m_${c.id}" value="${planOf(c.id, "monthly")}" placeholder="खाली = सेट नहीं"></div>
-              <div><label>वार्षिक (₹)</label><input type="number" min="1" step="0.01" id="fp_y_${c.id}" value="${planOf(c.id, "yearly")}" placeholder="खाली = सेट नहीं"></div>
-            </div>
-            <button type="button" class="gold small w-full mt-sm" data-fpsave="${c.id}">💾 रेट सेव करें</button>
-          </div>`).join("") || `<p class="muted">अभी कोई कक्षा नहीं है।</p>`}
-        </div>
-      </div>
-    ` : ""}
-
-    ${feeAdminTab === "deleted" && isAdmin ? `
-      <div class="card">
-        <h3 class="mt-0">🗑 Deleted Fee Records (Audit Log)</h3>
-        <p class="muted mt-0 mb-12 txt-sm">सुरक्षा व ऑडिट के लिए सॉफ्ट-डिलीट किए गए पिछले 50 फ़ीस रिकॉर्ड यहाँ सुरक्षित रहते हैं।</p>
-        <div class="fee-list mb-0">
-          ${deletedRecs.length ? deletedRecs.map(d => `<div class="fee-del-card">
-            <div class="fee-top">
-              <div class="flex-1-min">
-                <div class="fee-sname">${esc(nameOf(d.student_id))}</div>
-                <div class="fee-meta">${clsNameOf(d.class_id) ? esc(clsNameOf(d.class_id)) + " • " : ""}${esc(TYPE_HI[d.fee_type] || d.fee_type)} • ${esc(periodLabel(d.period))}</div>
-              </div>
-              <span class="pill red">Deleted</span>
-            </div>
-            <div class="fee-meta mt-xs">कुल: <b>₹${fmtINR(d.amount)}</b> • जमा था: <b>₹${fmtINR(d.paid_amount)}</b> • हटाया: ${d.deleted_at ? ledgerDate(d.deleted_at) : "—"}</div>
-            <div class="fee-meta mt-xs"><b>कारण:</b> ${esc(d.delete_reason || "—")}</div>
-          </div>`).join("") : emptyStateHTML("✅", "कोई हटाया गया फ़ीस रिकॉर्ड नहीं है", "डिलीट किए गए रिकॉर्ड ऑडिट कारण के साथ यहाँ दिखेंगे।")}
-        </div>
-      </div>
-    ` : ""}`;
-
-  // Top & tab switchers
-  const quickCreate = document.getElementById("feeQuickCreate");
-  if (quickCreate) quickCreate.onclick = () => { feeAdminTab = "create"; renderFees(); };
-  host.querySelectorAll("[data-fatab]").forEach(b => b.onclick = () => { feeAdminTab = b.dataset.fatab; renderFees(); });
-  host.querySelectorAll("[data-fcmode]").forEach(b => b.onclick = () => { feeCreateMode = b.dataset.fcmode; renderFees(); });
-
-  // Search & filters
-  const sIn = document.getElementById("feeSearchIn");
-  if (sIn) {
-    sIn.oninput = () => {
-      feeSearch = sIn.value;
-      clearTimeout(sIn._t);
-      sIn._t = setTimeout(async () => {
-        feePage = 0;
-        await renderFees();
-        const n = document.getElementById("feeSearchIn");
-        if (n) { n.focus(); const v = n.value; n.setSelectionRange(v.length, v.length); }
-      }, 240);
-    };
-  }
-  const cSel = document.getElementById("feeClsFilter");
-  if (cSel) cSel.onchange = () => { feeFilterClass = cSel.value; feePage = 0; renderFees(); };
-  const clrF = document.getElementById("feeClearFilters");
-  if (clrF) clrF.onclick = () => { feeSearch = ""; feeFilterClass = ""; feeFilterStatus = "all"; feePage = 0; renderFees(); };
-  host.querySelectorAll("[data-fst]").forEach(b => b.onclick = () => { feeFilterStatus = b.dataset.fst; feePage = 0; renderFees(); });
-  host.querySelectorAll("[data-fpage]").forEach(b => b.onclick = () => { feePage += +b.dataset.fpage; renderFees(); });
-
-  // Inline drawer close buttons
-  host.querySelectorAll("[data-fdrawer-close]").forEach(b => b.onclick = () => {
-    const el = document.getElementById(b.dataset.fdrawerClose);
-    if (el) el.classList.add("hidden");
-  });
-
-  // Toggle Collect drawer (closes Edit/Ledger drawers on same card)
-  host.querySelectorAll("[data-fcollect]").forEach(b => b.onclick = () => {
-    const rid = b.dataset.fcollect;
-    const box = document.getElementById("paybox-" + rid);
-    const ed = document.getElementById("editbox-" + rid);
-    if (ed) ed.classList.add("hidden");
-    if (box) {
-      box.classList.toggle("hidden");
-      if (!box.classList.contains("hidden")) {
-        const inp = document.getElementById("payin-" + rid);
-        if (inp) { inp.focus(); inp.select(); }
-      }
-    }
-  });
-
-  // Payment mode pills + quick amount chips
-  host.querySelectorAll("[data-pmode]").forEach(b => b.onclick = () => {
-    const [rid, mode] = b.dataset.pmode.split(":");
-    const box = document.getElementById("paybox-" + rid);
-    if (!box) return;
-    box.dataset.paymode = mode;
-    box.querySelectorAll("[data-pmode]").forEach(x => x.classList.toggle("on", x === b));
-  });
-  host.querySelectorAll("[data-pqamt]").forEach(b => b.onclick = () => {
-    const [rid, amt] = b.dataset.pqamt.split(":");
-    const inp = document.getElementById("payin-" + rid);
-    if (inp) inp.value = amt;
-  });
-
-  // Atomic payment recording with mode/note + backward-compatible fallback
-  let payBusy = false;
-  const recordPayment = async (rec, rawAmt, mode, remark, triggerBtn) => {
-    if (payBusy) return;
-    const due = Math.max(0, roundCurrency((+rec.amount || 0) - (+rec.paid_amount || 0)) || 0);
-    const vNum = roundCurrency(rawAmt);
-    if (!vNum) return toast("सही राशि डालें (0 से बड़ी संख्या)");
-    if (vNum > due) return toast(`राशि बकाया ₹${fmtINR(due)} से ज़्यादा नहीं हो सकती`);
-    const noteText = formatPayNote(mode, remark);
-    const isFull = Math.abs(vNum - due) < 0.01;
-    const ok = await taConfirm(
-      `${nameOf(rec.student_id)} की ₹${fmtINR(vNum)} ${isFull ? "(पूरी बकाया)" : "(आंशिक)"} फ़ीस जमा दर्ज करें?\n\nमाध्यम: ${noteText}`,
-      { title: "💰 भुगतान की पुष्टि", okText: `✅ ₹${fmtINR(vNum)} जमा करें` },
-    );
-    if (!ok) return;
-
-    const reqKey = `ta_payreq_${rec.id}_${vNum}`;
-    let reqId = null;
-    try { reqId = sessionStorage.getItem(reqKey); } catch (_) {}
-    if (!reqId) {
-      reqId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : null;
-      try { if (reqId) sessionStorage.setItem(reqKey, reqId); } catch (_) {}
-    }
-    if (!reqId) return toast("भुगतान शुरू नहीं हो पाया — कृपया दोबारा प्रयास करें");
-
-    payBusy = true;
-    const prevTxt = triggerBtn ? triggerBtn.textContent : "";
-    if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = "⏳ दर्ज हो रहा है…"; }
-    try {
-      let res = await sb.rpc("ta_record_fee_payment", {
-        p_fee_id: rec.id, p_amount: vNum, p_request: reqId, p_note: noteText,
-      });
-      // Backward compatibility before optional 4-arg migration is applied
-      if (res.error && /PGRST202|could not find the function|does not exist/i.test(res.error.message || "")) {
-        res = await sb.rpc("ta_record_fee_payment", { p_fee_id: rec.id, p_amount: vNum, p_request: reqId });
-      }
-      if (res.error) return toast("त्रुटि: " + friendlyErr(res.error), 5000);
-      try { sessionStorage.removeItem(reqKey); } catch (_) {}
-      const row = Array.isArray(res.data) ? res.data[0] : res.data;
-      const paid = row && row.paid_amount != null ? +row.paid_amount : (+rec.paid_amount || 0) + vNum;
-      const dueLeft = Math.max(0, (+rec.amount || 0) - paid);
-      const nres = await notifyUsers(
-        [rec.student_id],
-        "fee",
-        "💰 फ़ीस जमा हुई",
-        `आपकी ${TYPE_HI[rec.fee_type] || rec.fee_type} (${periodLabel(rec.period)}) में ₹${fmtINR(vNum)} (${noteText}) जमा हुए। कुल जमा: ₹${fmtINR(paid)} / ₹${fmtINR(rec.amount)}${dueLeft > 0 ? ` • बाकी: ₹${fmtINR(dueLeft)}` : " • पूरी फ़ीस जमा ✅"}`,
-      );
-      toastWithNotify(`₹${fmtINR(vNum)} जमा दर्ज हो गया ✅`, nres);
-      renderFees();
-    } finally {
-      payBusy = false;
-      if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = prevTxt; }
-    }
-  };
-
-  host.querySelectorAll("[data-fpay-save]").forEach(b => {
-    const rid = +b.dataset.fpaySave;
-    const submitCollect = async () => {
-      const rec = recById.get(rid);
-      const box = document.getElementById("paybox-" + rid);
-      const inp = document.getElementById("payin-" + rid);
-      const noteIn = document.getElementById("paynote-" + rid);
-      if (rec && inp) await recordPayment(rec, inp.value, box?.dataset.paymode || "Cash", noteIn?.value || "", b);
-    };
-    b.onclick = submitCollect;
-    const inp = document.getElementById("payin-" + rid);
-    if (inp) inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); submitCollect(); } };
-  });
-
-  // Print receipt
-  host.querySelectorAll("[data-fprint]").forEach(b => b.onclick = () => {
-    const rec = recById.get(+b.dataset.fprint);
-    if (rec) printFeeReceipt(rec);
-  });
-
-  // Ledger toggle
-  host.querySelectorAll("[data-ledger]").forEach(b => b.onclick = () => {
-    const el = document.getElementById("ledger-" + b.dataset.ledger);
-    if (el) el.classList.toggle("hidden");
-  });
-
-  // Payment reversal
-  host.querySelectorAll("[data-frev]").forEach(b => b.onclick = async () => {
-    const rec = recById.get(+b.dataset.frevrec);
-    if (!(await taConfirm(`${rec ? nameOf(rec.student_id) : "छात्र"} का ₹${fmtINR(b.dataset.frevamt)} भुगतान वापस (reverse) करें?\n\nजमा राशि उतनी घट जाएगी और बकाया फिर दिखेगा।`, { title: "↩ भुगतान वापस करें", okText: "↩ हाँ, Reverse करें" }))) return;
-    const reason = await taPrompt("वापस करने का कारण लिखें (ऑडिट के लिए ज़रूरी):");
-    if (!reason || !reason.trim()) return;
-    const { error } = await withBusy(b, () => sb.rpc("ta_reverse_fee_payment", { p_payment_id: +b.dataset.frev, p_reason: reason.trim() })) || {};
-    if (error) return toast(/function|schema cache|not find/i.test(error.message || "") ? "⚠️ Reverse की सुविधा सर्वर पर अभी चालू नहीं है" : "त्रुटि: " + friendlyErr(error), 6000);
-    toast("भुगतान वापस हो गया ↩ — बकाया फिर से दिखेगा");
-    if (rec) {
-      await notifyUsers(
-        [rec.student_id],
-        "fee",
-        "↩ फ़ीस भुगतान संशोधित",
-        `₹${fmtINR(b.dataset.frevamt)} की गलत एंट्री वापस कर दी गई है (${TYPE_HI[rec.fee_type] || rec.fee_type} — ${periodLabel(rec.period)})।`,
-      );
-    }
-    renderFees();
-  });
-
-  // Inline Edit drawer toggle + save (amount, type, period, due_date + notification + audit)
-  host.querySelectorAll("[data-fedit]").forEach(b => b.onclick = () => {
-    const rid = b.dataset.fedit;
-    const ed = document.getElementById("editbox-" + rid);
-    const pb = document.getElementById("paybox-" + rid);
-    if (pb) pb.classList.add("hidden");
-    if (ed) ed.classList.toggle("hidden");
-  });
-  host.querySelectorAll("[data-fedit-save]").forEach(b => b.onclick = async () => {
-    const rid = +b.dataset.feditSave;
-    const rec = recById.get(rid);
-    if (!rec) return;
-    const errEl = document.getElementById("fe_err_" + rid);
-    if (errEl) errEl.textContent = "";
-    const amount = roundCurrency(document.getElementById("fe_amt_" + rid)?.value);
-    const feeType = document.getElementById("fe_type_" + rid)?.value || rec.fee_type;
-    const period = normalizePeriod((document.getElementById("fe_per_" + rid)?.value || "").trim());
-    const dueDate = document.getElementById("fe_due_" + rid)?.value || null;
-    if (!amount) { if (errEl) errEl.textContent = "राशि 0 से बड़ी सही संख्या रखें"; return; }
-    if (!period) { if (errEl) errEl.textContent = "Period sahi format me likhen — jaise Dec 2026"; return; }
-    if (amount < (+rec.paid_amount || 0)) {
-      if (errEl) errEl.textContent = `राशि जमा ₹${fmtINR(rec.paid_amount)} से कम नहीं हो सकती — पहले गलत भुगतान Reverse करें`;
-      return;
-    }
-    const status = computeFeeStatus(amount, rec.paid_amount);
-    const { data: upd, error } = await withBusy(b, () =>
-      sb.from("fee_records").update({ amount, fee_type: feeType, period, due_date: dueDate, status }).eq("id", rec.id).select("id")
-    ) || {};
-    if (error) { if (errEl) errEl.textContent = friendlyErr(error); return; }
-    if (!upd || !upd.length) { if (errEl) errEl.textContent = "बदलाव सेव नहीं हुआ — अनुमति जाँचें"; return; }
-    const nres = await notifyUsers(
-      [rec.student_id],
-      "fee",
-      "✏️ फ़ीस रिकॉर्ड अपडेट",
-      `${TYPE_HI[feeType] || feeType} (${period}): कुल राशि ₹${fmtINR(amount)}${dueDate ? ` • देय तिथि: ${dueDate}` : ""}।`,
-    );
-    toastWithNotify("फ़ीस रिकॉर्ड अपडेट हो गया ✅", nres);
-    renderFees();
-  });
-
-  // Soft-delete (Admin only)
-  if (isAdmin) {
-    host.querySelectorAll("[data-fdel]").forEach(b => b.onclick = async () => {
-      const rec = recById.get(+b.dataset.fdel);
-      if (!rec) return;
-      const warn = +rec.paid_amount > 0 ? `\n\n⚠️ चेतावनी: इस रिकॉर्ड पर ₹${fmtINR(rec.paid_amount)} जमा है!` : "";
-      if (!(await taConfirm(`फ़ीस रिकॉर्ड डिलीट करें?\n\n${nameOf(rec.student_id)} — ${TYPE_HI[rec.fee_type] || rec.fee_type} (${periodLabel(rec.period)}) • ₹${fmtINR(rec.amount)}${warn}`, { title: "🗑 फ़ीस डिलीट करें", okText: "🗑 हाँ, डिलीट करें" }))) return;
-      const reason = await taPrompt("डिलीट करने का कारण लिखें (ऑडिट लॉग के लिए ज़रूरी):");
-      if (!reason || !reason.trim()) return;
-      const { error } = await withBusy(b, () => sb.rpc("soft_delete_fee_record", { p_fee_record_id: rec.id, p_reason: reason.trim() })) || {};
-      if (error) return toast("त्रुटि: " + friendlyErr(error), 5000);
-      toast("फ़ीस रिकॉर्ड हटाया गया 🗑 (Audit Log में सुरक्षित)");
-      renderFees();
-    });
-  }
-
-  // Class Rates save (supports BOTH upserting set rates AND deleting cleared rates!)
-  host.querySelectorAll("[data-fpsave]").forEach(b => {
-    const cid = +b.dataset.fpsave;
-    const mEl = document.getElementById("fp_m_" + cid);
-    const yEl = document.getElementById("fp_y_" + cid);
-    const initM = mEl ? mEl.value : "";
-    const initY = yEl ? yEl.value : "";
-    guardForm(b, [mEl, yEl], () => (mEl && mEl.value !== initM) || (yEl && yEl.value !== initY));
-    b.onclick = async () => {
-      const toUpsert = [];
-      const toDelete = [];
-      for (const [type, el, initVal] of [["monthly", mEl, initM], ["yearly", yEl, initY]]) {
-        const raw = (el ? el.value : "").trim();
-        if (raw === "") {
-          if (initVal !== "") toDelete.push(type);
-          continue;
-        }
-        const num = roundCurrency(raw);
-        if (!num) return toast((type === "monthly" ? "मासिक" : "वार्षिक") + " रेट 0 से बड़ी सही संख्या रखें");
-        toUpsert.push({ class_id: cid, fee_type: type, amount: num });
-      }
-      if (!toUpsert.length && !toDelete.length) return toast("कोई बदलाव नहीं है");
-      const res = await withBusy(b, async () => {
-        if (toUpsert.length) {
-          const { error } = await sb.from("fee_plans").upsert(toUpsert, { onConflict: "class_id,fee_type" });
-          if (error) return { error };
-        }
-        if (toDelete.length) {
-          const { error } = await sb.from("fee_plans").delete().eq("class_id", cid).in("fee_type", toDelete);
-          if (error) return { error };
-        }
-        return { error: null };
-      });
-      if (!res || res.error) return toast("त्रुटि: " + friendlyErr(res?.error || "error"), 5000);
-      toast(toDelete.length && !toUpsert.length ? "फ़ीस रेट हटा दिया गया ✅" : "कक्षा फ़ीस रेट सेव हो गए 💰");
-      renderFees();
-    };
-  });
-
-  // Create Fee tab wiring (Whole Class / Single Student / Multi-Student)
-  const fgClass = document.getElementById("fg_class");
-  const fgType = document.getElementById("fg_type");
-  const fgStud = document.getElementById("fg_student");
-  const fgAmt = document.getElementById("fg_amount");
-  const fgMultiList = document.getElementById("fg_multi_list");
-  const fgMultiCnt = document.getElementById("fg_multi_cnt");
-  const fgClsCnt = document.getElementById("fg_cls_cnt");
-  const multiSelected = new Set();
-  let syncFg = () => {};
-
-  const classStudentIds = (cid) => [...new Set((enrAll || []).filter(e => e.class_id === cid).map(e => e.user_id))]
-    .sort((a, b) => nameOf(a).localeCompare(nameOf(b), "en-IN"));
-
-  const syncMultiCount = () => {
-    if (fgMultiCnt) fgMultiCnt.textContent = `${multiSelected.size} छात्र चुने गए`;
-    syncFg();
-  };
-
-  const syncStudents = () => {
-    if (!fgClass) return;
-    const cid = +fgClass.value;
-    const ids = classStudentIds(cid);
-    if (fgClsCnt) fgClsCnt.textContent = ids.length ? `इस कक्षा में ${ids.length} छात्र नामांकित हैं — सभी के लिए फ़ीस बनेगी।` : "⚠️ इस कक्षा में अभी कोई छात्र नामांकित नहीं है।";
-    if (fgStud) {
-      fgStud.innerHTML = ids.length
-        ? ids.map(id => `<option value="${esc(id)}">${esc(nameOf(id))}${phoneOf(id) ? ` (${esc(phoneOf(id))})` : ""}</option>`).join("")
-        : `<option value="">इस कक्षा में कोई छात्र नहीं है</option>`;
-    }
-    if (fgMultiList) {
-      multiSelected.clear();
-      fgMultiList.innerHTML = ids.length
-        ? ids.map(id => `<label class="checkrow"><input type="checkbox" class="fg-mcb" value="${esc(id)}"><span><b>${esc(nameOf(id))}</b>${phoneOf(id) ? ` <span class="muted">• ${esc(phoneOf(id))}</span>` : ""}</span></label>`).join("")
-        : `<p class="muted my-6">इस कक्षा में कोई छात्र नामांकित नहीं है।</p>`;
-      fgMultiList.querySelectorAll(".fg-mcb").forEach(cb => cb.onchange = () => {
-        if (cb.checked) multiSelected.add(cb.value); else multiSelected.delete(cb.value);
-        syncMultiCount();
-      });
-      syncMultiCount();
-    }
-  };
-
-  const syncAmt = () => {
-    if (!fgClass || !fgType) return;
-    const p = (plans || []).find(x => x.class_id === +fgClass.value && x.fee_type === fgType.value);
-    if (fgAmt) {
-      if (p) {
-        fgAmt.value = p.amount;
-        fgAmt.dataset.auto = "1";
-      } else if (fgAmt.dataset.auto === "1") {
-        // Clear stale auto-filled rate when switching to Admission/Exam/Other
-        fgAmt.value = "";
-        fgAmt.dataset.auto = "";
-      }
-    }
-    syncStudents();
-    syncFg();
-  };
-
-  if (fgAmt) fgAmt.addEventListener("input", () => { fgAmt.dataset.auto = ""; });
-  if (fgClass) fgClass.onchange = syncAmt;
-  if (fgType) fgType.onchange = syncAmt;
-  const multiAllBtn = document.getElementById("fg_multi_all");
-  const multiNoneBtn = document.getElementById("fg_multi_none");
-  if (multiAllBtn && fgMultiList) multiAllBtn.onclick = () => {
-    fgMultiList.querySelectorAll(".fg-mcb").forEach(cb => { cb.checked = true; multiSelected.add(cb.value); });
-    syncMultiCount();
-  };
-  if (multiNoneBtn && fgMultiList) multiNoneBtn.onclick = () => {
-    fgMultiList.querySelectorAll(".fg-mcb").forEach(cb => { cb.checked = false; });
-    multiSelected.clear();
-    syncMultiCount();
-  };
-
-  syncFg = guardForm("fg_gen", ["fg_period", "fg_amount", "fg_class", "fg_student"], () =>
-    fv("fg_period").length > 0 &&
-    +fv("fg_amount") > 0 &&
-    (feeCreateMode !== "student" || !!fv("fg_student")) &&
-    (feeCreateMode !== "multi" || multiSelected.size > 0)
-  );
-  syncAmt();
-
-  const fgCancel = document.getElementById("fg_cancel");
-  if (fgCancel) fgCancel.onclick = () => {
-    clearFields(["fg_amount", "fg_due"]);
-    if (fgAmt) fgAmt.dataset.auto = "";
-    const per = document.getElementById("fg_period");
-    if (per) per.value = defaultPeriod;
-    const e2 = document.getElementById("fg_err");
-    if (e2) e2.textContent = "";
-    syncAmt();
-  };
-  host.querySelectorAll("[data-fper]").forEach(b => b.onclick = () => {
-    const inp = document.getElementById("fg_period");
-    if (inp) { inp.value = b.dataset.fper; inp.dispatchEvent(new Event("input", { bubbles: true })); }
-  });
-
-  const fgGen = document.getElementById("fg_gen");
-  if (fgGen) fgGen.onclick = async () => {
-    const err = document.getElementById("fg_err");
-    err.textContent = "";
-    const cid = +fgClass.value;
-    const type = fgType.value;
-    const period = normalizePeriod(document.getElementById("fg_period").value.trim());
-    const amount = roundCurrency(document.getElementById("fg_amount").value);
-    const due = document.getElementById("fg_due").value || null;
-    if (!period || !amount) { err.textContent = "Period sahi format me likhen (jaise Dec 2026) aur amount 0 se bada rakhen"; return; }
-
-    let targets = [];
-    if (feeCreateMode === "student") {
-      const sid = fgStud && fgStud.value;
-      if (!sid) { err.textContent = "कृपया एक छात्र चुनें"; return; }
-      targets = [sid];
-    } else if (feeCreateMode === "multi") {
-      targets = [...multiSelected];
-      if (!targets.length) { err.textContent = "कम से कम एक छात्र चुनें"; return; }
-    } else {
-      targets = classStudentIds(cid);
-      if (!targets.length) { err.textContent = "इस कक्षा में कोई छात्र नामांकित नहीं है"; return; }
-    }
-
-    const prevTxt = fgGen.textContent;
-    fgGen.disabled = true;
-    fgGen.textContent = "⏳ फ़ीस बन रही है…";
-    try {
-      // Check existing active records first (works cleanly with BOTH full and partial unique indexes!)
-      const { data: existing, error: exErr } = await sb.from("fee_records")
-        .select("student_id")
-        .in("student_id", targets)
-        .eq("fee_type", type)
-        .eq("period", period)
-        .is("deleted_at", null);
-      if (exErr) { err.textContent = friendlyErr(exErr); return; }
-      const existingSet = new Set((existing || []).map(x => x.student_id));
-      const newTargets = targets.filter(sid => !existingSet.has(sid));
-      const already = targets.length - newTargets.length;
-      if (!newTargets.length) {
-        toast(`सभी ${already} छात्रों के पास ${period} की यह फ़ीस पहले से मौजूद है।`, 4500);
-        return;
-      }
-      const rows = newTargets.map(sid => ({
-        student_id: sid, class_id: cid, fee_type: type, period, amount, due_date: due, recorded_by: me.id,
-      }));
-      const { data: inserted, error } = await sb.from("fee_records").insert(rows).select("student_id");
-      if (error) {
-        if (/duplicate key|unique constraint/i.test(error.message || "")) {
-          err.textContent = "यह फ़ीस पहले डिलीट की गई थी — इसे दोबारा बनाने के लिए DB का Partial Unique Index अपडेट लागू करना होगा (या अवधि बदलकर बनाएँ)।";
-        } else {
-          err.textContent = friendlyErr(error);
-        }
-        return;
-      }
-      const newIds = (inserted || []).map(r => r.student_id);
-      const nres = newIds.length ? await notifyUsers(
-        newIds,
-        "fee",
-        "🧾 नई फ़ीस जारी",
-        `${TYPE_HI[type] || type} (${period}): ₹${fmtINR(amount)}${due ? ` • अंतिम तिथि: ${due}` : ""} — कृपया समय पर जमा करें।`,
-      ) : null;
-      toastWithNotify(
-        already
-          ? `फ़ीस बन गई — ${newIds.length} नए, ${already} के पास पहले से थी 🧾`
-          : `फ़ीस बन गई — ${newIds.length} छात्र के लिए 🧾`,
-        nres,
-      );
-      feeAdminTab = "records";
-      feePage = 0;
-      renderFees();
-    } finally {
-      fgGen.disabled = false;
-      fgGen.textContent = prevTxt;
-    }
-  };
-
-  // CSV Export (with phone + truncation warning past 5,000 rows)
-  const csvBtn = document.getElementById("feesCsvBtn");
-  if (csvBtn) csvBtn.onclick = async () => {
-    csvBtn.disabled = true;
-    const all = [];
-    let truncated = false;
-    try {
-      for (let off = 0; off < 5000; off += 100) {
-        const { data, error } = await sb.rpc("ta_fee_page", {
-          p_class: feeFilterClass ? +feeFilterClass : null,
-          p_status: feeFilterStatus,
-          p_search: feeSearch.trim(),
-          p_offset: off,
-          p_size: 100,
-          p_with_ledger: false,
-        });
-        if (error) { toast("त्रुटि: " + friendlyErr(error)); return; }
-        all.push(...(data || []));
-        if (!data || data.length < 100) break;
-        if (off === 4900 && data.length === 100) truncated = true;
-      }
-      if (!all.length) { toast("डाउनलोड करने के लिए कोई फ़ीस रिकॉर्ड नहीं है"); return; }
-      downloadCSV(
-        "fees.csv",
-        ["Student", "Phone", "Class", "Type", "Period", "Amount", "Paid", "Balance", "Status", "Due Date"],
-        all.map(r => [
-          r.student_name || "",
-          r.student_phone || "",
-          clsNameOf(r.class_id),
-          r.fee_type,
-          r.period,
-          r.amount,
-          r.paid_amount,
-          Math.max(0, (+r.amount || 0) - (+r.paid_amount || 0)),
-          r.status,
-          r.due_date || "",
-        ]),
-      );
-      toast(truncated ? "CSV डाउनलोड हो गई (पहले 5,000 रिकॉर्ड) ⬇" : "CSV डाउनलोड हो गई ⬇");
-    } finally { csvBtn.disabled = false; }
-  };
 }
-
 /* ---------------- Question Bank (staff only) ---------------- */
 let qBankSearch = "";
 let qBankLimit = 50, qBankClass = "", qBankSubject = ""; // v99 pagination/filter
@@ -2590,339 +1679,37 @@ async function renderQBank(subjects, chapters) {
   };
 }
 
-/* ---------------- Users & enrollment (admin) ---------------- */
-async function renderUsers() {
-  $app.innerHTML = skeletonHTML("list");
-  const usersRes = await Promise.all([
-    sb.from("profiles").select("id,full_name,role,phone,father_name,mother_name,dob,admission_date,address,photo_path,roll_number,session,created_at,is_active").order("created_at", { ascending: false }),
-    sb.from("enrollments").select("user_id,class_id"),
-  ]);
-  if (firstErr(...usersRes)) { showLoadError("👥 Users", renderUsers); return; }
-  const [{ data: users }, { data: enr }] = usersRes;
-  const enrOf = (uid) => (enr || []).filter(e => e.user_id === uid).map(e => e.class_id);
-  const className = (id) => (myClasses.find(c => c.id === id) || {}).name || "?";
-  // v101: duplicate/test account par sirf badge — delete/hide kabhi nahi
-  const dupKey = (u) => String(u.full_name || "").trim().toLowerCase() + "|" + enrOf(u.id).slice().sort().join(",");
-  const dupCounts = {};
-  (users || []).forEach(u => { const k = dupKey(u); dupCounts[k] = (dupCounts[k] || 0) + 1; });
-  const dupBadge = (u) => (dupCounts[dupKey(u)] > 1 || /test/i.test(u.full_name || ""))
-    ? ` <span class="pill gold" title="Another account with the same name and class, or Test in the name — please check">⚠️ duplicate/test?</span>` : "";
-  const urlMap = {};
-  const photoPaths = (users || []).filter(u => u.photo_path).map(u => u.photo_path);
-  if (photoPaths.length) {
-    const { data: signed } = await taCached("avatar_urls:" + (() => { let h = 0; const j = photoPaths.join("|"); for (let i = 0; i < j.length; i++) h = ((h << 5) - h + j.charCodeAt(i)) | 0; return h; })(), 1800000, () => sb.storage.from("avatars").createSignedUrls(photoPaths, 3600));
-    (signed || []).forEach(s => { if (s.path && s.signedUrl) urlMap[s.path] = s.signedUrl; });
+/* ---------------- Users & enrollment (admin — lazy-loaded js/staff-users.min.js) ---------------- */
+let _staffUsersMod = null;
+let _staffUsersPromise = null;
+async function getStaffUsersMod() {
+  if (_staffUsersMod) return _staffUsersMod;
+  if (!_staffUsersPromise) {
+    _staffUsersPromise = import("./js/staff-users.min.js?v=1").then((m) => {
+      _staffUsersMod = m.createStaffUsers({
+        sb, $app,
+        getMe: () => me,
+        getMyClasses: () => myClasses,
+        roleName, taCached, toast, toastWithNotify, taConfirm, showLoadError,
+        guardForm, fv, clearFields, notifyUsers,
+        enhanceFilePicker, prepareUploadFile, downloadCSV,
+      });
+      return _staffUsersMod;
+    }).catch((err) => { _staffUsersPromise = null; throw err; });
   }
-
-  $app.innerHTML = `
-    <div class="card pol-sec"><h3>➕ Add a New Student Yourself</h3>
-      <p>The student doesn't need to sign up — create the account yourself and give them the login details.</p>
-      <label>Student's Name</label><input id="ns_name" placeholder="e.g. Rahul Kumar">
-      <label>Email (student's or parent's)</label><input id="ns_email" type="email" placeholder="student@example.com">
-      <label>Password (you decide — you will need to tell this to the student)</label><input id="ns_pass" type="text" placeholder="मज़बूत password रखें (कम से कम 6 अक्षर)">
-      <label>Father's Name</label><input id="ns_father" placeholder="Father's name">
-      <label>Mother's Name (optional)</label><input id="ns_mother" placeholder="Mother's name">
-      <div class="row">
-        <div><label>Date of Birth</label><input id="ns_dob" type="date"></div>
-        <div><label>Admission Date</label><input id="ns_adm" type="date"></div>
-      </div>
-      <label>Mobile Number</label><input id="ns_phone" type="tel" placeholder="10-digit number">
-      <label>Address</label><input id="ns_addr" placeholder="Village / locality, district">
-      <label>Add to Class</label><select id="ns_class"><option value="">— Will add later —</option>${myClasses.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
-      <div class="error" id="ns_err"></div>
-      <div id="ns_done"></div>
-      <button class="gold w-full" id="ns_add">Create Student</button>
-      <button class="light w-full mt-sm" id="ns_cancel">Cancel</button>
-    </div>
-    <div class="card v45rows"><h3>👥 All Users (${(users || []).length})</h3>
-    <p>Change roles and add students to classes from here.</p>
-    <div class="v45-tools">
-      <input type="search" id="uSearch" placeholder="🔍 नाम, फ़ोन या क्लास खोजें…">
-      <select id="uRoleFilter"><option value="">सभी • All Roles</option><option value="student">छात्र • Student</option><option value="teacher">शिक्षक • Teacher</option><option value="parent">अभिभावक • Parent</option><option value="admin">एडमिन • Admin</option></select>
-      <button class="light small" id="usersCsvBtn">⬇ CSV Download</button>
-      <span class="muted txt-sm">दिख रहे: <b id="uCount">${(users || []).length}</b></span>
-    </div>
-    ${(users || []).map(u => `
-      <div class="item" data-urow data-urole="${esc(u.role)}" data-usearch="${esc((u.full_name + " " + (u.phone || "") + " " + (u.roll_number || "") + " " + (u.session || "") + " " + enrOf(u.id).map(className).join(" ") + " " + roleName(u.role)).toLowerCase())}" style="align-items:flex-start">
-        ${u.photo_path && urlMap[u.photo_path]
-          ? `<img src="${urlMap[u.photo_path]}" alt="" class="zoomable" title="Tap to view larger" data-zoom="${urlMap[u.photo_path]}" style="width:44px; height:44px; border-radius:50%; object-fit:cover; flex:0 0 auto" loading="lazy" decoding="async">`
-          : `<div class="avatar" style="width:44px; height:44px; font-size:17px">${esc(((u.full_name || "?").trim()[0] || "?").toUpperCase())}</div>`}
-        <div style="flex:1; cursor:pointer" data-udetail="${u.id}" title="विवरण देखें">
-          <div class="t">${esc(u.full_name)} ${u.id === me.id ? '<span class="pill gold">You</span>' : ""}${dupBadge(u)}</div>
-          <div class="s">${esc(roleName(u.role))}${u.role === "student" ? " • " + (enrOf(u.id).map(className).join(", ") || "No class") : ""}
-          ${u.roll_number ? `<br>Roll Number: ${esc(u.roll_number)}` : ""}${u.session ? ` • Session: ${esc(u.session)}` : ""}
-          ${u.father_name ? `<br>Father: ${esc(u.father_name)}` : ""}${u.dob ? ` • Born: ${esc(u.dob)}` : ""}${u.admission_date ? `<br>Admission: ${esc(u.admission_date)}` : ""}${u.phone ? ` • 📞 ${esc(u.phone)}` : ""}</div>
-          <div id="edit-${u.id}" class="hidden mt-sm">
-            <label>Name</label><input id="e_name-${u.id}" value="${esc(u.full_name)}">
-            <label>Father's Name</label><input id="e_father-${u.id}" value="${esc(u.father_name || "")}">
-            <label>Mother's Name</label><input id="e_mother-${u.id}" value="${esc(u.mother_name || "")}">
-            <div class="row">
-              <div><label>Date of Birth</label><input id="e_dob-${u.id}" type="date" value="${esc(u.dob || "")}"></div>
-              <div><label>Admission Date</label><input id="e_adm-${u.id}" type="date" value="${esc(u.admission_date || "")}"></div>
-            </div>
-            <label>Mobile</label><input id="e_phone-${u.id}" value="${esc(u.phone || "")}">
-            <label>Address</label><input id="e_addr-${u.id}" value="${esc(u.address || "")}">
-            <div class="row">
-              <div><label>Roll Number</label><input id="e_roll-${u.id}" value="${esc(u.roll_number || "")}" placeholder="e.g. 12"></div>
-              <div><label>Session</label><input id="e_session-${u.id}" value="${esc(u.session || "")}" placeholder="e.g. 2026-27"></div>
-            </div>
-            <label>Profile Photo</label><input id="e_photo-${u.id}" type="file" accept="image/*">
-            <label>Role</label>
-            <select data-role="${u.id}" ${u.id === me.id ? "disabled title=\"अपना role खुद नहीं बदल सकते\"" : ""}>
-              ${["student","teacher","parent","admin"].map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}
-            </select>
-            <div class="row mt-sm"><button class="gold small" data-save="${u.id}">💾 Save</button><button class="light small" data-editcancel="${u.id}">Cancel</button></div>
-          </div>
-        </div>
-        <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-end">
-          ${u.role === "student" ? enrOf(u.id).map(cid => `<button class="light small" data-unenroll="${u.id}:${cid}" title="Remove from class">${esc(className(cid))} ✕</button>`).join("") : ""}
-          ${u.role === "student" ? `<select data-enroll="${u.id}" style="width:auto; padding:7px">
-            <option value="">+ Class…</option>
-            ${myClasses.filter(c => !enrOf(u.id).includes(c.id)).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}
-          </select>` : ""}
-          ${u.is_active === false ? `<span class="pill red">Suspended</span>` : ""}
-          ${u.id !== me.id ? `<button class="light small" data-suspend="${u.id}" data-suspend-to="${u.is_active === false ? "1" : "0"}">${u.is_active === false ? "\u25b6 Resume" : "\u23f8 Suspend"}</button>` : ""}
-          <button class="light small" data-edit="${u.id}">✏️ Edit</button>
-          ${u.id !== me.id ? `<button class="danger small" data-deluser="${u.id}" data-delname="${esc(u.full_name)}">🗑 Delete</button>` : ""}
-        </div>
-      </div>`).join("")}
-  </div>`;
-
-  $app.querySelectorAll("[data-role]").forEach(sel => {
-    sel.dataset.prev = sel.value;
-    sel.onchange = async () => {
-      const prev = sel.dataset.prev, next = sel.value;
-      const revert = () => { sel.value = prev; };
-      if (sel.dataset.role === me.id) { toast("अपना role खुद नहीं बदल सकते"); revert(); return; }
-      const target = (users || []).find(u => u.id === sel.dataset.role);
-      if (prev === "admin" && next !== "admin" && (users || []).filter(u => u.role === "admin").length <= 1) {
-        toast("आख़िरी admin का role नहीं बदल सकते — पहले किसी और को admin बनाएँ", 4200); revert(); return;
-      }
-      if (!(await taConfirm(`${target ? target.full_name : "User"} का role "${prev}" से "${next}" करें?`))) { revert(); return; }
-      const { data: upd, error } = await sb.from("profiles").update({ role: next }).eq("id", sel.dataset.role).select("id,role");
-      if (error || !upd || !upd.length) { toast("Role नहीं बदला — " + (error ? friendlyErr(error) : "अनुमति जाँचें")); revert(); return; }
-      sel.dataset.prev = next;
-      toast("Role changed ✅"); renderUsers();
-    };
-  });
-  $app.querySelectorAll("[data-unenroll]").forEach(b => b.onclick = async () => {
-    const [uid, cid] = b.dataset.unenroll.split(":");
-    if (!(await taConfirm(`Remove this student from ${className(+cid)}? Their old results, fees and attendance will stay saved.`))) return;
-    const { data: del, error } = await sb.from("enrollments").delete().eq("user_id", uid).eq("class_id", +cid).select("user_id");
-    if (error) return toast("Error: " + friendlyErr(error));
-    if (!del || !del.length) return toast("हटाया नहीं गया — अनुमति जाँचें");
-    toast("Removed from class ✅"); renderUsers();
-  });
-  $app.querySelectorAll("[data-enroll]").forEach(sel => sel.onchange = async () => {
-    if (!sel.value) return;
-    const { error } = await sb.from("enrollments").insert({ user_id: sel.dataset.enroll, class_id: +sel.value });
-    if (error) return toast("Error: " + error.message);
-    const { data: cls } = await sb.from("classes").select("name").eq("id", +sel.value).single();
-    const nres = await notifyUsers([sel.dataset.enroll], "admission", "✅ Admission Done",
-      `You have got admission in ${cls?.name || "your class"}. Now you will find Notes, Tests and Homework in this app itself. 🎓`);
-    toastWithNotify("Student added to the class 🎓", nres); renderUsers();
-  });
-  $app.querySelectorAll("[data-deluser]").forEach(b => b.onclick = async () => {
-    const targetU = (users || []).find(u => u.id === b.dataset.deluser);
-    if (targetU && targetU.role === "admin" && (users || []).filter(u => u.role === "admin").length <= 1)
-      return toast("आख़िरी admin को delete नहीं कर सकते — पहले किसी और को admin बनाएँ", 4500);
-    const name = b.dataset.delname;
-    if (!(await taConfirm(`Delete "${name}"? Their fees, results, attendance, submissions — all data will be deleted and they will no longer be able to log in.`))) return;
-    if (!(await taConfirm("Are you sure? This cannot be undone."))) return;
-    const { data: gone, error } = await sb.rpc("ta_delete_account", { p_user_id: b.dataset.deluser });
-    if (error) return toast("Error: " + error.message);
-    if (gone !== true) return toast("❌ Not deleted — please tell me");
-    toast("User deleted 🗑"); renderUsers();
-  });
-  $app.querySelectorAll("[data-suspend]").forEach(b => b.onclick = async () => {
-    const toActive = b.dataset.suspendTo === "1";
-    if (b.dataset.suspend === me.id) return toast("अपना खाता खुद suspend नहीं कर सकते");
-    const targetU = (users || []).find(u => u.id === b.dataset.suspend);
-    if (!toActive && targetU && targetU.role === "admin" && (users || []).filter(u => u.role === "admin" && u.is_active !== false).length <= 1)
-      return toast("आख़िरी सक्रिय admin को suspend नहीं कर सकते — पहले किसी और को admin बनाएँ", 4500);
-    if (!toActive && !(await taConfirm("इस खाते को suspend करें? User login के बाद app नहीं खोल पाएगा, जब तक Resume न करें।"))) return;
-    const { data: upd, error } = await sb.from("profiles").update({ is_active: toActive }).eq("id", b.dataset.suspend).select("id");
-    if (error) return toast("Error: " + friendlyErr(error));
-    if (!upd || !upd.length) return toast("बदलाव नहीं हुआ — अनुमति जाँचें");
-    toast(toActive ? "Account resumed \u2705" : "Account suspended \u23f8"); renderUsers();
-  });
-  $app.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => {
-    document.getElementById("edit-" + b.dataset.edit).classList.toggle("hidden");
-  });
-  $app.querySelectorAll('input[id^="e_photo-"]').forEach(i => enhanceFilePicker(i, { imageOnly: true }));
-  $app.querySelectorAll("[data-save]").forEach(b => b.onclick = async () => {
-    const uid = b.dataset.save;
-    try {
-      let photo_path;
-      const file0 = document.getElementById("e_photo-" + uid).files[0];
-      if (file0) {
-        const file = await prepareUploadFile(file0);
-        const ext = (file.name.split(".").pop() || "jpg").toLowerCase();
-        photo_path = `${uid}/${Date.now()}.${ext}`;
-        const { error: ue } = await sb.storage.from("avatars").upload(photo_path, file, { upsert: true });
-        if (ue) throw ue;
-      }
-      const upd = {
-        full_name: document.getElementById("e_name-" + uid).value.trim(),
-        father_name: document.getElementById("e_father-" + uid).value.trim() || null,
-        mother_name: document.getElementById("e_mother-" + uid).value.trim() || null,
-        dob: document.getElementById("e_dob-" + uid).value || null,
-        admission_date: document.getElementById("e_adm-" + uid).value || null,
-        phone: document.getElementById("e_phone-" + uid).value.trim() || null,
-        address: document.getElementById("e_addr-" + uid).value.trim() || null,
-        roll_number: document.getElementById("e_roll-" + uid).value.trim() || null,
-        session: document.getElementById("e_session-" + uid).value.trim() || null,
-      };
-      if (photo_path) upd.photo_path = photo_path;
-      const { data: savedU, error } = await sb.from("profiles").update(upd).eq("id", uid).select("id");
-      if (error) throw error;
-      if (!savedU || !savedU.length) throw new Error("सेव नहीं हुआ — कृपया अनुमति या नेटवर्क जाँचें");
-      toast("Details saved ✅"); renderUsers();
-    } catch (e) { toast("Error: " + e.message); }
-  });
-  document.getElementById("ns_add").onclick = async () => {
-    const err = document.getElementById("ns_err");
-    const done = document.getElementById("ns_done");
-    err.textContent = ""; done.innerHTML = "";
-    const name = document.getElementById("ns_name").value.trim();
-    const email = document.getElementById("ns_email").value.trim();
-    const pass = document.getElementById("ns_pass").value;
-    const classId = document.getElementById("ns_class").value;
-    if (!name || !email || !pass) { err.textContent = "कृपया नाम, ईमेल और पासवर्ड — तीनों भरें"; return; }
-    if (pass.length < 6) { err.textContent = "पासवर्ड कम से कम 6 अक्षरों का रखें"; return; }
-    const btn = document.getElementById("ns_add");
-    btn.disabled = true; btn.textContent = "Creating…";
-    try {
-      // Separate throwaway client so the admin's own login session is untouched.
-      const sbNew = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false, storageKey: "sb-student-create" } });
-      const { data, error } = await sbNew.auth.signUp({ email, password: pass, options: { data: { full_name: name } } });
-      await sbNew.auth.signOut();
-      if (error) throw error;
-      const newId = data?.user?.id;
-      if (!newId) throw new Error("Account not created — this email may already exist");
-      // v99: maujooda email par Supabase obfuscated user deta hai jiske
-      // identities khaali hote hain — aage badhe to purane user ka data
-      // overwrite ho jata. Yahi rok do.
-      if (!data.user.identities || !data.user.identities.length) {
-        throw new Error("ये email पहले से registered है — नया account नहीं बना, पुराना data सुरक्षित है। छात्र को वही email से login करने को कहें या दूसरा email दें।");
-      }
-      let partial = "";
-      if (classId) {
-        const { error: e2 } = await sb.from("enrollments").insert({ user_id: newId, class_id: +classId });
-        if (e2) partial = "class में जोड़ना बाकी है (" + friendlyErr(e2) + ") — Users list से जोड़ दें";
-      }
-      const details = {
-        father_name: document.getElementById("ns_father").value.trim() || null,
-        mother_name: document.getElementById("ns_mother").value.trim() || null,
-        dob: document.getElementById("ns_dob").value || null,
-        admission_date: document.getElementById("ns_adm").value || new Date().toISOString().slice(0, 10),
-        phone: document.getElementById("ns_phone").value.trim() || null,
-        address: document.getElementById("ns_addr").value.trim() || null,
-      };
-      const { data: savedP, error: e3 } = await sb.from("profiles").update(details).eq("id", newId).select("id");
-      if (e3) partial = (partial ? partial + "; " : "") + "details save नहीं हुए (" + friendlyErr(e3) + ") — Users list में Edit से भर दें";
-      else if (!savedP || !savedP.length) partial = (partial ? partial + "; " : "") + "profile row नहीं मिला — विवरण सेव नहीं हो पाए, कृपया एडमिन को सूचित करें";
-      const { data: clsN } = classId ? await sb.from("classes").select("name").eq("id", +classId).single() : { data: null };
-      const nres = await notifyUsers([newId], "welcome", "🎉 Welcome to Target Academy!",
-        `Your account has been created${clsN?.name ? ` and you have got admission in ${clsN.name}` : ""}. Here you will find Notes, Tests, Homework and Fees — everything in one place. Best wishes for your studies! 📚`);
-      // v99: password card tab tak rahe jab tak admin khud band na kare —
-      // pehle 4 second me gayab ho jata tha aur password kho jata tha.
-      done.innerHTML = `<div class="card card-ok" style="margin:10px 0">
-        <b>✅ Student created!</b><br>Give these details to the student —<br>
-        📧 Email: <b>${esc(email)}</b><br>🔑 Password: <b>${esc(pass)}</b><br>
-        🔗 Link: ashutoshkumarjpg67-ai.github.io/target-academy-platform
-        ${partial ? `<br><span class="txt-bad-b">⚠️ Account बन गया, पर: ${esc(partial)}</span>` : ""}
-        <div class="row mt-10"><button type="button" class="light small" id="ns_copy">📋 Copy Details</button><button type="button" class="gold small" id="ns_done_btn">Done — Show List</button></div></div>`;
-      document.getElementById("ns_copy").onclick = async () => {
-        const txt = `Target Academy login\nEmail: ${email}\nPassword: ${pass}\nLink: https://ashutoshkumarjpg67-ai.github.io/target-academy-platform/`;
-        try { await navigator.clipboard.writeText(txt); toast("📋 Details copy हो गई"); }
-        catch (_) { toast("Copy नहीं हुआ — ऊपर से लिख लें", 4000); }
-      };
-      document.getElementById("ns_done_btn").onclick = () => renderUsers();
-      toastWithNotify(partial ? "Student बना, कुछ काम बाकी है ⚠️" : "Student created 🎓", nres);
-      btn.disabled = false; btn.textContent = "Create Student";
-    } catch (e) {
-      err.textContent = e.message;
-      btn.disabled = false; btn.textContent = "Create Student";
-    }
-  };
-  // v101: student detail modal (loaded data + fees/attendance summary)
-  $app.querySelectorAll("[data-udetail]").forEach(el => el.onclick = async (ev) => {
-    if (ev.target.closest("input,select,textarea,button,label")) return;
-    const u = (users || []).find(x => x.id === el.dataset.udetail); if (!u) return;
-    const ov = document.createElement("div");
-    ov.className = "pal-overlay";
-    const row = (k, v) => v ? `<div class="drow"><span class="dl">${k}</span><span class="dv">${esc(v)}</span></div>` : "";
-    ov.innerHTML = `<div class="pal-sheet" role="dialog" aria-modal="true" style="max-height:86vh; overflow:auto">
-      <div class="pal-head"><b>👤 ${esc(u.full_name)}${dupBadge(u)}</b></div>
-      ${row("Role", roleName(u.role))}
-      ${row("Class", enrOf(u.id).map(className).join(", "))}
-      ${row("Phone", u.phone)}
-      ${row("Father", u.father_name)}
-      ${row("Mother", u.mother_name)}
-      ${row("Roll Number", u.roll_number)}
-      ${row("Session", u.session)}
-      ${row("Date of Birth", u.dob)}
-      ${row("Admission", u.admission_date)}
-      ${row("Address", u.address)}
-      ${row("Status", u.is_active === false ? "Suspended" : "Active")}
-      <div class="drow"><span class="dl">फ़ीस बकाया</span><span class="dv" id="udFee">⏳</span></div>
-      <div class="drow"><span class="dl">उपस्थिति</span><span class="dv" id="udAtt">⏳</span></div>
-      <button class="light w-full mt-md" data-udclose>Close</button>
-    </div>`;
-    document.body.appendChild(ov);
-    ov.querySelector("[data-udclose]").onclick = () => ov.remove();
-    ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
-    try {
-      const [feeRes, attRes] = await Promise.all([
-        sb.from("fee_records").select("amount,paid_amount").eq("student_id", u.id).is("deleted_at", null),
-        sb.from("attendance").select("status").eq("student_id", u.id),
-      ]);
-      const feeEl = ov.querySelector("#udFee"), attEl = ov.querySelector("#udAtt");
-      if (feeEl) feeEl.textContent = feeRes.error ? "—" : "₹" + (feeRes.data || []).reduce((sm, r) => sm + Math.max(0, +r.amount - +r.paid_amount), 0).toLocaleString("en-IN");
-      if (attEl) {
-        const rows = attRes.data || [];
-        attEl.textContent = attRes.error || !rows.length ? "—" : Math.round(rows.filter(r => r.status === "present").length / rows.length * 100) + "% (" + rows.filter(r => r.status === "present").length + "/" + rows.length + ")";
-      }
-    } catch (_) {}
-  });
-  $app.querySelectorAll("[data-editcancel]").forEach(b => b.onclick = () => {
-    document.getElementById("edit-" + b.dataset.editcancel).classList.add("hidden");
-  });
-  // v101: edit Save tabhi jab naam bhara ho
-  $app.querySelectorAll("[data-save]").forEach(b => {
-    guardForm(b, ["e_name-" + b.dataset.save], () => fv("e_name-" + b.dataset.save).length > 0);
-  });
-  guardForm("ns_add", ["ns_name", "ns_email", "ns_pass"], () =>
-    fv("ns_name").length > 0 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fv("ns_email")) && fv("ns_pass").length >= 6);
-  document.getElementById("ns_cancel").onclick = () => {
-    clearFields(["ns_name", "ns_email", "ns_pass", "ns_father", "ns_mother", "ns_dob", "ns_adm", "ns_phone", "ns_addr", "ns_class"]);
-    document.getElementById("ns_err").textContent = "";
-  };
-  const applyUFilter = () => {
-    const q = (document.getElementById("uSearch")?.value || "").trim().toLowerCase();
-    const rf = document.getElementById("uRoleFilter")?.value || "";
-    let shown = 0;
-    $app.querySelectorAll("[data-urow]").forEach(row => {
-      const ok = (!rf || row.dataset.urole === rf) && (!q || (row.dataset.usearch || "").includes(q));
-      row.style.display = ok ? "" : "none";
-      if (ok) shown++;
-    });
-    const cnt = document.getElementById("uCount");
-    if (cnt) cnt.textContent = shown;
-  };
-  document.getElementById("uSearch").oninput = applyUFilter;
-  document.getElementById("uRoleFilter").onchange = applyUFilter;
-  document.getElementById("usersCsvBtn").onclick = () => {
-    const studs = (users || []).filter(u => u.role === "student");
-    if (!studs.length) return toast("No students to download");
-    // Email column dropped: profiles holds no email (it lives in Auth), so it was always blank.
-    downloadCSV("students.csv", ["Name", "Class", "Phone", "Father Name", "Date of Birth", "Admission Date", "Address"],
-      studs.map(u => [u.full_name, enrOf(u.id).map(className).join(", "), u.phone || "", u.father_name || "", u.dob || "", u.admission_date || "", u.address || ""]));
-    toast("CSV downloaded ⬇");
-  };
+  return _staffUsersPromise;
 }
-
+async function renderUsers() {
+  const mySeq = navSeq;
+  $app.innerHTML = skeletonHTML("list");
+  try {
+    const mod = await getStaffUsersMod();
+    if (mySeq !== navSeq) return;
+    await mod.renderUsers();
+  } catch (err) {
+    if (mySeq === navSeq) showLoadError("👥 Users", renderUsers, err);
+  }
+}
 /* ---------------- Study: Notes + Materials ---------------- */
 let studyClassId = null;
 let matFilter = "all";
@@ -5593,13 +4380,15 @@ async function renderMore() {
     moreFeeQ = sb.from("fee_records").select("fee_type,period,amount,paid_amount,due_date,status").order("created_at", { ascending: false }).is("deleted_at", null);
     if (profile.role === "student") moreFeeQ = moreFeeQ.eq("student_id", me.id);
   }
+  const mySeq = navSeq;
   const moreRes = await Promise.all([
     profile.role === "student"
       ? sb.from("test_attempts").select("percent").eq("student_id", me.id).neq("status", "in_progress")
       : Promise.resolve({ data: [] }),
     moreFeeQ || Promise.resolve({ data: [] }),
-    profile.photo_path ? sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600) : Promise.resolve({ data: null }),
+    getSignedAvatar(profile.photo_path),
   ]);
+  if (mySeq !== navSeq) return;
   if (firstErr(moreRes[0], moreRes[1])) { showLoadError("☰ More", renderMore, firstErr(moreRes[0], moreRes[1])); return; }
   if (profile.role === "student") {
     const atts = moreRes[0].data;
@@ -5706,10 +4495,11 @@ async function renderMore() {
 /* ---------------- Student Profile (Phase 1 — design photo 10) ---------------- */
 async function renderProfile() {
   if (isStaff()) { renderMore(); return; }
-  $app.innerHTML = skeletonHTML("list");
+  const mySeq = navSeq;
   let myPhoto = null;
   if (profile.photo_path) {
-    const { data } = await sb.storage.from("avatars").createSignedUrl(profile.photo_path, 3600);
+    const { data } = await getSignedAvatar(profile.photo_path);
+    if (mySeq !== navSeq) return;
     myPhoto = data?.signedUrl || null;
   }
   const classNames = myClasses.map(c => c.name).join(", ");
@@ -6287,6 +5077,7 @@ let tutorAbortCtrl = null;
 
 /* Photo → base64 for the AI Tutor (v125: 896px/0.78 JPEG = ~40% smaller & faster Vision response). */
 async function photoToBase64(file, maxDim = 896) {
+  const { compressImageFile } = await loadMedia();
   let blob = await compressImageFile(file, maxDim, 0.78);
   if (blob.type !== "image/jpeg") {
     try {
@@ -6373,6 +5164,9 @@ async function streamTutorAI(body, onChunk, signal) {
 }
 
 async function renderTutor() {
+  const mySeq = navSeq;
+  const { aiHTML } = await loadAiFormat();
+  if (mySeq !== navSeq) return;
   // v127: AI Tutor test ke dauran bhi khula hai (user order 22 Dec 2026) — adhure attempt par koi rok nahi.
   // v125: Load weak chapters asynchronously in the background so Tutor opens in 0ms!
   if (!isStaff() && !tutorWeakLoaded) {
@@ -6541,7 +5335,10 @@ let doubtTab = "open"; // staff filter: open | answered | all
 let doubtsDataCache = null;
 const pendingAiDoubtIds = new Set();
 async function renderDoubts(force) {
+  const mySeq = navSeq;
   if (force || !doubtsDataCache || Date.now() - doubtsDataCache.t >= 30000) $app.innerHTML = skeletonHTML("list");
+  const { aiHTML } = await loadAiFormat();
+  if (mySeq !== navSeq) return;
   const doubtsQ = isStaff()
     ? sb.from("doubts").select("id,student_id,class_id,subject_id,question_text,answer_text,ai_answer,answered_by,status,created_at,answered_at").order("created_at", { ascending: false })
     : sb.from("doubts").select("id,student_id,class_id,subject_id,question_text,answer_text,ai_answer,answered_by,status,created_at,answered_at").eq("student_id", me.id).order("created_at", { ascending: false });
@@ -7404,369 +6201,36 @@ async function renderTimetable(force) {
   }
 }
 
-/* ---------------- Video Studio (staff + student personal mode) ----------------
-   YouTube video -> AI notes, MCQs, questions & flashcards.
-   Generation runs in the video-study Edge Function (Gemini watches the
-   video itself — no transcript scraping). A second AI pass re-checks
-   every MCQ answer; doubtful MCQs are flagged, never silently trusted.
-   Results are stored per-user in studio_generations (own rows only).
-   Staff rows may be imported into the shared Question Bank or published
-   as class Notes. Student rows are PERSONAL (payload.personal) — the
-   import/publish buttons are never rendered for them. */
-let studioTab = "notes";   // notes | mcqs | questions | cards | glossary
-let studioCurrent = null;  // open studio_generations row
-let studioBusy = false;
-
-const ytIdOf = (u) => {
-  const m = String(u || "").match(/(?:youtube\.com\/(?:watch\?[^#]*v=|shorts\/|embed\/|live\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-  return m ? m[1] : null;
-};
-const studioLangLabel = (m) => ({ bilingual: "Hindi + English", hindi: "Hindi", english: "English" }[m] || m || "");
-
+/* ---------------- Video Studio (lazy-loaded js/studio.min.js) ---------------- */
+let _studioMod = null;
+let _studioPromise = null;
+async function getStudioMod() {
+  if (_studioMod) return _studioMod;
+  if (!_studioPromise) {
+    _studioPromise = import("./js/studio.min.js?v=1").then((m) => {
+      _studioMod = m.createStudio({
+        sb, $app,
+        getMe: () => me,
+        getMyClasses: () => myClasses,
+        isStaff, fetchSubjects, fetchChapters, fillChapterSelect, subjLabel,
+        toast, taConfirm, withBusy, showLoadError,
+        guardForm, fv, clearFields,
+        clearPickerCache: () => pickerCache.clear(),
+        clearStudyCache: () => { studyDataCache = null; },
+      });
+      return _studioMod;
+    }).catch((err) => { _studioPromise = null; throw err; });
+  }
+  return _studioPromise;
+}
 async function renderStudio() {
-  if (studioCurrent) { renderStudioResult(); return; }
+  const mySeq = navSeq;
   $app.innerHTML = skeletonHTML("list");
-  const [gRes, sRes, cRes] = await Promise.all([
-    sb.from("studio_generations").select("id,created_at,youtube_url,video_title,class_label,subject,chapter,language_mode,difficulty").eq("user_id", me.id).order("created_at", { ascending: false }).limit(50),
-    fetchSubjects(),
-    fetchChapters(),
-  ]);
-  if (gRes.error || sRes.error || cRes.error) {
-    showLoadError("🎬 Video Studio", renderStudio, gRes.error || sRes.error || cRes.error);
-    return;
+  try {
+    const mod = await getStudioMod();
+    if (mySeq !== navSeq) return;
+    await mod.renderStudio();
+  } catch (err) {
+    if (mySeq === navSeq) showLoadError("🎬 Video Studio", renderStudio, err);
   }
-  const gens = gRes.data || [], subjects = sRes.data || [], chapters = cRes.data || [];
-  let studioPending = null;
-  try { studioPending = JSON.parse(localStorage.getItem("ta_studio_pending") || "null"); } catch (_) {}
-  if (studioPending && studioPending.user_id !== me.id) studioPending = null;
-  const clsName = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
-  const fmtD = (iso) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-  $app.innerHTML = `
-    ${studioPending ? `<div class="card card-warn"><b>⚠️ एक बना हुआ मटेरियल सेव नहीं हो पाया था:</b> ${esc(studioPending.video_title || "YouTube Video")}<div class="row mt-10"><button class="gold small" id="vs_retry_save">Retry Save</button><button class="light small" id="vs_drop_pending">Discard</button></div></div>` : ""}
-    <div class="card"><h3>🎬 Video Studio</h3>
-      <div class="pill-strip">
-        <span class="pill blue">📄 Notes</span>
-        <span class="pill green">📝 MCQ + AI Check</span>
-        <span class="pill gold">🃏 Flashcards</span>
-        ${isStaff() ? "" : `<span class="pill grey">🔒 Private Library • 5/day</span>`}
-      </div>
-      <label>YouTube Video Link</label><input id="vs_url" placeholder="https://www.youtube.com/watch?v=…">
-      <label>Class</label><select id="vs_class">${myClasses.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
-      <label>Subject</label><select id="vs_subject"><option value="">— None —</option></select>
-      <label>Chapter</label><select id="vs_chapter" disabled><option value="">— पहले विषय चुनें —</option></select>
-      <label>Language</label><select id="vs_lang"><option value="bilingual">Hindi + English (Bilingual)</option><option value="hindi">Hindi only</option><option value="english">English only</option></select>
-      <label>How many MCQs?</label><select id="vs_count"><option>10</option><option selected>15</option><option>25</option><option>50</option></select>
-      <label>Difficulty</label><select id="vs_diff"><option value="mixed">Mixed</option><option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option></select>
-      <div class="error" id="vs_err"></div>
-      <div class="studio-stage hidden" id="vs_stage"></div>
-      <button class="gold" id="vs_gen" style="width:100%;margin-top:10px">🎬 Generate Study Material</button>
-      <button class="light w-full mt-sm" id="vs_cancel">Cancel</button>
-      <p class="muted mt-sm">Generation usually takes 1–3 minutes for a full lesson video. Please keep this screen open.</p>
-    </div>
-    <div class="card"><h3 class="m-0">🗂️ ${isStaff() ? "My Library" : "My Personal Library"} (${gens.length})</h3></div>
-    ${gens.map(g => `
-      <div class="card">
-        <div style="font-weight:700;font-size:15.5px;line-height:1.45">🎬 ${esc(g.video_title || "YouTube Video")}</div>
-        <p class="muted" style="margin:5px 0 0">${esc(g.class_label || "")}${g.subject ? " • " + esc(g.subject) : ""}${g.chapter ? " • " + esc(g.chapter) : ""} • ${esc(studioLangLabel(g.language_mode))} • ${fmtD(g.created_at)}</p>
-        <div class="row mt-10">
-          <button class="small" data-vsopen="${g.id}">Open</button>
-          <a href="${esc(safeLink(g.youtube_url))}" target="_blank" rel="noopener"><button class="light small" type="button">▶ Video</button></a>
-          <button class="danger small" data-vsdel="${g.id}">Delete</button>
-        </div>
-      </div>`).join("") || `<div class="card"><p class="muted">अभी कोई video नहीं है — ऊपर link डालकर पहला video बनाएँ।</p></div>`}`;
-
-  const vsRetry = document.getElementById("vs_retry_save");
-  if (vsRetry) vsRetry.onclick = async () => {
-    vsRetry.disabled = true;
-    const { data: row, error } = await sb.from("studio_generations").insert(studioPending).select().single();
-    if (error) { vsRetry.disabled = false; return toast("Save nahi hua: " + friendlyErr(error), 4500); }
-    try { localStorage.removeItem("ta_studio_pending"); } catch (_) {}
-    studioCurrent = row; studioTab = "notes";
-    toast("Study material save ho gaya 🎉");
-    renderStudioResult();
-  };
-  const vsDrop = document.getElementById("vs_drop_pending");
-  if (vsDrop) vsDrop.onclick = async () => { if (!(await taConfirm("Bana hua material hamesha ke liye hata dein?"))) return; try { localStorage.removeItem("ta_studio_pending"); } catch (_) {} renderStudio(); };
-  const subSel = document.getElementById("vs_subject"), chSel = document.getElementById("vs_chapter");
-  const clsSel = document.getElementById("vs_class");
-  const fillSubjects = () => {
-    const cid = +clsSel.value;
-    const keep = subSel.value;
-    subSel.innerHTML = `<option value="">— None —</option>` + subjects.filter(x => x.class_id === cid).map(x => `<option value="${x.id}">${esc(subjLabel(x))}</option>`).join("");
-    if ([...subSel.options].some(o => o.value === keep)) subSel.value = keep;
-    fillChapters();
-  };
-  const fillChapters = () => fillChapterSelect(chSel, chapters, subSel.value, "— None —");
-  subSel.onchange = fillChapters;
-  clsSel.onchange = fillSubjects;
-  fillSubjects();
-  guardForm("vs_gen", ["vs_url", "vs_class"], () =>
-    /(?:youtube\.com\/(?:watch\?[^#]*v=|shorts\/|embed\/|live\/|v\/)|youtu\.be\/)[A-Za-z0-9_-]{11}/.test(fv("vs_url")) && !!fv("vs_class"));
-  document.getElementById("vs_cancel").onclick = () => {
-    clearFields(["vs_url", "vs_subject"]);
-    fillChapters();
-    document.getElementById("vs_err").textContent = "";
-  };
-
-  document.getElementById("vs_gen").onclick = async () => {
-    if (studioBusy) return;
-    const err = document.getElementById("vs_err"); err.textContent = "";
-    const url = document.getElementById("vs_url").value.trim();
-    if (!ytIdOf(url)) { err.textContent = "Paste a valid YouTube video link"; return; }
-    const class_id = +document.getElementById("vs_class").value;
-    if (!class_id || Number.isNaN(class_id)) { err.textContent = "Pehle class chunein"; return; }
-    const subject_id = subSel.value ? +subSel.value : null;
-    const chapter_id = chSel.value ? +chSel.value : null;
-    const class_label = clsName(class_id);
-    const subject = subject_id ? ((subjects.find(s => s.id === subject_id) || {}).name || "") : "";
-    const chapter = chapter_id ? ((chapters.find(c => c.id === chapter_id) || {}).name || "") : "";
-    const language_mode = document.getElementById("vs_lang").value;
-    const mcq_count = +document.getElementById("vs_count").value;
-    const difficulty = document.getElementById("vs_diff").value;
-    studioBusy = true;
-    const btn = document.getElementById("vs_gen"); btn.disabled = true;
-    const stageEl = document.getElementById("vs_stage");
-    const stages = ["📡 Sending the video to the AI…", "🎬 The AI is watching the video…", "📝 Writing notes, MCQs and questions…", "🔍 Double-checking every MCQ answer…"];
-    let si = 0; stageEl.textContent = stages[0]; stageEl.classList.remove("hidden");
-    const timer = setInterval(() => { si = Math.min(si + 1, stages.length - 1); stageEl.textContent = stages[si]; }, 12000);
-    try {
-      const { data, error } = await sb.functions.invoke("video-study", { body: { youtube_url: url, class_label, subject, chapter, language_mode, mcq_count, difficulty, personal: !isStaff() } });
-      if (error) {
-        // Show the function's REAL error when it sent one; only a bare
-        // transport failure (no response — timeout / network) gets the
-        // honest retry message. Never disguise the real error.
-        let msg = null;
-        try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch (_) {}
-        if (!msg) msg = /failed to send|fetch|timeout|timed out|network/i.test(error.message || "")
-          ? "Generation timed out — try a shorter video or try again."
-          : (error.message || "Generation failed");
-        throw new Error(msg);
-      }
-      if (!data || !data.payload) throw new Error("The AI returned nothing — please try again.");
-      const payload = isStaff() ? { ...data.payload, class_id, subject_id, chapter_id } : { ...data.payload };
-      const { data: row, error: insErr } = await sb.from("studio_generations").insert({
-        user_id: me.id, youtube_url: url, video_title: payload.video_title || "YouTube Video",
-        class_label, subject, chapter, language_mode, difficulty, payload,
-      }).select().single();
-      if (insErr) {
-        try { localStorage.setItem("ta_studio_pending", JSON.stringify({ user_id: me.id, youtube_url: url, video_title: payload.video_title || "YouTube Video", class_label, subject, chapter, language_mode, difficulty, payload })); } catch (_) {}
-        throw new Error("Material ban gaya lekin save nahi hua (" + friendlyErr(insErr) + "). Page refresh karne par upar Retry Save milega — quota dobara nahi lagega.");
-      }
-      studioCurrent = row; studioTab = "notes"; studioBusy = false;
-      toast("Study material ready 🎉");
-      renderStudioResult();
-    } catch (e) {
-      err.textContent = e.message || String(e);
-    } finally {
-      clearInterval(timer); studioBusy = false;
-      const b2 = document.getElementById("vs_gen"); if (b2) { b2.disabled = false; const u2 = document.getElementById("vs_url"); if (u2) u2.dispatchEvent(new Event("input", { bubbles: true })); }
-      const s2 = document.getElementById("vs_stage"); if (s2) s2.classList.add("hidden");
-    }
-  };
-
-  $app.querySelectorAll("[data-vsopen]").forEach(b => b.onclick = async () => {
-    const { data, error } = await sb.from("studio_generations").select("*").eq("id", +b.dataset.vsopen).single();
-    if (error || !data) return toast("Could not open this item");
-    studioCurrent = data; studioTab = "notes"; renderStudioResult();
-  });
-  $app.querySelectorAll("[data-vsdel]").forEach(b => b.onclick = async () => {
-    if (!(await taConfirm("Delete this generated material?"))) return;
-    const { error } = await sb.from("studio_generations").delete().eq("id", +b.dataset.vsdel);
-    if (error) return toast("Error: " + error.message);
-    toast("Deleted"); renderStudio();
-  });
-}
-
-function studioNotesBody(p) {
-  const L = [];
-  if (p.summary) { L.push("SUMMARY", p.summary, ""); }
-  if ((p.key_points || []).length) { L.push("KEY POINTS"); p.key_points.forEach(k => L.push("• " + k)); L.push(""); }
-  (p.notes || []).forEach(n => { L.push("== " + (n.title || "Notes") + " =="); (n.points || []).forEach(pt => L.push("• " + pt)); L.push(""); });
-  if ((p.glossary || []).length) { L.push("IMPORTANT WORDS (शब्दावली)"); p.glossary.forEach(g => L.push("• " + g.term + " — " + g.meaning)); L.push(""); }
-  if ((p.short_questions || []).length) { L.push("SHORT QUESTIONS & ANSWERS"); p.short_questions.forEach((q, i) => { L.push(`Q${i + 1}. ${q.question}`); if (q.answer) L.push("Ans. " + q.answer); }); }
-  return L.join("\n").trim();
-}
-
-/* v99: Studio MCQ gate — sirf double-checked, non-doubtful, sahi
-   format wale MCQ hi import/print honge. Verify pass fail = kuch nahi. */
-function studioMcqValid(q) {
-  if (!q || !String(q.question || "").trim()) return false;
-  if (!Array.isArray(q.options) || q.options.length !== 4) return false;
-  const keys = q.options.map(o => String(o && o.key));
-  if (new Set(keys).size !== 4 || keys.some(k => !["A", "B", "C", "D"].includes(k))) return false;
-  if (q.options.some(o => !String(o.text || "").trim())) return false;
-  if (!keys.includes(String(q.answer))) return false;
-  if (!String(q.explanation || "").trim()) return false;
-  return true;
-}
-function studioMcqUsable(p, q) {
-  return p && p.verify_status === "done" && q && q.verified && !q.doubtful && studioMcqValid(q);
-}
-function studioPrint(kind) {
-  const g = studioCurrent; if (!g) return;
-  const p = g.payload || {};
-  const allMcqs = p.mcqs || [];
-  const mcqs = allMcqs.filter(q => studioMcqUsable(p, q));
-  const excludedMcqs = allMcqs.length - mcqs.length;
-  const shorts = p.short_questions || [], longs = p.long_questions || [];
-  const marks = mcqs.length + shorts.length * 3 + longs.length * 5;
-  const isKey = kind === "key";
-  const secA = mcqs.length ? `<div class="pq-sec">Section A — Multiple Choice Questions (1 mark each)</div>` + mcqs.map((q, i) => `
-    <div class="pq-q"><b>Q${i + 1}.</b> ${esc(q.question)}
-      <div class="pq-opts">${q.options.map(o => `<span>${esc(o.key)}) ${esc(o.text)}${isKey && o.key === q.answer ? " ✓" : ""}</span>`).join("")}</div>
-      ${isKey ? `<div class="pq-ans"><b>Answer: ${esc(q.answer)}</b></div>${q.explanation ? `<div class="pq-expl">${esc(q.explanation)}</div>` : ""}` : ""}
-    </div>`).join("") : "";
-  const secB = shorts.length ? `<div class="pq-sec">Section B — Short Answer Questions (3 marks each)</div>` + shorts.map((q, i) => `
-    <div class="pq-q"><b>Q${i + 1}.</b> ${esc(q.question)}${isKey && q.answer ? `<div class="pq-ans"><b>Answer:</b> ${esc(q.answer)}</div>` : ""}</div>`).join("") : "";
-  const secC = longs.length ? `<div class="pq-sec">Section C — Long Answer Questions (5 marks each)</div>` + longs.map((q, i) => `
-    <div class="pq-q"><b>Q${i + 1}.</b> ${esc(q.question)}${isKey && (q.outline || []).length ? `<div class="pq-ans"><b>Answer points:</b><br>${q.outline.map(pt => "• " + esc(pt)).join("<br>")}</div>` : ""}</div>`).join("") : "";
-  let area = document.getElementById("printArea");
-  if (!area) { area = document.createElement("div"); area.id = "printArea"; document.body.appendChild(area); }
-  area.innerHTML = `<div class="pq">
-    <div class="pq-head"><div class="pq-name">TARGET ACADEMY COACHING CENTRE</div>
-      <div class="pq-sub">Manikpur, Gopalganj (Bihar)</div>
-      <div class="pq-title">${esc(p.video_title || g.video_title || "Question Paper")}${isKey ? " — ANSWER KEY" : ""}</div></div>
-    <div class="pq-meta"><span><b>Class:</b> ${esc(g.class_label || "—")}${g.subject ? " &nbsp; <b>Subject:</b> " + esc(g.subject) : ""}${g.chapter ? " &nbsp; <b>Chapter:</b> " + esc(g.chapter) : ""}</span><span><b>Full Marks:</b> ${marks}</span></div>
-    ${isKey ? "" : `<div class="pq-meta"><span><b>Name:</b> ______________________________</span><span><b>Roll No.:</b> ______________</span></div>
-    <p class="my-6"><b>General Instructions:</b> All questions are compulsory. Write neat and clear answers.</p>`}
-    ${excludedMcqs ? `<p style="margin:6px 0; font-size:12px"><b>Note:</b> ${excludedMcqs} unverified/doubtful MCQ is paper me shaamil nahi kiye gaye.</p>` : ""}
-    ${secA}${secB}${secC}
-    <p style="margin-top:18px;text-align:center" class="pq-sub">— Source video: ${esc(g.youtube_url)} —</p>
-  </div>`;
-  document.body.classList.add("printmode");
-  window.print();
-  setTimeout(() => document.body.classList.remove("printmode"), 600);
-}
-
-function renderStudioResult() {
-  const g = studioCurrent;
-  if (!g) { renderStudio(); return; }
-  const p = g.payload || {};
-  const personal = !!p.personal;
-  const mcqs = p.mcqs || [];
-  const doubtful = mcqs.filter(q => q.doubtful).length;
-  const checked = mcqs.filter(q => q.verified).length;
-  const fmtD = (iso) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-  const tabs = [["notes", "📝 Notes"], ["mcqs", `❓ MCQs (${mcqs.length})`], ["questions", "✍️ Questions"], ["cards", "🃏 Flashcards"], ["glossary", "📖 Glossary"]];
-  let body = "";
-  if (studioTab === "notes") {
-    body = `
-      ${p.summary ? `<div class="card"><h3>📌 Summary</h3><div class="note-body">${esc(p.summary)}</div></div>` : ""}
-      ${(p.key_points || []).length ? `<div class="card"><h3>⭐ Key Points</h3>${p.key_points.map(k => `<p style="margin:5px 0">• ${esc(k)}</p>`).join("")}</div>` : ""}
-      ${(p.notes || []).map(n => `<div class="card"><h3>${esc(n.title || "Notes")}</h3>${(n.points || []).map(pt => `<p style="margin:5px 0">• ${esc(pt)}</p>`).join("")}</div>`).join("")}`;
-  } else if (studioTab === "mcqs") {
-    const vnote = p.verify_status === "done"
-      ? `<div class="card" style="padding:12px 16px"><b>🔍 Answer check:</b> ${checked} of ${mcqs.length} MCQs double-checked OK${doubtful ? ` • <span class="txt-bad"><b>${doubtful} flagged 🚩 — please verify from the video before use</b></span>` : ""}${p.mcq_shortfall ? `<br><span class="muted">Note: ${p.mcq_shortfall} fewer MCQs than requested could be prepared from this video.</span>` : ""}</div>`
-      : `<div class="card" style="padding:12px 16px"><b>🔍 Answer check:</b> <span class="txt-bad">The double-check could not run for this video — please review the answers yourself ${personal ? "before studying from them" : "before giving them to students"}.</span></div>`;
-    body = vnote + mcqs.map((q, i) => `
-      <div class="card">
-        <div style="font-weight:700;font-size:15.5px;line-height:1.5"><b>Q${i + 1}.</b> ${esc(q.question)}
-          ${q.doubtful ? `<span class="pill red">🚩 Please verify</span>` : q.verified ? `<span class="pill green">✓ Double-checked</span>` : ""}</div>
-        <div class="mt-sm">${(Array.isArray(q.options) ? q.options : []).map(o => `<div class="optrow ${o.key === q.answer ? "opt-right" : ""}"><b>${esc(o.key)}.</b> ${esc(o.text)}${o.key === q.answer ? " ✓" : ""}</div>`).join("")}</div>
-        ${q.doubtful && q.verify_answer ? `<p class="s" style="color:var(--bad);margin-top:6px">🚩 The double-check pass suggested option <b>${esc(q.verify_answer)}</b> instead — please confirm the correct answer from the video before using this question.</p>` : ""}
-        ${q.explanation ? `<div class="expl-box mt-sm">💡 <b>Explanation:</b> ${esc(q.explanation)}</div>` : ""}
-      </div>`).join("");
-  } else if (studioTab === "questions") {
-    body = `
-      ${(p.short_questions || []).length ? `<div class="card"><h3>✍️ Short Questions (with answers)</h3>${p.short_questions.map((q, i) => `
-        <div class="mt-0 mb-12"><div class="fw-700">Q${i + 1}. ${esc(q.question)}</div>
-        ${q.answer ? `<div class="expl-box" style="margin-top:5px">${esc(q.answer)}</div>` : ""}</div>`).join("")}</div>` : ""}
-      ${(p.long_questions || []).length ? `<div class="card"><h3>📜 Long Questions (answer outline)</h3>${p.long_questions.map((q, i) => `
-        <div class="mt-0 mb-12"><div class="fw-700">Q${i + 1}. ${esc(q.question)}</div>
-        ${(q.outline || []).map(pt => `<p style="margin:4px 0 4px 14px">• ${esc(pt)}</p>`).join("")}</div>`).join("")}</div>` : ""}`;
-  } else if (studioTab === "cards") {
-    body = `<p class="muted" style="margin:2px 2px 10px">Tap a card to flip it and see the answer.</p>
-      <div class="flash-grid">${(p.flashcards || []).map((f, i) => `
-        <div class="flash" data-flash="${i}"><div class="flash-in">
-          <div class="flash-face flash-front"><div>${esc(f.front)}</div><span class="flash-hint">Tap to flip 🔄</span></div>
-          <div class="flash-face flash-back"><div>${esc(f.back)}</div></div>
-        </div></div>`).join("")}</div>
-      ${(p.flashcards || []).length ? "" : `<div class="card"><p class="muted">No flashcards were prepared for this video.</p></div>`}`;
-  } else if (studioTab === "glossary") {
-    body = `<div class="card"><h3>📖 Important Words</h3>${(p.glossary || []).map(x => `
-      <div class="row" style="justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:7px 0">
-        <b>${esc(x.term)}</b><span class="ta-right">${esc(x.meaning)}</span></div>`).join("") || `<p class="muted">No glossary for this video.</p>`}</div>`;
-  }
-  $app.innerHTML = `
-    <button class="light small" id="vs_back">← Back to Video Studio</button>
-    <div class="card mt-10"><h3 class="m-0">🎬 ${esc(p.video_title || g.video_title || "YouTube Video")}</h3>
-      <p class="muted mt-xs">${esc(g.class_label || "")}${g.subject ? " • " + esc(g.subject) : ""}${g.chapter ? " • " + esc(g.chapter) : ""} • ${esc(studioLangLabel(g.language_mode))} • ${fmtD(g.created_at)} • <a href="${esc(safeLink(g.youtube_url))}" target="_blank" rel="noopener">▶ Watch video</a></p>
-      <div class="row" style="margin-top:12px;flex-wrap:wrap">
-        <button class="small" id="vs_paper">🖨️ Question Paper (PDF)</button>
-        <button class="small light" id="vs_key">📄 Answer Key (PDF)</button>
-        ${personal ? "" : `<button class="small gold" id="vs_import" ${p.imported_at ? "disabled" : ""}>${p.imported_at ? "✅ MCQs Imported" : `⬇ Import ${mcqs.filter(q => studioMcqUsable(p, q)).length} Verified MCQs to Question Bank${mcqs.length - mcqs.filter(q => studioMcqUsable(p, q)).length ? ` (${mcqs.length - mcqs.filter(q => studioMcqUsable(p, q)).length} unverified/doubtful chhode jayenge)` : ""}`}</button>
-        <button class="small light" id="vs_savenotes">📗 Save Notes to Platform</button>`}
-      </div>
-      ${personal
-        ? `<p class="muted mt-sm">👤 Ye tumhara <b>personal study pack</b> hai — sirf tumhari library me hai, class me publish nahi hua. Print ke liye browser ke "Save as PDF" ka upyog karo.</p>`
-        : `<p class="muted mt-sm">Question Paper has no answers (for students); Answer Key has answers + explanations (for you). Use the browser's "Save as PDF" in the print window.</p>`}
-    </div>
-    <div class="mtabs">${tabs.map(([k, l]) => `<button class="chip ${studioTab === k ? "on" : ""}" data-vtab="${k}">${l}</button>`).join("")}</div>
-    ${body}`;
-  document.getElementById("vs_back").onclick = () => { studioCurrent = null; renderStudio(); };
-  $app.querySelectorAll("[data-vtab]").forEach(b => b.onclick = () => { studioTab = b.dataset.vtab; renderStudioResult(); });
-  $app.querySelectorAll("[data-flash]").forEach(c => c.onclick = () => c.classList.toggle("on"));
-  document.getElementById("vs_paper").onclick = () => studioPrint("paper");
-  document.getElementById("vs_key").onclick = () => studioPrint("key");
-  const vsImportBtn = document.getElementById("vs_import");
-  if (vsImportBtn) vsImportBtn.onclick = async () => {
-    if (!p.class_id) return toast("No class was selected for this video — generate again with a class");
-    if (p.verify_status !== "done") return toast("⛔ Import band hai — is video ka answer double-check nahi ho paya. Bina verify kiye MCQ Question Bank me nahi jayenge.", 6500);
-    const importable = mcqs.filter(q => studioMcqUsable(p, q));
-    if (!importable.length) return toast("Import layak verified MCQ nahi hai — doubtful/unverified/invalid saare chhode jayenge", 5500);
-    if (p.imported_at) return toast("Ye MCQs pehle hi import ho chuke hain");
-    if (!(await taConfirm(`Import ${importable.length} MCQs into the Question Bank (${g.class_label}${g.subject ? " • " + g.subject : ""})?${doubtful ? `\n\n🚩 ${doubtful} doubtful MCQ import NAHI honge.` : ""}\nThey will be published for test-building.`))) return;
-    vsImportBtn.disabled = true;
-    const existingTexts = new Set();
-    for (let off = 0; ; off += 1000) {
-      const { data: existing, error: exErr } = await sb.from("questions").select("question_text").eq("class_id", p.class_id).range(off, off + 999);
-      if (exErr) { vsImportBtn.disabled = false; return toast("Duplicate check nahi ho paya — import roka gaya: " + friendlyErr(exErr), 5500); }
-      (existing || []).forEach(x => existingTexts.add(String(x.question_text || "").trim().toLowerCase()));
-      if (!existing || existing.length < 1000) break;
-    }
-    const seenBatch = new Set();
-    const fresh = importable.filter(q => {
-      const k = String(q.question || "").trim().toLowerCase();
-      if (existingTexts.has(k) || seenBatch.has(k)) return false;
-      seenBatch.add(k); return true;
-    });
-    if (!fresh.length) { vsImportBtn.disabled = false; return toast("Saare MCQ pehle se Question Bank me hain — duplicate nahi banaya"); }
-    const rows = fresh.map(q => ({
-      teacher_id: me.id, class_id: p.class_id, subject_id: p.subject_id || null, chapter_id: p.chapter_id || null,
-      qtype: "mcq_single", question_text: q.question,
-      options: q.options.map(o => ({ key: o.key, text: o.text })),
-      correct_answer: [q.answer], explanation: q.explanation || null,
-      ta_match_layout: String(q.question || "").startsWith("Match the following"),
-      marks: 1, difficulty: ["easy", "medium", "hard"].includes(q.difficulty) ? q.difficulty : "medium",
-      status: "published",
-    }));
-    const { data: insRows, error } = await sb.from("questions").insert(rows).select("id");
-    if (error) { vsImportBtn.disabled = false; return toast("Error: " + friendlyErr(error)); }
-    if (!insRows || insRows.length !== rows.length) { vsImportBtn.disabled = false; return toast("⚠️ Import poora nahi hua — Question Bank me jaanch lein", 6000); }
-    p.imported_at = new Date().toISOString();
-    const { data: updG, error: updErr } = await sb.from("studio_generations").update({ payload: p }).eq("id", g.id).select("id");
-    if (updErr || !updG || !updG.length) toast("⚠️ MCQ import ho gaye, par 'imported' nishan save nahi hua — dobara import dabane par duplicate check rok dega", 6500);
-    pickerCache.clear();
-    toast(`✅ ${rows.length} MCQs added to the Question Bank${importable.length > rows.length ? ` (${importable.length - rows.length} duplicate chhode)` : ""}`);
-    renderStudioResult();
-  };
-  const vsSaveBtn = document.getElementById("vs_savenotes");
-  if (vsSaveBtn) vsSaveBtn.onclick = async () => {
-    if (!p.class_id) return toast("No class was selected for this video — generate again with a class");
-    const bodyText = studioNotesBody(p);
-    if (!bodyText) return toast("No notes to save for this video");
-    const noteTitle = (p.video_title || g.video_title || "Video Notes") + " — Notes";
-    const { data: dupNotes, error: dupErr } = await sb.from("notes").select("id").eq("class_id", p.class_id).eq("title", noteTitle).limit(1);
-    if (dupErr) return toast("Duplicate check nahi ho paya: " + friendlyErr(dupErr));
-    if (dupNotes && dupNotes.length) return toast("Ye notes pehle se save hain — duplicate nahi banaya");
-    if (!(await taConfirm(`"${noteTitle}" notes class ke liye publish करें? Students ko turant dikhenge.`))) return;
-    const { data: insN, error } = await withBusy(vsSaveBtn, () => sb.from("notes").insert({
-      teacher_id: me.id, class_id: p.class_id, subject_id: p.subject_id || null, chapter_id: p.chapter_id || null,
-      title: noteTitle, body: bodyText, status: "published",
-    }).select("id")) || {};
-    if (error) return toast("Error: " + friendlyErr(error));
-    if (!insN || !insN.length) return toast("Notes save nahi hue — अनुमति जाँचें");
-    studyDataCache = null;
-    toast("📗 Notes saved — students can see them in the Notes section");
-  };
 }
