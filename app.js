@@ -3,7 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=16";
 import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, normalizePeriod, roundCurrency, formatPayNote, computeFeeStatus, createTTLStore, splitTTSChunks, parseSSEBuffer } from "./js/core.js?v=6";
 import { downloadCSV } from "./js/csv.js?v=3";
 import { fmtKB, compressImageFile, enhanceFilePicker } from "./js/media.js?v=2";
-import { applyBrandLogo } from "./js/branding.js?v=1";
+import { applyBrandLogo, resetBrandLogoProbe } from "./js/branding.js?v=2";
 import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, shareWhatsAppReport, cloudTTS, loadSnapshot, watchSnapshots, clearSnapshots, subscribeRealtime, unsubscribeRealtime } from "./js/enhancements.js?v=5";
 import { aiHTML } from "./js/ai-format.js?v=1";
 
@@ -1349,6 +1349,7 @@ async function renderManage() {
         const { error } = await sb.storage.from("images").upload("branding/logo.png", file, { upsert: true, contentType: file.type || "image/png" });
         if (error) throw error;
         try { localStorage.setItem("logo_v", String(Date.now())); } catch (_) {}
+        resetBrandLogoProbe();
         applyBrandLogo();
         toast("🏫 Logo updated — the new logo now shows across the app");
         renderManage();
