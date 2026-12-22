@@ -622,19 +622,19 @@ async function refreshMyClasses() {
 
 /* ---------------- Shell + tabs ---------------- */
 const TABHEAD = {
-  study: ["📚", "स्टडी मटेरियल", "नोट्स, PDF व वीडियो"],
-  tests: ["📝", "टेस्ट", "अभ्यास व परीक्षाएँ"],
-  fees: ["💰", "फ़ीस", "रिकॉर्ड व भुगतान"],
+  study: ["📚", "Study Material", "नोट्स, PDF व वीडियो"],
+  tests: ["📝", "Tests", "अभ्यास व परीक्षाएँ"],
+  fees: ["💰", "Fees", "रिकॉर्ड व भुगतान"],
   doubts: ["❓", "Doubts", "सवाल-जवाब"],
   tutor: ["✨", "AI Tutor", "कदम-दर-कदम समझें"],
   live: ["📺", "Live Class", "ऑनलाइन कक्षाएँ"],
   top: ["🏆", "Leaderboard", "टॉप छात्र"],
-  homework: ["📒", "होमवर्क", "आज के कार्य"],
-  attendance: ["✅", "उपस्थिति", "दैनिक रिकॉर्ड"],
-  timetable: ["🗓️", "समय-सारणी", "कक्षा का समय"],
-  notif: ["🔔", "सूचनाएँ", "ताज़ा अपडेट"],
-  manage: ["🛠️", "प्रबंध", "कक्षा, विषय व प्रश्न"],
-  users: ["👥", "उपयोगकर्ता", "छात्र व शिक्षक"],
+  homework: ["📒", "Homework", "आज के कार्य"],
+  attendance: ["✅", "Attendance", "दैनिक रिकॉर्ड"],
+  timetable: ["🗓️", "Timetable", "कक्षा का समय"],
+  notif: ["🔔", "Notifications", "ताज़ा अपडेट"],
+  manage: ["🛠️", "Manage", "कक्षा, विषय व प्रश्न"],
+  users: ["👥", "Users", "छात्र व शिक्षक"],
   studio: ["🎬", "Video Studio", "YouTube → नोट्स व MCQ"],
 };
 function setPageHead() {
@@ -858,6 +858,24 @@ async function renderHome() {
     const attPct = attTotal ? Math.round((attPresent / attTotal) * 100) : null;
     const attemptedIds = new Set((attempts || []).map(a => a.test_id));
     const liveIds = new Set((liveAtts || []).map(a => a.test_id));
+    // v128: Home ki "tests done" ginti Tests page ke Done jaisi hi —
+    // submitted ho, adhura retake na ho, best attempt ki jaanch baaki na ho.
+    // Pehle Home sirf submitted ginata tha, isliye 88/88 vs Done 83 jaisa
+    // mel-na-khata aakda dikhta tha.
+    let homePendingIds = new Set();
+    try {
+      const subIds = (attempts || []).map(a => a.id);
+      if (subIds.length) {
+        const { data: pendRows } = await sb.from("attempt_responses")
+          .select("attempt_id").in("attempt_id", subIds)
+          .is("is_correct", null).not("answer", "is", null);
+        (pendRows || []).forEach(r => homePendingIds.add(r.attempt_id));
+      }
+    } catch (_) { /* jaanch-baaki na mile to submitted hi done gina jayega */ }
+    if (mySeq !== navSeq) return;
+    const bestAttOf = {};
+    (attempts || []).forEach(a => { const b = bestAttOf[a.test_id]; if (!b || (+a.percent || 0) > (+b.percent || 0)) bestAttOf[a.test_id] = a; });
+    const homeDoneCount = (pubTests || []).filter(t => bestAttOf[t.id] && !liveIds.has(t.id) && !homePendingIds.has(bestAttOf[t.id].id)).length;
     const upcoming = (pubTests || []).filter(t => enrolledIds.includes(t.class_id) && !attemptedIds.has(t.id) && !liveIds.has(t.id))
       .sort((a, b) => (a.starts_at ? new Date(a.starts_at).getTime() : Infinity) - (b.starts_at ? new Date(b.starts_at).getTime() : Infinity));
     const nextTest = upcoming[0] || null;
@@ -877,7 +895,7 @@ async function renderHome() {
           <div class="pw-hero-name">${esc(profile.full_name)}</div>
           <div class="pw-hero-badges">
             <span class="pw-batch-pill">🎓 ${clsNames ? esc(clsNames) : "Target Academy"}</span>
-            <span class="pw-batch-pill">⚡ ${attemptedIds.size}/${(pubTests || []).length} tests done</span>
+            <span class="pw-batch-pill">⚡ ${homeDoneCount}/${(pubTests || []).length} tests done</span>
           </div>
         </div>
         <span class="pw-hero-chev">›</span>
@@ -3758,6 +3776,7 @@ async function renderTests(force, filterOnly = false) {
             <button type="button" class="chip ${testFilterStatus === "done" ? "on" : ""}" data-tst="done">✅ Done (${doneCount})</button>
           `}
         </div>
+        ${isStaff() ? "" : `<p class="muted txt-xs mt-8 mb-0">Pending = test abhi diya nahi, adhura retake chal raha hai, ya likhit jawabon ki jaanch baaki hai. Done = submit ho gaya aur kuch baaki nahi.</p>`}
       </div>
       ${(testSearch.trim() || testFilterSubj || (!isStaff() && testFilterStatus !== "all")) ? `<div class="card" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center; gap:8px"><span class="muted">🔍 Filter applied — showing ${filteredTests.length} of ${totalCount} tests</span><button type="button" class="light small" id="testClearFilters">✖ Clear filters</button></div>` : ""}
       ${groupedTests()}
@@ -4476,7 +4495,7 @@ function confirmStartTest(test, myAttempts) {
   ov.className = "pal-overlay";
   ov.innerHTML = `<div class="pal-sheet">
     <div class="pal-head"><b>📝 ${esc(test.title)}</b><button class="light small" id="csClose">✕</button></div>
-    <div class="drow"><span class="dl">Mode</span><span class="dv">${test.instant_feedback ? "⚡ Practice — उत्तर चुनते ही सही/गलत + व्याख्या (multi-select में Check Answer दबाने के बाद), final उत्तर बदल नहीं सकते" : "🎓 Exam — सही उत्तर Submit के बाद दिखेंगे"}</span></div>
+    <div class="drow"><span class="dl">Mode</span><span class="dv">${test.instant_feedback ? "⚡ Practice — उत्तर चुनते ही सही/गलत + व्याख्या (multi-select में Check Answer दबाने के बाद)" : "🎓 Exam — सही उत्तर Submit के बाद दिखेंगे"}</span></div>
     <div class="drow"><span class="dl">Questions</span><span class="dv" id="csQCount">…</span></div>
     <div class="drow"><span class="dl">Total Marks</span><span class="dv">${test.total_marks}</span></div>
     <div class="drow"><span class="dl">Time</span><span class="dv">${isUnlimitedTime(test.duration_minutes) ? "Unlimited" : test.duration_minutes + " min"}</span></div>
@@ -4807,6 +4826,10 @@ function updateRunMeta() {
   if (pos) pos.textContent = `प्रश्न ${run.idx + 1} / ${total}`;
   const bar = document.getElementById("runProg");
   if (bar) bar.style.width = (total ? (n / total) * 100 : 0) + "%";
+  // v128: List button ki ginti bhi turant — pehle jawab dene ke baad
+  // button purani ginti dikhata tha, agle question par jaane se theek hoti thi.
+  const pal = document.getElementById("qPal");
+  if (pal) pal.textContent = `🔢 List — Answered ${n}/${total}`;
 }
 function qAnswered(q) {
   const a = run.answers.get(q.question_id);
@@ -5718,16 +5741,16 @@ async function renderProfile() {
       <div class="menu-item"><span class="mi">👨‍🏫</span>Director<span class="arr">Ashutosh Kumar</span></div>
     </div>
     <div class="card"><h3>🔗 Quick Access</h3>
-      ${row("fees", "💰", "#fff4cf", "फ़ीस विवरण", "फ़ीस की स्थिति और रिकॉर्ड")}
-      ${row("attendance", "✅", "#e2f4ec", "उपस्थिति रिपोर्ट", "मेरी हाज़िरी का हाल")}
-      ${row("tests", "📝", "#e8f1fe", "परिणाम", "दिए गए टेस्ट और नंबर")}
-      ${row("homework", "📒", "#e2f4ec", "होमवर्क", "शिक्षकों के असाइनमेंट")}
-      ${row("doubts", "❓", "#fdecea", "मेरे Doubts", "सवाल पूछें, जवाब पाएँ")}
+      ${row("fees", "💰", "#fff4cf", "Fee Details", "फ़ीस की स्थिति और रिकॉर्ड")}
+      ${row("attendance", "✅", "#e2f4ec", "Attendance Report", "मेरी हाज़िरी का हाल")}
+      ${row("tests", "📝", "#e8f1fe", "Results", "दिए गए टेस्ट और नंबर")}
+      ${row("homework", "📒", "#e2f4ec", "Homework", "शिक्षकों के असाइनमेंट")}
+      ${row("doubts", "❓", "#fdecea", "My Doubts", "सवाल पूछें, जवाब पाएँ")}
       ${row("tutor", "🤖", "#efe7fd", "AI Tutor", "कदम-दर-कदम सीखें")}
       ${row("studio", "🎬", "#fdecea", "Video Studio", "YouTube video से अपने notes और MCQ बनाएँ")}
       ${row("live", "📺", "#fdecea", "Live Class", "आने वाली लाइव कक्षाएँ")}
       ${row("timetable", "🗓️", "#e8f1fe", "Timetable", "क्लास का समय")}
-      ${row("notif", "🔔", "#fff4cf", "नोटिफ़िकेशन", "सभी ताज़ा अपडेट")}
+      ${row("notif", "🔔", "#fff4cf", "Notifications", "सभी ताज़ा अपडेट")}
     </div>
     <div class="card" id="profSettings"><h3>⚙️ Settings — Phone Notifications</h3>
       ${pushSupported()
