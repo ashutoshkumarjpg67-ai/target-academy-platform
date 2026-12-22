@@ -1,6 +1,7 @@
 import { createClient } from "./vendor/supabase-2.89.0.js"; // v93: local pinned bundle (SW precache) — CDN round-trip gaya
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=16";
-import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, normalizePeriod, roundCurrency, formatPayNote, computeFeeStatus, createTTLStore, splitTTSChunks, parseSSEBuffer } from "./js/core.js?v=6";
+import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, friendlyAuthErr, canAccessTab, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, normalizePeriod, roundCurrency, formatPayNote, computeFeeStatus, createTTLStore, splitTTSChunks, parseSSEBuffer } from "./js/core.js?v=7";
+import { icon } from "./js/icons.js?v=1";
 import { applyBrandLogo, resetBrandLogoProbe } from "./js/branding.js?v=2";
 import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, shareWhatsAppReport, cloudTTS, loadSnapshot, watchSnapshots, clearSnapshots, subscribeRealtime, unsubscribeRealtime } from "./js/enhancements.js?v=5";
 
@@ -123,42 +124,62 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
    me chup-chaap dismiss ho jata tha, Submit dead lagta tha. */
 function taConfirm(message, opts = {}) {
   return new Promise((resolve) => {
+    const opener = document.activeElement;
     const ov = document.createElement("div");
     ov.className = "pal-overlay";
-    ov.innerHTML = `<div class="pal-sheet" role="alertdialog" aria-modal="true">
+    ov.innerHTML = `<div class="pal-sheet" role="alertdialog" aria-modal="true" aria-label="${esc(opts.title || "पक्का करें")}">
       <div class="pal-head"><b>${esc(opts.title || "पक्का करें • Confirm")}</b></div>
       <p style="white-space:pre-line; line-height:1.6; margin:14px 0">${esc(message)}</p>
-      <button class="gold w-full" data-tac-ok>${esc(opts.okText || "✅ Yes, Continue")}</button>
-      <button class="light w-full mt-sm" data-tac-cancel>${esc(opts.cancelText || "Cancel")}</button>
+      <button type="button" class="gold w-full" data-tac-ok>${esc(opts.okText || "हाँ, आगे बढ़ें • Continue")}</button>
+      <button type="button" class="light w-full mt-sm" data-tac-cancel>${esc(opts.cancelText || "रद्द करें • Cancel")}</button>
     </div>`;
     document.body.appendChild(ov);
-    const done = (v) => { ov.remove(); if (!v) toast("रद्द किया गया — कोई बदलाव नहीं हुआ"); resolve(v); };
-    ov.querySelector("[data-tac-ok]").onclick = () => done(true);
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); done(false); } };
+    const done = (v) => {
+      document.removeEventListener("keydown", onKey);
+      ov.remove();
+      try { if (opener && typeof opener.focus === "function" && document.body.contains(opener)) opener.focus(); } catch (_) {}
+      if (!v) toast("रद्द किया गया — कोई बदलाव नहीं हुआ");
+      resolve(v);
+    };
+    document.addEventListener("keydown", onKey);
+    const okBtn = ov.querySelector("[data-tac-ok]");
+    okBtn.onclick = () => done(true);
     ov.querySelector("[data-tac-cancel]").onclick = () => done(false);
     ov.onclick = (e) => { if (e.target === ov) done(false); };
+    setTimeout(() => { try { okBtn.focus(); } catch (_) {} }, 20);
   });
 }
 /* v98: modal text-input (native prompt() ka badal) + double-submit guard. */
 function taPrompt(message, def = "", opts = {}) {
   return new Promise((resolve) => {
+    const opener = document.activeElement;
     const ov = document.createElement("div");
     ov.className = "pal-overlay";
-    ov.innerHTML = `<div class="pal-sheet" role="dialog" aria-modal="true">
+    ov.innerHTML = `<div class="pal-sheet" role="dialog" aria-modal="true" aria-label="${esc(opts.title || "लिखें")}">
       <div class="pal-head"><b>${esc(opts.title || "लिखें • Enter")}</b></div>
       <p style="white-space:pre-line; line-height:1.6; margin:14px 0 8px">${esc(message)}</p>
       ${opts.multiline ? `<textarea data-tap-in rows="4" style="width:100%"></textarea>` : `<input data-tap-in style="width:100%" ${opts.type ? `type="${esc(opts.type)}"` : ""}>`}
-      <button class="gold w-full mt-10" data-tap-ok>${esc(opts.okText || "✅ OK")}</button>
-      <button class="light w-full mt-sm" data-tap-cancel>Cancel</button>
+      <button type="button" class="gold w-full mt-10" data-tap-ok>${esc(opts.okText || "सेव करें • OK")}</button>
+      <button type="button" class="light w-full mt-sm" data-tap-cancel>रद्द करें • Cancel</button>
     </div>`;
     document.body.appendChild(ov);
     const inp = ov.querySelector("[data-tap-in]");
     inp.value = def == null ? "" : String(def);
     setTimeout(() => { try { inp.focus(); inp.select(); } catch (_) {} }, 30);
-    const done = (v) => { ov.remove(); if (v === null) toast("रद्द किया गया — कोई बदलाव नहीं हुआ"); resolve(v); };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); done(null); } };
+    const done = (v) => {
+      document.removeEventListener("keydown", onKey);
+      ov.remove();
+      try { if (opener && typeof opener.focus === "function" && document.body.contains(opener)) opener.focus(); } catch (_) {}
+      if (v === null) toast("रद्द किया गया — कोई बदलाव नहीं हुआ");
+      resolve(v);
+    };
+    document.addEventListener("keydown", onKey);
     ov.querySelector("[data-tap-ok]").onclick = () => done(inp.value);
     ov.querySelector("[data-tap-cancel]").onclick = () => done(null);
     ov.onclick = (e) => { if (e.target === ov) done(null); };
-    inp.onkeydown = (e) => { if (e.key === "Enter" && !opts.multiline) done(inp.value); if (e.key === "Escape") done(null); };
+    inp.onkeydown = (e) => { if (e.key === "Enter" && !opts.multiline) done(inp.value); };
   });
 }
 async function withBusy(btn, fn) {
@@ -244,7 +265,11 @@ async function subjectNameOf(subjectId) {
   return sj ? sj.name + (sj.name_hi && sj.name_hi.trim().toLowerCase() !== sj.name.trim().toLowerCase() ? " \u2022 " + sj.name_hi : "") : "";
 }
 function showLoadError(title, retryFn, err) {
-  $app.innerHTML = `<div class="card"><h3>${esc(title)}</h3><p class="muted">डेटा लोड नहीं हो पाया — इंटरनेट जाँचकर दोबारा प्रयास करें। यह खाली सूची नहीं है।${err ? `<br><span class="txt-sm">कारण: ${esc(friendlyErr(err))}</span>` : ""}</p><button class="gold w-full" id="loadRetry">Try Again</button></div>`;
+  $app.innerHTML = `<div class="card error-state" role="alert">
+    <div class="er-head"><span class="er-ic">${icon("alert")}</span><span>${esc(title)}</span></div>
+    <p class="muted m-0">डेटा लोड नहीं हो पाया — इंटरनेट कनेक्शन जाँचकर दोबारा प्रयास करें।${err ? `<br><span class="txt-sm">विवरण: ${esc(friendlyErr(err))}</span>` : ""}</p>
+    <button type="button" class="gold w-full" id="loadRetry">${icon("refresh")} दोबारा प्रयास करें • Try Again</button>
+  </div>`;
   const b = document.getElementById("loadRetry"); if (b) b.onclick = retryFn;
 }
 const aiQuotaHit = (err) => !!err && err.context && err.context.status === 429;
@@ -377,65 +402,144 @@ setTimeout(hideSplash, 1200);
 
 const roleName = (r) => ({admin:"Admin", teacher:"Teacher", student:"Student", parent:"Parent"}[r] || r);
 
-/* ---------------- Auth screens ---------------- */
+/* ---------------- Auth screens (Phase 1 Professional EdTech UX) ---------------- */
 let authRole = "student";
+const AUTH_ROLE_NOTES = {
+  student: "छात्र पोर्टल • Notes, Tests, Homework, Attendance और AI Tutor के लिए लॉगिन करें।",
+  teacher: "शिक्षक पोर्टल • कक्षा प्रबंधन, उपस्थिति, होमवर्क, टेस्ट और उत्तर जाँच के लिए लॉगिन करें।",
+  admin: "एडमिन कंसोल • छात्र, शिक्षक, फ़ीस और अकादमी प्रबंधन के लिए लॉगिन करें।",
+};
 function renderAuth(mode = "login") {
   hideSplash();
   document.body.classList.add("auth-mode");
   $tabbar.classList.add("hidden"); $logout.classList.add("hidden"); if ($bell) $bell.classList.add("hidden"); if ($cmdBtn) $cmdBtn.classList.add("hidden");
-  const roleTabs = `
-    <div class="role-tabs" id="roleTabs">
-      ${[["student", "Student"], ["teacher", "Teacher"], ["admin", "Admin"]].map(([r, l]) => `<button type="button" class="rtab ${authRole === r ? "on" : ""}" data-role="${r}">${l}</button>`).join("")}
-    </div>`;
+  const isLogin = mode === "login";
+  const roleTabs = isLogin ? `
+    <div class="role-tabs" id="roleTabs" role="tablist" aria-label="भूमिका चुनें • Select Role">
+      ${[["student", "Student"], ["teacher", "Teacher"], ["admin", "Admin"]].map(([r, l]) => `<button type="button" role="tab" aria-selected="${authRole === r}" class="rtab ${authRole === r ? "on" : ""}" data-role="${r}">${l}</button>`).join("")}
+    </div>
+    <p class="auth-role-note" id="authRoleNote">${esc(AUTH_ROLE_NOTES[authRole] || AUTH_ROLE_NOTES.student)}</p>` : `
+    <p class="auth-role-note">नया खाता <b>छात्र (Student)</b> के रूप में बनता है — शिक्षक या एडमिन खाता अकादमी द्वारा बनाया जाता है।</p>`;
   $app.innerHTML = `
     <div class="auth-wrap">
       <div class="auth-brand">
         <img src="icon.svg?v=31" alt="Target Academy logo" class="auth-logo brand-logo" data-zoom="icon.svg?v=31">
         <h1 class="ab-name">Target Academy</h1>
-        <div class="ab-sub">Manikpur, Gopalganj</div>
+        <div class="ab-sub">Manikpur, Gopalganj • बिहार बोर्ड (कक्षा 3–12)</div>
       </div>
       <div class="card auth-card">
-        <h3 class="auth-h">${mode === "login" ? "Login" : "Create Account"}</h3>
+        <h3 class="auth-h">${isLogin ? "लॉगिन करें • Login" : "नया खाता बनाएँ • Create Account"}</h3>
         ${roleTabs}
-        ${mode === "signup" ? `<label>Full Name</label><input id="f_name" autocomplete="name" placeholder="e.g. Ravi Kumar">` : ""}
-        <label>Email</label>
-        <input id="f_email" type="email" autocomplete="email" placeholder="you@example.com">
-        <label>Password</label>
-        <div class="pw-wrap"><input id="f_pass" type="password" autocomplete="${mode === "login" ? "current-password" : "new-password"}" placeholder="••••••••"><button type="button" class="pw-eye" id="pwEye" aria-label="Show password">👁️</button></div>
-        ${mode === "login" ? `<div class="auth-row"><span class="muted txt-sm">You will stay logged in</span><button type="button" class="link" id="authForgot">Forgot Password?</button></div>` : ""}
-        <div class="error" id="authErr"></div>
-        <button class="gold w-full" id="authGo">${mode === "login" ? "Login" : "Create Account"}</button>
-        <div class="auth-or"><span>or</span></div>
-        <button type="button" class="btn-outline w-full" id="authSwap">${mode === "login" ? "Create Account" : "Login"}</button>
-        <p class="muted mt-md ta-center txt-xs">New account will be created as a student.</p>
+        <form id="authForm" novalidate>
+          ${!isLogin ? `<label for="f_name">पूरा नाम • Full Name</label><input id="f_name" autocomplete="name" placeholder="जैसे: रवि कुमार" required>` : ""}
+          <label for="f_email">ईमेल • Email</label>
+          <input id="f_email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" required>
+          <label for="f_pass">पासवर्ड • Password</label>
+          <div class="pw-wrap">
+            <input id="f_pass" type="password" autocomplete="${isLogin ? "current-password" : "new-password"}" placeholder="${isLogin ? "अपना पासवर्ड लिखें" : "कम से कम 6 अक्षर"}" required>
+            <button type="button" class="pw-eye" id="pwEye" aria-label="पासवर्ड दिखाएँ • Show password" aria-pressed="false">${icon("eye")}</button>
+          </div>
+          ${isLogin ? `<div class="auth-row"><span class="muted txt-sm">आपका सेशन सुरक्षित रहेगा</span><button type="button" class="link" id="authForgot">पासवर्ड भूल गए? • Forgot?</button></div>` : ""}
+          <div class="error" id="authErr" role="alert" aria-live="assertive"></div>
+          <button type="submit" class="gold w-full" id="authGo">${isLogin ? "लॉगिन करें • Login" : "खाता बनाएँ • Create Account"}</button>
+        </form>
+        <div class="auth-or"><span>या • or</span></div>
+        <button type="button" class="btn-outline w-full" id="authSwap">${isLogin ? "नया छात्र खाता बनाएँ • Create Account" : "पहले से खाता है? लॉगिन करें • Login"}</button>
       </div>
     </div>`;
   applyBrandLogo();
-  $app.querySelectorAll(".rtab").forEach(b => b.onclick = () => { authRole = b.dataset.role; renderAuth(mode); });
-  document.getElementById("pwEye").onclick = () => { const p = document.getElementById("f_pass"); p.type = p.type === "password" ? "text" : "password"; };
-  document.getElementById("authSwap").onclick = () => renderAuth(mode === "login" ? "signup" : "login");
+  $app.querySelectorAll(".rtab").forEach(b => b.onclick = () => {
+    authRole = b.dataset.role;
+    $app.querySelectorAll(".rtab").forEach(x => {
+      const on = x.dataset.role === authRole;
+      x.classList.toggle("on", on);
+      x.setAttribute("aria-selected", String(on));
+    });
+    const note = document.getElementById("authRoleNote");
+    if (note) note.textContent = AUTH_ROLE_NOTES[authRole] || AUTH_ROLE_NOTES.student;
+  });
+  const pwEye = document.getElementById("pwEye");
+  if (pwEye) pwEye.onclick = () => {
+    const p = document.getElementById("f_pass");
+    if (!p) return;
+    const showing = p.type === "password";
+    p.type = showing ? "text" : "password";
+    pwEye.setAttribute("aria-pressed", String(showing));
+    pwEye.setAttribute("aria-label", showing ? "पासवर्ड छुपाएँ • Hide password" : "पासवर्ड दिखाएँ • Show password");
+    pwEye.innerHTML = icon(showing ? "eyeOff" : "eye");
+  };
+  document.getElementById("authSwap").onclick = () => renderAuth(isLogin ? "signup" : "login");
+  const clearInvalid = () => $app.querySelectorAll("#authForm input").forEach(i => i.removeAttribute("aria-invalid"));
+  $app.querySelectorAll("#authForm input").forEach(i => i.addEventListener("input", () => {
+    i.removeAttribute("aria-invalid");
+    const err = document.getElementById("authErr");
+    if (err && err.textContent) err.textContent = "";
+  }));
   const forgot = document.getElementById("authForgot");
   if (forgot) forgot.onclick = async () => {
-    const email = document.getElementById("f_email").value.trim();
+    if (forgot.disabled) return;
+    const emailEl = document.getElementById("f_email");
+    const email = (emailEl?.value || "").trim();
     const err = document.getElementById("authErr");
-    if (!email) { err.textContent = "पहले अपना ईमेल लिखें"; return; }
+    clearInvalid();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      err.textContent = "कृपया पहले अपना सही ईमेल पता लिखें।";
+      if (emailEl) { emailEl.setAttribute("aria-invalid", "true"); emailEl.focus(); }
+      return;
+    }
     err.textContent = "";
-    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
-    if (error) { err.textContent = error.message; return; }
-    toast("📧 पासवर्ड बदलने का लिंक आपके ईमेल पर भेज दिया गया है");
-  };
-  document.getElementById("authGo").onclick = async () => {
-    const email = document.getElementById("f_email").value.trim();
-    const pass = document.getElementById("f_pass").value;
-    const err = document.getElementById("authErr");
-    err.textContent = "";
+    const orig = forgot.textContent;
+    forgot.disabled = true; forgot.textContent = "भेज रहे हैं…";
     try {
-      if (mode === "signup") {
-        const name = document.getElementById("f_name").value.trim();
-        if (!name) throw new Error("कृपया अपना पूरा नाम लिखें");
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+      if (error && /rate limit|too many|network|fetch/i.test(error.message || "")) {
+        err.textContent = friendlyAuthErr(error, "login");
+        return;
+      }
+      toast("यदि यह ईमेल पंजीकृत है, तो पासवर्ड रीसेट लिंक इनबॉक्स में भेज दिया गया है।", 4500);
+    } catch (e) {
+      err.textContent = friendlyAuthErr(e, "login");
+    } finally {
+      forgot.disabled = false; forgot.textContent = orig;
+    }
+  };
+  const form = document.getElementById("authForm");
+  if (form) form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const goBtn = document.getElementById("authGo");
+    if (!goBtn || goBtn.disabled) return;
+    const nameEl = document.getElementById("f_name");
+    const emailEl = document.getElementById("f_email");
+    const passEl = document.getElementById("f_pass");
+    const name = (nameEl?.value || "").trim();
+    const email = (emailEl?.value || "").trim();
+    const pass = passEl?.value || "";
+    const err = document.getElementById("authErr");
+    clearInvalid();
+    err.textContent = "";
+    if (!isLogin && name.length < 2) {
+      err.textContent = "कृपया अपना पूरा नाम लिखें।";
+      if (nameEl) { nameEl.setAttribute("aria-invalid", "true"); nameEl.focus(); }
+      return;
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      err.textContent = "कृपया सही ईमेल पता लिखें।";
+      if (emailEl) { emailEl.setAttribute("aria-invalid", "true"); emailEl.focus(); }
+      return;
+    }
+    if (!pass || (!isLogin && pass.length < 6)) {
+      err.textContent = isLogin ? "कृपया अपना पासवर्ड लिखें।" : "पासवर्ड कम से कम 6 अक्षरों का रखें।";
+      if (passEl) { passEl.setAttribute("aria-invalid", "true"); passEl.focus(); }
+      return;
+    }
+    const orig = goBtn.textContent;
+    goBtn.disabled = true;
+    goBtn.textContent = isLogin ? "लॉगिन हो रहा है…" : "खाता बन रहा है…";
+    try {
+      if (!isLogin) {
         const { error } = await sb.auth.signUp({ email, password: pass, options: { data: { full_name: name } } });
         if (error) throw error;
-        toast("Account created! Now log in (if email confirmation is asked, check your inbox)");
+        toast("खाता बन गया! अब लॉगिन करें (यदि ईमेल पुष्टि माँगे तो इनबॉक्स जाँचें)", 4500);
         renderAuth("login");
       } else {
         pendingRoleHint = authRole;
@@ -443,7 +547,12 @@ function renderAuth(mode = "login") {
         if (error) throw error;
         await boot();
       }
-    } catch (e) { pendingRoleHint = null; err.textContent = e.message; }
+    } catch (e) {
+      pendingRoleHint = null;
+      err.textContent = friendlyAuthErr(e, mode);
+    } finally {
+      if (document.body.contains(goBtn)) { goBtn.disabled = false; goBtn.textContent = orig; }
+    }
   };
 }
 
@@ -528,42 +637,43 @@ async function boot() {
   });
 }
 
-/* v123: Spotlight Quick Jump Command Palette (Ctrl+K / Cmd+K / Topbar 🔍) */
+/* v123 / Phase 1: Spotlight Quick Jump Command Palette (Ctrl+K / Cmd+K / Topbar Search) */
 function openCommandPalette() {
   if (!me || !profile || run || document.getElementById("taCmdOverlay")) return;
+  const opener = document.activeElement;
   const staff = isStaff();
   const isAdmin = profile.role === "admin";
   const items = [
-    { ic: "🏠", label: "Dashboard • होम", kw: "home dashboard मुख्य", go: () => { tab = "home"; renderShell(); } },
-    { ic: "📚", label: "Study • अध्ययन सामग्री", kw: "study notes pdf video chapter नोट्स", go: () => { tab = "study"; renderShell(); } },
-    { ic: "📝", label: "Tests • ऑनलाइन टेस्ट", kw: "tests exam quiz practice टेस्ट परीक्षा", go: () => { tab = "tests"; renderShell(); } },
-    { ic: "💰", label: "Fees • फ़ीस प्रबंधन", kw: "fees payment due receipt फ़ीस बकाया", go: () => { tab = "fees"; renderShell(); } },
+    { ic: icon("home"), label: "Dashboard • होम", kw: "home dashboard मुख्य", go: () => { tab = "home"; renderShell(); } },
+    { ic: icon("study"), label: "Study • अध्ययन सामग्री", kw: "study notes pdf video chapter नोट्स", go: () => { tab = "study"; renderShell(); } },
+    { ic: icon("tests"), label: "Tests • ऑनलाइन टेस्ट", kw: "tests exam quiz practice टेस्ट परीक्षा", go: () => { tab = "tests"; renderShell(); } },
+    { ic: icon("fees"), label: "Fees • फ़ीस प्रबंधन", kw: "fees payment due receipt फ़ीस बकाया", go: () => { tab = "fees"; renderShell(); } },
     ...(staff ? [
-      { ic: "➕", label: "New Fee • नई फ़ीस बनाएँ", kw: "create fee new billing नई फ़ीस", go: () => { _pendingFeeTab = "create"; tab = "fees"; renderShell(); } },
-      { ic: "🛠️", label: "Manage • कक्षा व प्रश्न बैंक", kw: "manage classes question bank notice", go: () => { tab = "manage"; renderShell(); } },
-      { ic: "✏️", label: "Grading • उत्तर जाँच", kw: "grading check subjective marks जाँच", go: () => { tab = "grading"; renderShell(); } },
+      { ic: icon("plus"), label: "New Fee • नई फ़ीस बनाएँ", kw: "create fee new billing नई फ़ीस", go: () => { _pendingFeeTab = "create"; tab = "fees"; renderShell(); } },
+      { ic: icon("manage"), label: "Manage • कक्षा व प्रश्न बैंक", kw: "manage classes question bank notice", go: () => { tab = "manage"; renderShell(); } },
+      { ic: icon("grading"), label: "Grading • उत्तर जाँच", kw: "grading check subjective marks जाँच", go: () => { tab = "grading"; renderShell(); } },
     ] : []),
     ...(isAdmin ? [
-      { ic: "👥", label: "Users • छात्र व स्टाफ़", kw: "users students add student छात्र", go: () => { tab = "users"; renderShell(); } },
+      { ic: icon("users"), label: "Users • छात्र व स्टाफ़", kw: "users students add student छात्र", go: () => { tab = "users"; renderShell(); } },
     ] : []),
-    { ic: "✅", label: "Attendance • उपस्थिति", kw: "attendance present absent उपस्थिति", go: () => { tab = "attendance"; renderShell(); } },
-    { ic: "📒", label: "Homework • गृहकार्य", kw: "homework assignment गृहकार्य", go: () => { tab = "homework"; renderShell(); } },
-    { ic: "📺", label: "Live Class • लाइव कक्षा", kw: "live class meet लाइव", go: () => { tab = "live"; renderShell(); } },
-    { ic: "🗓️", label: "Timetable • समय-सारणी", kw: "timetable schedule समय", go: () => { tab = "timetable"; renderShell(); } },
-    { ic: "❓", label: "Doubts • प्रश्न व संदेह", kw: "doubts ask question सवाल", go: () => { tab = "doubts"; renderShell(); } },
-    { ic: "🤖", label: "AI Tutor • एआई शिक्षक", kw: "ai tutor helper chat एआई", go: () => { tab = "tutor"; renderShell(); } },
-    { ic: "🎬", label: "Video Studio • वीडियो स्टूडियो", kw: "video studio youtube mcq", go: () => { tab = "studio"; renderShell(); } },
-    { ic: "🏆", label: "Leaderboard • लीडरबोर्ड", kw: "leaderboard rank top रैंक", go: () => { tab = "top"; renderShell(); } },
-    { ic: "🔔", label: "Notices • सूचनाएँ", kw: "notices notifications bell सूचना", go: () => { tab = "notif"; renderShell(); } },
-    { ic: "🌗", label: "Toggle Dark / Light Mode", kw: "theme dark light mode थीम डार्क", go: () => { const tb = document.getElementById("themeBtn"); if (tb) tb.click(); } },
-    { ic: staff ? "☰" : "👤", label: staff ? "More • अन्य सेटिंग्स" : "Profile • प्रोफ़ाइल", kw: "profile account more settings प्रोफ़ाइल", go: () => { tab = staff ? "more" : "profile"; renderShell(); } },
+    { ic: icon("attendance"), label: "Attendance • उपस्थिति", kw: "attendance present absent उपस्थिति", go: () => { tab = "attendance"; renderShell(); } },
+    { ic: icon("homework"), label: "Homework • गृहकार्य", kw: "homework assignment गृहकार्य", go: () => { tab = "homework"; renderShell(); } },
+    { ic: icon("live"), label: "Live Class • लाइव कक्षा", kw: "live class meet लाइव", go: () => { tab = "live"; renderShell(); } },
+    { ic: icon("timetable"), label: "Timetable • समय-सारणी", kw: "timetable schedule समय", go: () => { tab = "timetable"; renderShell(); } },
+    { ic: icon("doubts"), label: "Doubts • प्रश्न व संदेह", kw: "doubts ask question सवाल", go: () => { tab = "doubts"; renderShell(); } },
+    { ic: icon("tutor"), label: "AI Tutor • एआई शिक्षक", kw: "ai tutor helper chat एआई", go: () => { tab = "tutor"; renderShell(); } },
+    { ic: icon("studio"), label: "Video Studio • वीडियो स्टूडियो", kw: "video studio youtube mcq", go: () => { tab = "studio"; renderShell(); } },
+    { ic: icon("top"), label: "Leaderboard • लीडरबोर्ड", kw: "leaderboard rank top रैंक", go: () => { tab = "top"; renderShell(); } },
+    { ic: icon("notif"), label: "Notices • सूचनाएँ", kw: "notices notifications bell सूचना", go: () => { tab = "notif"; renderShell(); } },
+    { ic: icon("moon"), label: "Toggle Dark / Light Mode", kw: "theme dark light mode थीम डार्क", go: () => { const tb = document.getElementById("themeBtn"); if (tb) tb.click(); } },
+    { ic: icon(staff ? "more" : "profile"), label: staff ? "More • अन्य सेटिंग्स" : "Profile • प्रोफ़ाइल", kw: "profile account more settings प्रोफ़ाइल", go: () => { tab = staff ? "more" : "profile"; renderShell(); } },
   ];
   const ov = document.createElement("div");
   ov.id = "taCmdOverlay";
   ov.className = "cmd-overlay";
   ov.innerHTML = `<div class="cmd-dialog" role="dialog" aria-modal="true" aria-label="Quick Jump">
     <div class="cmd-head">
-      <span aria-hidden="true">🔍</span>
+      <span aria-hidden="true">${icon("search")}</span>
       <input type="search" id="taCmdInput" placeholder="कहीं भी तुरंत जाएँ — Fees, Tests, Study, Dark Mode…" autocomplete="off">
       <button type="button" class="cmd-esc" id="taCmdClose">ESC</button>
     </div>
@@ -575,7 +685,11 @@ function openCommandPalette() {
   const list = ov.querySelector("#taCmdList");
   let activeIdx = 0;
   let shown = items;
-  const close = () => { document.removeEventListener("keydown", onKey); ov.remove(); };
+  const close = () => {
+    document.removeEventListener("keydown", onKey);
+    ov.remove();
+    try { if (opener && typeof opener.focus === "function" && document.body.contains(opener)) opener.focus(); } catch (_) {}
+  };
   const runSel = (idx) => { const it = shown[idx]; if (!it) return; close(); it.go(); };
   const paint = () => {
     const q = (inp.value || "").trim().toLowerCase();
@@ -642,22 +756,23 @@ async function refreshMyClasses() {
   } catch (_) {}
 }
 
-/* ---------------- Shell + tabs ---------------- */
+/* ---------------- Shell + tabs (Phase 1 SVG Navigation & Role Guard) ---------------- */
 const TABHEAD = {
-  study: ["📚", "Study Material", "नोट्स, PDF व वीडियो"],
-  tests: ["📝", "Tests", "अभ्यास व परीक्षाएँ"],
-  fees: ["💰", "Fees", "रिकॉर्ड व भुगतान"],
-  doubts: ["❓", "Doubts", "सवाल-जवाब"],
-  tutor: ["✨", "AI Tutor", "कदम-दर-कदम समझें"],
-  live: ["📺", "Live Class", "ऑनलाइन कक्षाएँ"],
-  top: ["🏆", "Leaderboard", "टॉप छात्र"],
-  homework: ["📒", "Homework", "आज के कार्य"],
-  attendance: ["✅", "Attendance", "दैनिक रिकॉर्ड"],
-  timetable: ["🗓️", "Timetable", "कक्षा का समय"],
-  notif: ["🔔", "Notifications", "ताज़ा अपडेट"],
-  manage: ["🛠️", "Manage", "कक्षा, विषय व प्रश्न"],
-  users: ["👥", "Users", "छात्र व शिक्षक"],
-  studio: ["🎬", "Video Studio", "YouTube → नोट्स व MCQ"],
+  study: ["study", "Study Material", "नोट्स, PDF व वीडियो"],
+  tests: ["tests", "Tests", "अभ्यास व परीक्षाएँ"],
+  fees: ["fees", "Fees", "रिकॉर्ड व भुगतान"],
+  doubts: ["doubts", "Doubts", "सवाल-जवाब"],
+  tutor: ["tutor", "AI Tutor", "कदम-दर-कदम समझें"],
+  live: ["live", "Live Class", "ऑनलाइन कक्षाएँ"],
+  top: ["top", "Leaderboard", "टॉप छात्र"],
+  homework: ["homework", "Homework", "आज के कार्य"],
+  attendance: ["attendance", "Attendance", "दैनिक रिकॉर्ड"],
+  timetable: ["timetable", "Timetable", "कक्षा का समय"],
+  notif: ["notif", "Notifications", "ताज़ा अपडेट"],
+  manage: ["manage", "Manage", "कक्षा, विषय व प्रश्न"],
+  users: ["users", "Users", "छात्र व शिक्षक"],
+  studio: ["studio", "Video Studio", "YouTube → नोट्स व MCQ"],
+  grading: ["grading", "Grading", "उत्तर जाँच व अंक"],
 };
 function setPageHead() {
   const ph = document.getElementById("pagehead");
@@ -666,7 +781,7 @@ function setPageHead() {
   if (h) {
     ph.className = "pagehead";
     const showBack = BACK_TABS.includes(tab);
-    ph.innerHTML = `${showBack ? `<button type="button" class="ph-back" id="phBack" aria-label="Back">‹</button>` : ""}<div class="ph-ic">${h[0]}</div><div style="min-width:0"><div class="ph-t">${h[1]}</div><div class="ph-s">${h[2]}</div></div>`;
+    ph.innerHTML = `${showBack ? `<button type="button" class="ph-back" id="phBack" aria-label="वापस जाएँ • Back">${icon("chevronLeft")}</button>` : ""}<div class="ph-ic">${icon(h[0])}</div><div style="min-width:0"><div class="ph-t">${h[1]}</div><div class="ph-s">${h[2]}</div></div>`;
     ph.style.animation = "none"; void ph.offsetWidth; ph.style.animation = "";
     const bb = document.getElementById("phBack");
     if (bb) bb.onclick = () => { tab = (tabOrigin && tabOrigin !== tab) ? tabOrigin : "home"; renderShell(); };
@@ -686,63 +801,93 @@ function prefetchTabMeta(t) {
 }
 function renderShell() {
   navSeq++;
+  // Phase 1 Defense-in-depth: block unauthorized role routes cleanly (RLS enforces DB access).
+  if (!canAccessTab(tab, profile?.role)) tab = "home";
   const tabChanged = lastTab !== null && tab !== lastTab;
   if (lastTab === null) { try { history.replaceState({ tab }, ""); } catch (e) {} }
   else if (tab !== lastTab && !navFromPop) { try { history.pushState({ tab }, ""); } catch (e) {} }
-  // v100: origin yaad rakho. Sub-page se doosre sub-page par jaane par
-  // origin nahi badalta (warna back loop ban jata); main section
-  // (Home/Profile/More/...) se khulne par wahi origin banta hai.
   if (tabChanged && !navFromPop && BACK_TABS.includes(tab) && !BACK_TABS.includes(lastTab)) tabOrigin = lastTab;
   lastTab = tab; navFromPop = false; curView = "tab";
   if (tabChanged) window.scrollTo({ top: 0 });
-  if (tab !== "manage") qEditId = null; // v98: stale edit state tab chhodne par saaf
+  if (tab !== "manage") qEditId = null;
+  const isAdmin = profile.role === "admin";
   const tabs = [
-    { id: "home", ic: "🏠", label: "Dashboard" },
-    { id: "study", ic: "📚", label: "Study" },
-    { id: "tests", ic: "📝", label: "Test" },
-    { id: "fees", ic: "💰", label: "Fees" },
-    ...(isStaff() ? [{ id: "manage", ic: "🛠️", label: "Manage" }] : []),
-    ...(profile.role === "admin" ? [{ id: "users", ic: "👥", label: "Users" }] : []),
-    { id: "more", ic: "☰", label: "More" },
+    { id: "home", ic: "home", label: "Dashboard" },
+    { id: "study", ic: "study", label: "Study" },
+    { id: "tests", ic: "tests", label: "Tests" },
+    { id: "fees", ic: "fees", label: "Fees" },
+    ...(isStaff() ? [{ id: "manage", ic: "manage", label: "Manage" }] : []),
+    ...(isAdmin ? [{ id: "users", ic: "users", label: "Users" }] : []),
+    { id: "more", ic: "more", label: "More" },
+    { id: "profile", ic: "profile", label: "Profile" },
   ];
   document.body.classList.remove("auth-mode");
-  const staffBar = [
-    ["home", "🏠", "Dashboard"],
-    ...(profile.role === "admin" ? [["users", "👥", "Students"]] : []),
-    ["manage", "🛠️", "Manage"],
-    ["fees", "💰", "Fees"],
-    ["more", "☰", "More"],
+  const adminBar = [
+    ["home", "home", "Dashboard"],
+    ["users", "users", "Users"],
+    ["manage", "manage", "Manage"],
+    ["fees", "fees", "Fees"],
+    ["more", "more", "More"],
   ];
+  const teacherBar = [
+    ["home", "home", "Dashboard"],
+    ["tests", "tests", "Tests"],
+    ["attendance", "attendance", "Attendance"],
+    ["manage", "manage", "Manage"],
+    ["more", "more", "More"],
+  ];
+  const staffBar = isAdmin ? adminBar : teacherBar;
   const staffBarIds = staffBar.map(([id]) => id);
-  // v99: sub-section (live/homework/fees/...) par sahi parent tab highlight
-  // v100: back-wale sub-page par highlight bhi origin (Home/Profile) ka.
   const navParent = (BACK_TABS.includes(tab) && ["home", "profile"].includes(tabOrigin)) ? tabOrigin
     : { live: "home", homework: "home", attendance: "home", top: "home", notif: "home", timetable: "home", fees: "profile", doubts: "profile", more: "profile", studio: "profile" }[tab] || tab;
   const navHTML = !isStaff()
-    ? [["home", "🏠", "Home"], ["study", "📚", "Study"], ["tests", "📝", "Tests"], ["tutor", "🤖", "AI Tutor"], ["profile", "👤", "Profile"]].map(([id, ic, label]) => `<button data-tab="${id}" class="${navParent === id ? "active" : ""}"><span class="ic">${ic}</span>${label}</button>`).join("")
-    : staffBar.map(([id, ic, label]) => `<button data-tab="${id}" class="${tab === id || (id === "more" && !staffBarIds.includes(tab)) ? "active" : ""}"><span class="ic">${ic}</span>${label}</button>`).join("");
+    ? [["home", "home", "Home"], ["study", "study", "Study"], ["tests", "tests", "Tests"], ["tutor", "tutor", "AI Tutor"], ["profile", "profile", "Profile"]]
+        .map(([id, icName, label]) => {
+          const on = navParent === id;
+          return `<button type="button" data-tab="${id}" class="${on ? "active" : ""}"${on ? ' aria-current="page"' : ""}><span class="ic">${icon(icName)}</span><span>${label}</span></button>`;
+        }).join("")
+    : staffBar.map(([id, icName, label]) => {
+        const on = tab === id || (id === "more" && !staffBarIds.includes(tab));
+        return `<button type="button" data-tab="${id}" class="${on ? "active" : ""}"${on ? ' aria-current="page"' : ""}><span class="ic">${icon(icName)}</span><span>${label}</span></button>`;
+      }).join("");
   const extraTabs = [
-    { id: "doubts", ic: "❓", label: "Doubts" },
-    { id: "tutor", ic: "🤖", label: "AI Tutor" },
-    { id: "live", ic: "📺", label: "Live Class" },
-    { id: "top", ic: "🏆", label: "Leaderboard" },
-    { id: "homework", ic: "📒", label: "Homework" },
-    { id: "attendance", ic: "✅", label: "Attendance" },
-    { id: "timetable", ic: "🗓️", label: "Timetable" },
-    { id: "studio", ic: "🎬", label: "Video Studio" },
-    { id: "grading", ic: "✏️", label: "Grading" },
+    { id: "doubts", ic: "doubts", label: "Doubts" },
+    { id: "tutor", ic: "tutor", label: "AI Tutor" },
+    { id: "live", ic: "live", label: "Live Class" },
+    { id: "top", ic: "top", label: "Leaderboard" },
+    { id: "homework", ic: "homework", label: "Homework" },
+    { id: "attendance", ic: "attendance", label: "Attendance" },
+    { id: "timetable", ic: "timetable", label: "Timetable" },
+    { id: "studio", ic: "studio", label: "Video Studio" },
+    { id: "grading", ic: "grading", label: "Grading" },
   ];
   const byId = {};
   [...tabs, ...extraTabs].forEach(t => { byId[t.id] = t; });
-  const sideGroups = [
-    ["Main", ["home", "study", "tests", "fees"]],
-    ["Learn", ["homework", "live", "timetable", ...(isStaff() ? [] : ["studio"])]],
-    ["Help & Progress", ["doubts", "tutor", "top", "attendance"]],
-    ...(isStaff() ? [["Staff", ["manage", "grading", "studio", ...(profile.role === "admin" ? ["users"] : [])]]] : []),
-    ["Account", ["more"]],
-  ];
+  const sideGroups = !isStaff()
+    ? [
+        ["Learning", ["home", "study", "tests", "homework"]],
+        ["Classes & Tools", ["live", "timetable", "tutor", "studio"]],
+        ["Progress & Support", ["attendance", "doubts", "top", "fees"]],
+        ["Account", ["profile"]],
+      ]
+    : isAdmin
+      ? [
+          ["Administration", ["home", "users", "fees", "attendance"]],
+          ["Academics", ["manage", "tests", "grading", "study"]],
+          ["Daily Operations", ["homework", "live", "timetable", "doubts"]],
+          ["Tools & Account", ["studio", "top", "more"]],
+        ]
+      : [
+          ["Teaching", ["home", "tests", "grading", "attendance"]],
+          ["Classroom", ["homework", "study", "live", "timetable"]],
+          ["Support & Management", ["doubts", "manage", "studio", "fees"]],
+          ["Account", ["top", "more"]],
+        ];
   const sideHTML = sideGroups.map(([label, ids]) => {
-    const btns = ids.map(id => byId[id]).filter(Boolean).map(t => `<button data-tab="${t.id}" class="${tab === t.id ? "active" : ""}"><span class="ic">${t.ic}</span>${t.label}</button>`).join("");
+    const btns = ids.map(id => byId[id]).filter(Boolean).map(t => {
+      const on = tab === t.id;
+      return `<button type="button" data-tab="${t.id}" class="${on ? "active" : ""}"${on ? ' aria-current="page"' : ""}><span class="ic">${icon(t.ic)}</span><span>${t.label}</span></button>`;
+    }).join("");
     return btns ? `<div class="side-group">${label}</div>${btns}` : "";
   }).join("");
   $tabbar.innerHTML = navHTML;
@@ -787,16 +932,25 @@ function subjStyle(name = "") {
   if (n.includes("sci") || n.includes("विज्ञान")) return { i: "🔬", c: "#0d9488" };
   return { i: "📘", c: "#17457f" };
 }
+function wireInteractiveCard(el, handler) {
+  if (!el) return;
+  if (el.tagName !== "BUTTON" && el.tagName !== "A") {
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
+    if (!el.hasAttribute("role")) el.setAttribute("role", "button");
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handler(); }
+    });
+  }
+  el.onclick = handler;
+}
 function wireQA() {
-  $app.querySelectorAll("[data-go]").forEach(el => el.onclick = () => { tab = el.dataset.go; renderShell(); });
+  $app.querySelectorAll("[data-go]").forEach(el => wireInteractiveCard(el, () => { tab = el.dataset.go; renderShell(); }));
+  $app.querySelectorAll("[data-nav]").forEach(el => wireInteractiveCard(el, () => { tab = el.dataset.nav; renderShell(); }));
 }
 
 /* ---------------- Class 12 Final Exam countdown (v69) ----------------
    Student home banner: live countdown to the Bihar Board Intermediate
-   final exam, 1 February 2027 00:00 IST. Days use Math.ceil so the
-   "days to go" number matches calendar days (73 on 20 Nov 2026);
-   hours/minutes/seconds tick live within the current day. Once the
-   exam starts the banner switches to a best-wishes state. */
+   final exam, 1 February 2027 00:00 IST. Shown ONLY for Class 12 students. */
 const EXAM_CD_TARGET = new Date("2027-02-01T00:00:00+05:30").getTime();
 let examCdTimer = null;
 function examCdParts() {
@@ -811,16 +965,16 @@ function examCdParts() {
 }
 function examCdHTML() {
   const p = examCdParts();
-  if (!p) return `<div class="exam-cd done"><span class="ec-ic">🎉</span><div class="ec-tt"><div class="ec-title">Class 12 Final Exam Started</div><div class="ec-sub">All the Best! Give it your best shot.</div></div></div>`;
+  if (!p) return `<div class="exam-cd done"><span class="ec-ic">${icon("award")}</span><div class="ec-tt"><div class="ec-title">Class 12 Final Exam Started</div><div class="ec-sub">शुभकामनाएँ! पूरे आत्मविश्वास के साथ परीक्षा दें।</div></div></div>`;
   return `<div class="exam-cd" id="examCd">
-    <div class="ec-head"><span class="ec-ic">🎯</span><div class="ec-tt"><div class="ec-title">Class 12 Final Exam</div><div class="ec-sub">1 February 2027 • Bihar Board</div></div><span class="ec-badge">FINAL EXAM</span></div>
+    <div class="ec-head"><span class="ec-ic">${icon("award")}</span><div class="ec-tt"><div class="ec-title">Class 12 Final Exam</div><div class="ec-sub">1 February 2027 • बिहार बोर्ड इंटरमीडिएट</div></div><span class="ec-badge">FINAL EXAM</span></div>
     <div class="ec-tiles">
       <div class="ec-tile"><div class="ec-num" id="ecD">${p.d}</div><div class="ec-lab">Days</div></div>
       <div class="ec-tile"><div class="ec-num" id="ecH">${String(p.h).padStart(2, "0")}</div><div class="ec-lab">Hours</div></div>
       <div class="ec-tile"><div class="ec-num" id="ecM">${String(p.m).padStart(2, "0")}</div><div class="ec-lab">Minutes</div></div>
       <div class="ec-tile"><div class="ec-num" id="ecS">${String(p.s).padStart(2, "0")}</div><div class="ec-lab">Seconds</div></div>
     </div>
-    <div class="ec-foot">days to go — every day counts, keep revising!</div>
+    <div class="ec-foot">हर दिन महत्वपूर्ण है — नियमित रिवीज़न और टेस्ट अभ्यास जारी रखें।</div>
   </div>`;
 }
 function startExamCountdown() {
@@ -840,24 +994,20 @@ async function renderHome() {
   const mySeq = navSeq;
   if (examCdTimer) { clearInterval(examCdTimer); examCdTimer = null; }
   $app.innerHTML = skeletonHTML("dashboard");
+
+  /* ==================== STUDENT DASHBOARD ==================== */
   if (!isStaff()) {
-    // Phase 2: enrolments first, then class-scoped queries (previously the
-    // whole subjects/tests/assignments/timetable tables were downloaded and
-    // filtered in JS). Dead fetches removed: chapters, notes, materials and
-    // content_progress were never read in this branch.
-    // v93: enrolled classes boot me hi myClasses me hain — dobara query nahi
     const enrolledIds = myClasses.map(c => c.id);
     const inMyClasses = (qb) => enrolledIds.length ? qb.in("class_id", enrolledIds) : qb.eq("class_id", -1);
     const todayWd = new Date().getDay();
     const homeRes = await Promise.all([
       fetchSubjects(),
-      // v129: Single live test_attempts query (previously 2 separate queries to the same table; never cached)
+      // Single live uncached test_attempts query (never cached)
       sb.from("test_attempts").select("id,test_id,score,max_score,percent,passed,submitted_at,started_at,status").eq("student_id", me.id).order("started_at", { ascending: false }),
       sb.from("announcements").select("class_id,title,body,created_at,category").or(enrolledIds.length ? `class_id.is.null,class_id.in.(${enrolledIds.join(",")})` : "class_id.is.null").order("created_at", { ascending: false }).limit(4),
       inMyClasses(sb.from("live_classes").select("title,class_id,starts_at,meet_link").gte("starts_at", new Date(Date.now() - 2 * 3600 * 1000).toISOString()).order("starts_at", { ascending: true }).limit(10)),
       inMyClasses(sb.from("timetable_entries").select("class_id,subject_id,weekday,starts_at,ends_at").eq("weekday", todayWd)),
       sb.from("attendance").select("status").eq("student_id", me.id).order("on_date", { ascending: false }).limit(400),
-      // v129: Only the 5 columns Home actually renders (cuts tests JSON payload ~62%)
       inMyClasses(sb.from("tests").select("id,class_id,subject_id,title,starts_at").eq("status", "published")),
       inMyClasses(sb.from("assignments").select("id,class_id").eq("status", "published")),
       sb.from("submissions").select("assignment_id,student_id").eq("student_id", me.id),
@@ -865,15 +1015,15 @@ async function renderHome() {
       getSignedAvatar(profile.photo_path),
     ]);
     if (mySeq !== navSeq) return;
-    if (firstErr(...homeRes.slice(0, 10))) { showLoadError("🏠 Home", renderHome); return; }
+    if (firstErr(...homeRes.slice(0, 10))) { showLoadError("डैशबोर्ड • Dashboard", renderHome, firstErr(...homeRes.slice(0, 10))); return; }
     const [{ data: subjects }, { data: allAtts }, { data: anns }, { data: lives }, { data: tt }, { data: att }, { data: pubTests }, { data: assigns }, { data: subs }, { data: feeRecs }, { data: sg }] = homeRes;
     const liveAtts = (allAtts || []).filter(a => a.status === "in_progress");
     const attempts = (allAtts || []).filter(a => a.status !== "in_progress")
       .sort((a, b) => String(b.submitted_at || "").localeCompare(String(a.submitted_at || "")));
-    // v81: sg upar wale Promise.all se aaya hai — koi alag wait nahi
     const greetPhoto = sg?.signedUrl || null;
     const myLives = (lives || []).filter(l => enrolledIds.includes(l.class_id)).slice(0, 3);
     const clsNames = myClasses.map(c => c.name).join(", ");
+    const isClass12 = /\b12\b|12th|xii|inter/i.test(clsNames);
     const testById = {}; (pubTests || []).forEach(t => { testById[t.id] = t; });
     const subById = {}; (subjects || []).forEach(s => { subById[s.id] = s; });
     const todayTT = (tt || []).filter(e => enrolledIds.includes(e.class_id) && e.weekday === todayWd)
@@ -883,10 +1033,6 @@ async function renderHome() {
     const attPct = attTotal ? Math.round((attPresent / attTotal) * 100) : null;
     const attemptedIds = new Set((attempts || []).map(a => a.test_id));
     const liveIds = new Set((liveAtts || []).map(a => a.test_id));
-    // v128: Home ki "tests done" ginti Tests page ke Done jaisi hi —
-    // submitted ho, adhura retake na ho, best attempt ki jaanch baaki na ho.
-    // Pehle Home sirf submitted ginata tha, isliye 88/88 vs Done 83 jaisa
-    // mel-na-khata aakda dikhta tha.
     let homePendingIds = new Set();
     try {
       const subIds = (attempts || []).map(a => a.id);
@@ -896,7 +1042,7 @@ async function renderHome() {
           .is("is_correct", null).not("answer", "is", null);
         (pendRows || []).forEach(r => homePendingIds.add(r.attempt_id));
       }
-    } catch (_) { /* jaanch-baaki na mile to submitted hi done gina jayega */ }
+    } catch (_) {}
     if (mySeq !== navSeq) return;
     const bestAttOf = {};
     (attempts || []).forEach(a => { const b = bestAttOf[a.test_id]; if (!b || (+a.percent || 0) > (+b.percent || 0)) bestAttOf[a.test_id] = a; });
@@ -905,82 +1051,90 @@ async function renderHome() {
       .sort((a, b) => (a.starts_at ? new Date(a.starts_at).getTime() : Infinity) - (b.starts_at ? new Date(b.starts_at).getTime() : Infinity));
     const nextTest = upcoming[0] || null;
     const feeDue = (feeRecs || []).reduce((s, r) => s + Math.max(0, +r.amount - +r.paid_amount), 0);
-    const hasFeeRecs = (feeRecs || []).length > 0; // v100: record hi nahi to "₹0 कोई बकाया नहीं" jhootha signal hai
+    const hasFeeRecs = (feeRecs || []).length > 0;
     const mySubIds = new Set((subs || []).map(s => s.assignment_id));
     const hwPending = (assigns || []).filter(a => enrolledIds.includes(a.class_id) && !mySubIds.has(a.id)).length;
     const recent = (attempts || []).slice(0, 3);
-    const pillFor = (p) => p >= 75 ? `<span class="pill green">Excellent</span>` : p >= 50 ? `<span class="pill green">Good</span>` : p >= 40 ? `<span class="pill gold">Fair</span>` : `<span class="pill red">Keep Practising</span>`;
-
+    const pillFor = (p) => p >= 75 ? `<span class="pill green">उत्कृष्ट • Excellent</span>` : p >= 50 ? `<span class="pill blue">अच्छा • Good</span>` : p >= 40 ? `<span class="pill gold">सामान्य • Fair</span>` : `<span class="pill red">अभ्यास करें</span>`;
     const mySubjList = (subjects || []).filter(s => enrolledIds.includes(s.class_id));
+    const resumeAtt = (liveAtts || []).find(a => testById[a.test_id]);
+    const resumeTest = resumeAtt ? testById[resumeAtt.test_id] : null;
+
     $app.innerHTML = `
-      <div class="pw-hero" id="dashHead" role="button">
+      <div class="pw-hero" id="dashHead" role="button" tabindex="0" aria-label="प्रोफ़ाइल खोलें">
         <div class="avatar">${greetPhoto ? `<img src="${greetPhoto}" alt="" loading="lazy" decoding="async">` : esc(((profile.full_name || "T").trim()[0] || "?").toUpperCase())}</div>
         <div class="flex-1-min">
-          <div class="pw-hero-greet">Welcome 👋</div>
+          <div class="pw-hero-greet">नमस्ते • Welcome</div>
           <div class="pw-hero-name">${esc(profile.full_name)}</div>
           <div class="pw-hero-badges">
-            <span class="pw-batch-pill">🎓 ${clsNames ? esc(clsNames) : "Target Academy"}</span>
-            <span class="pw-batch-pill">⚡ ${homeDoneCount}/${(pubTests || []).length} tests done</span>
+            <span class="pw-batch-pill">${clsNames ? esc(clsNames) : "Target Academy"}${profile.roll_number ? " • Roll " + esc(profile.roll_number) : ""}</span>
+            <span class="pw-batch-pill gold-accent">${homeDoneCount}/${(pubTests || []).length} टेस्ट पूर्ण</span>
           </div>
         </div>
-        <span class="pw-hero-chev">›</span>
+        <span class="pw-hero-chev" aria-hidden="true">${icon("chevronRight")}</span>
       </div>
-      ${(() => { const la = (liveAtts || []).find(a => testById[a.test_id]); if (!la) return ""; const lt = testById[la.test_id]; return `<div class="card card-warn"><div class="resume-row"><div class="flex-1-min"><div class="fw-700">⏳ Incomplete Test</div><div class="muted mt-4">${esc(lt.title)}</div></div><button type="button" class="gold small" data-resume-test="${lt.id}">▶ Continue</button></div></div>`; })()}
+
+      ${resumeTest ? `<div class="card card-warn"><div class="resume-row"><div class="flex-1-min"><div class="fw-700">अधूरा टेस्ट जारी रखें • Incomplete Test</div><div class="muted mt-4">${esc(resumeTest.title)}</div></div><button type="button" class="gold small" data-resume-test="${resumeTest.id}">▶ जारी रखें</button></div></div>` : ""}
+
+      <div class="stile-grid">
+        <div class="stile" data-go="timetable"><span class="si2 t-blue">${icon("timetable")}</span><div class="sl">आज की कक्षा</div><div class="sv">${todayTT.length}</div><div class="ssub">${todayTT.length ? esc(subById[todayTT[0].subject_id]?.name || "Class") + " • " + String(todayTT[0].starts_at || "").slice(0, 5) : "आज कोई कक्षा नहीं"}</div></div>
+        <div class="stile" data-go="tests"><span class="si2 t-indigo">${icon("tests")}</span><div class="sl">आगामी टेस्ट</div><div class="sv">${nextTest ? (nextTest.starts_at ? new Date(nextTest.starts_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" }) : "तैयार") : "पूर्ण ✓"}</div><div class="ssub">${nextTest ? esc(nextTest.title) : "सभी टेस्ट पूरे हैं"}</div></div>
+        <div class="stile" data-go="attendance"><span class="si2 t-green">${icon("attendance")}</span><div class="sl">उपस्थिति</div><div class="sv">${attPct === null ? "—" : attPct + "%"}</div><div class="ssub">${attTotal ? attPresent + "/" + attTotal + " दिन" : "रिकॉर्ड नहीं"}</div></div>
+        <div class="stile" data-go="homework"><span class="si2 t-amber">${icon("homework")}</span><div class="sl">गृहकार्य</div><div class="sv">${hwPending}</div><div class="ssub" style="color:${hwPending > 0 ? "var(--gold)" : "var(--ok)"}; font-weight:700">${hwPending ? "बाकी • Pending" : "सभी पूर्ण ✓"}</div></div>
+      </div>
+
       ${mySubjList.length ? `
         <div class="pw-sec-head">
-          <div class="pw-sec-title">My Subjects</div>
-          <button type="button" class="pw-sec-more" data-go="study">View All ›</button>
+          <div class="pw-sec-title">मेरे विषय • My Subjects</div>
+          <button type="button" class="pw-sec-more" data-go="study">सभी देखें ›</button>
         </div>
         <div class="pw-subj-grid">
           ${mySubjList.map(s => {
             const st = subjStyle(s.name);
             return `<div class="pw-subj-card" data-open-subj="${s.id}" style="--sc:${st.c}">
               <div class="pw-subj-ic">${st.i}</div>
-              <div class="pw-subj-info">
-                <div class="pw-subj-name">${esc(s.name)}</div>
-              </div>
-              <span class="pw-subj-chev" aria-hidden="true">›</span>
+              <div class="pw-subj-info"><div class="pw-subj-name">${esc(s.name)}</div></div>
+              <span class="pw-subj-chev" aria-hidden="true">${icon("chevronRight")}</span>
             </div>`;
           }).join("")}
         </div>` : ""}
+
       <div class="pw-sec-head">
-        <div class="pw-sec-title">Quick Services</div>
+        <div class="pw-sec-title">त्वरित सेवाएँ • Learning Shortcuts</div>
       </div>
       <div class="pw-hub-grid">
-        <div class="pw-hub-item" data-go="tutor"><div class="pw-hub-ic t-indigo">🤖</div><div class="pw-hub-lbl">AI Tutor</div></div>
-        <div class="pw-hub-item" data-go="live"><div class="pw-hub-ic t-red">📺</div><div class="pw-hub-lbl">Live Class</div></div>
-        <div class="pw-hub-item" data-go="homework"><div class="pw-hub-ic t-green">📒</div><div class="pw-hub-lbl">Homework</div>${hwPending ? `<span class="pw-hub-dot">${hwPending}</span>` : ""}</div>
-        <div class="pw-hub-item" data-go="attendance"><div class="pw-hub-ic t-blue">✅</div><div class="pw-hub-lbl">Attendance</div></div>
-        <div class="pw-hub-item" data-go="fees"><div class="pw-hub-ic t-amber">💰</div><div class="pw-hub-lbl">Fees</div></div>
-        <div class="pw-hub-item" data-go="top"><div class="pw-hub-ic t-purple">🏆</div><div class="pw-hub-lbl">Top Rank</div></div>
+        <div class="pw-hub-item" data-go="tutor"><div class="pw-hub-ic t-indigo">${icon("tutor")}</div><div class="pw-hub-lbl">AI Tutor</div></div>
+        <div class="pw-hub-item" data-go="live"><div class="pw-hub-ic t-red">${icon("live")}</div><div class="pw-hub-lbl">Live Class</div>${myLives.length ? `<span class="pw-hub-dot">${myLives.length}</span>` : ""}</div>
+        <div class="pw-hub-item" data-go="fees"><div class="pw-hub-ic t-amber">${icon("fees")}</div><div class="pw-hub-lbl">Fees</div>${hasFeeRecs && feeDue > 0 ? `<span class="pw-hub-dot">₹</span>` : ""}</div>
+        <div class="pw-hub-item" data-go="doubts"><div class="pw-hub-ic t-blue">${icon("doubts")}</div><div class="pw-hub-lbl">Doubts</div></div>
+        <div class="pw-hub-item" data-go="studio"><div class="pw-hub-ic t-purple">${icon("studio")}</div><div class="pw-hub-lbl">Video Studio</div></div>
+        <div class="pw-hub-item" data-go="top"><div class="pw-hub-ic t-green">${icon("top")}</div><div class="pw-hub-lbl">Top Rank</div></div>
       </div>
-      ${examCdHTML()}
+
+      ${isClass12 ? examCdHTML() : ""}
       ${streakCardHTML(me.id, { attemptsCount: attemptedIds.size, attPresent })}
-      <div class="stile-grid">
-        <div class="stile" data-go="timetable"><span class="si2 t-blue">📅</span><div class="sl">Today's Class</div><div class="sv">${todayTT.length ? todayTT.length : "0"}</div><div class="ssub">${todayTT.length ? esc(subById[todayTT[0].subject_id]?.name || "Class") + " • " + String(todayTT[0].starts_at || "").slice(0, 5) : "No class today"}</div></div>
-        <div class="stile" data-go="tests"><span class="si2 t-indigo">📝</span><div class="sl">Tests</div><div class="sv">${nextTest ? (nextTest.starts_at ? new Date(nextTest.starts_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" }) : "Ready") : "—"}</div><div class="ssub">${nextTest ? esc(nextTest.title) : "All done"}</div></div>
-        <div class="stile" data-go="attendance"><span class="si2 t-green">✅</span><div class="sl">Attendance</div><div class="sv">${attPct === null ? "—" : attPct + "%"}</div><div class="ssub">${attTotal ? attPresent + "/" + attTotal + " days" : "रिकॉर्ड नहीं"}</div></div>
-        <div class="stile" data-go="fees"><span class="si2 t-amber">₹</span><div class="sl">Fees</div><div class="sv">${!hasFeeRecs ? "—" : feeDue > 0 ? "₹" + feeDue.toLocaleString("en-IN") : "₹0"}</div><div class="ssub" style="color:${!hasFeeRecs ? "var(--muted)" : feeDue > 0 ? "var(--bad)" : "var(--ok)"}; font-weight:700">${!hasFeeRecs ? "No record" : feeDue > 0 ? "Due" : "Clear ✓"}</div></div>
-      </div>
-      <div class="card"><h3>🏆 Recent Results</h3>
-        ${recent.length ? recent.map(a => { const t = testById[a.test_id]; return `<div class="frow"><div class="fic" style="background:${a.passed ? "#e6f7f0" : "#fee2e2"}">${a.passed ? "🏆" : "📝"}</div>
+
+      <div class="card"><h3>${icon("award")} हालिया परिणाम • Recent Results</h3>
+        ${recent.length ? recent.map(a => { const t = testById[a.test_id]; return `<div class="frow"><div class="fic ${a.passed ? "t-green" : "t-red"}">${icon(a.passed ? "award" : "tests")}</div>
           <div class="flex-1-min"><div class="ft">${esc(t?.title || "टेस्ट")}</div><div class="fs">${t?.subject_id && subById[t.subject_id] ? esc(subById[t.subject_id].name) + " • " : ""}${new Date(a.submitted_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}</div></div>
-          <div style="text-align:right; flex:0 0 auto"><div style="font-weight:900; color:var(--ink)">${a.score}/${a.max_score}</div>${pillFor(+a.percent || 0)}${liveIds.has(a.test_id) ? `<div class="fs" style="color:var(--bad); font-weight:700">⏳ Incomplete attempt</div>` : ""}</div></div>`; }).join("") : emptyStateHTML("📝", "अभी कोई टेस्ट नहीं दिया है", "पहला टेस्ट देकर अपनी तैयारी की शुरुआत करें।")}
-        <div class="row mt-md">
-          <button data-go="tests">View All Tests ›</button>
-          <button type="button" class="wa-btn" id="homeWaReport">📲 WhatsApp Report</button>
-        </div>
+          <div style="text-align:right; flex:0 0 auto"><div style="font-weight:800; color:var(--ink)">${a.score}/${a.max_score}</div>${pillFor(+a.percent || 0)}${liveIds.has(a.test_id) ? `<div class="fs" style="color:var(--bad); font-weight:700">अधूरा प्रयास</div>` : ""}</div></div>`; }).join("") : emptyStateHTML(icon("tests"), "अभी कोई टेस्ट नहीं दिया है", "अपनी तैयारी जाँचने के लिए पहला ऑनलाइन टेस्ट दें।", `<button type="button" class="gold small" data-go="tests">टेस्ट शुरू करें</button>`)}
+        ${recent.length ? `<div class="row mt-md">
+          <button type="button" data-go="tests">सभी टेस्ट देखें ›</button>
+          <button type="button" class="wa-btn" id="homeWaReport">WhatsApp रिपोर्ट</button>
+        </div>` : ""}
       </div>
-      ${myLives.length ? `<div class="card"><h3>📺 Upcoming Live Classes</h3>
-        ${myLives.map(l => { const isLive = new Date(l.starts_at).getTime() <= Date.now(); return `<div class="frow"><div class="fic t-red">📺</div>
-          <div class="flex-1"><div class="ft">${esc(l.title)}</div><div class="fs">${esc((myClasses.find(c => c.id === l.class_id) || {}).name || "")} • 🕐 ${new Date(l.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div></div>
-          ${isLive ? `<button class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">Coming Soon</span>`}</div>`; }).join("")}
+
+      ${myLives.length ? `<div class="card"><h3>${icon("live")} आगामी लाइव कक्षाएँ • Live Classes</h3>
+        ${myLives.map(l => { const isLive = new Date(l.starts_at).getTime() <= Date.now(); return `<div class="frow"><div class="fic t-red">${icon("live")}</div>
+          <div class="flex-1"><div class="ft">${esc(l.title)}</div><div class="fs">${esc((myClasses.find(c => c.id === l.class_id) || {}).name || "")} • ${new Date(l.starts_at).toLocaleString("hi-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div></div>
+          ${isLive ? `<button type="button" class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">आगामी</span>`}</div>`; }).join("")}
       </div>` : ""}
-      <div class="card"><h3>📢 Updates & Notices</h3>
-        <div class="hubrow" data-nav="homework"><span class="hic t-green">📒</span><span class="hub-tx"><span class="hub-t">Homework</span><span class="hub-d">${hwPending ? hwPending + " होमवर्क करना बाकी है" : "सारा होमवर्क पूरा है 🎉"}</span></span>${hwPending ? `<span class="pill gold">${hwPending} pending</span>` : ""}<span class="arr">›</span></div>
-        ${(anns || []).slice(0, 2).map(a => `<div class="hubrow" data-nav="notif"><span class="hic t-amber">📢</span><span class="hub-tx"><span class="hub-t">${esc(a.title)}</span><span class="hub-d">${new Date(a.created_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}${a.body ? " • " + esc(a.body) : ""}</span></span><span class="pill ${annCatMeta[annCatOf(a)].pill}">${ANN_CAT_EN[annCatOf(a)] || annCatOf(a)}</span><span class="arr">›</span></div>`).join("")}
-        ${!hwPending && !(anns || []).length ? `<p class="muted mt-4">कोई नया अपडेट नहीं है।</p>` : ""}
+
+      <div class="card"><h3>${icon("megaphone")} महत्वपूर्ण सूचनाएँ • Announcements</h3>
+        ${(anns || []).length ? (anns || []).slice(0, 3).map(a => `<div class="hubrow" data-nav="notif"><span class="hic t-amber">${icon("megaphone")}</span><span class="hub-tx"><span class="hub-t">${esc(a.title)}</span><span class="hub-d">${new Date(a.created_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}${a.body ? " • " + esc(a.body) : ""}</span></span><span class="pill ${annCatMeta[annCatOf(a)].pill}">${ANN_CAT_EN[annCatOf(a)] || annCatOf(a)}</span><span class="arr" aria-hidden="true">${icon("chevronRight")}</span></div>`).join("")
+        : emptyStateHTML(icon("notif"), "कोई नई सूचना नहीं है", "अकादमी से कोई नया नोटिस आने पर यहाँ दिखाई देगा।")}
       </div>`;
+
     wireQA();
     $app.querySelectorAll("[data-resume-test]").forEach(b => b.onclick = async () => {
       const tid = +b.dataset.resumeTest;
@@ -990,77 +1144,64 @@ async function renderHome() {
       const mine = [...(liveAtts || []).filter(a => a.test_id === lt.id), ...(attempts || []).filter(a => a.test_id === lt.id)];
       confirmStartTest(lt, mine);
     });
-    startExamCountdown();
-    $app.querySelectorAll("[data-open-subj]").forEach(el => el.onclick = () => {
+    if (isClass12) startExamCountdown();
+    $app.querySelectorAll("[data-open-subj]").forEach(el => wireInteractiveCard(el, () => {
       studySubjId = Number(el.dataset.openSubj) || null;
       const sj = (subjects || []).find(s => s.id === studySubjId);
       studyClassId = sj ? sj.class_id : null;
-      studyChapId = null;
-      studyLesson = null;
-      studyTab = "notes";
-      tab = "study";
+      studyChapId = null; studyLesson = null; studyTab = "notes"; tab = "study";
       renderShell();
-    });
-    // v100: View All = saaf Study (Notes tab, koi purana subject/class/
-    // search filter nahi) — subject card wala filter yahan nahi chipkega.
+    }));
     $app.querySelectorAll('[data-go="study"]').forEach(el => el.addEventListener("click", () => { studyTab = "notes"; studyLesson = null; studySubjId = null; studyChapId = null; studyClassId = null; studyQuery = ""; }));
-    document.getElementById("dashHead").onclick = () => { tab = "profile"; renderShell(); };
+    wireInteractiveCard(document.getElementById("dashHead"), () => { tab = "profile"; renderShell(); });
     const waHome = document.getElementById("homeWaReport");
     if (waHome) waHome.onclick = () => {
       const latest = recent[0] || null;
       const latestTest = latest ? testById[latest.test_id] : null;
       shareWhatsAppReport({
-        studentName: profile.full_name,
-        className: clsNames,
-        title: latestTest?.title || "",
-        score: latest ? latest.score : null,
-        maxScore: latest ? latest.max_score : null,
-        percent: latest ? Math.round(+latest.percent || 0) : null,
-        passed: latest ? !!latest.passed : false,
-        attendancePct: attPct,
-        attPresent,
-        attTotal,
-        feeDue,
+        studentName: profile.full_name, className: clsNames, title: latestTest?.title || "",
+        score: latest ? latest.score : null, maxScore: latest ? latest.max_score : null,
+        percent: latest ? Math.round(+latest.percent || 0) : null, passed: latest ? !!latest.passed : false,
+        attendancePct: attPct, attPresent, attTotal, feeDue,
       });
     };
-    $app.querySelectorAll("[data-nav]").forEach(el => el.onclick = () => { tab = el.dataset.nav; renderShell(); });
     $app.querySelectorAll("[data-join]").forEach(b => b.onclick = () => openSafeLink(b.dataset.join));
     return;
   }
 
-  // ---- Staff / Admin dashboard ----
-  const todayISO = istToday(); // v90 (M8): IST date, UTC nahi
+  /* ==================== TEACHER vs ADMIN DASHBOARD ==================== */
+  const isAdmin = profile.role === "admin";
+  const todayISO = istToday();
   const todayWdS = new Date().getDay();
   const staffRes = await Promise.all([
     sb.from("profiles").select("id", { count: "exact", head: true }).eq("role", "student"),
     sb.from("questions").select("id", { count: "exact", head: true }),
     sb.from("tests").select("id", { count: "exact", head: true }),
-    sb.from("profiles").select("id,full_name,role,created_at").order("created_at", { ascending: false }).limit(4),
+    isAdmin ? sb.from("profiles").select("id,full_name,role,created_at").order("created_at", { ascending: false }).limit(4) : Promise.resolve({ data: [], error: null }),
     sb.from("test_attempts").select("student_id,score,max_score,percent,passed,submitted_at").neq("status", "in_progress").order("submitted_at", { ascending: false }).limit(4),
     sb.from("announcements").select("title,body,created_at,category").order("created_at", { ascending: false }).limit(3),
     sb.from("doubts").select("id", { count: "exact", head: true }).eq("status", "open"),
     sb.from("live_classes").select("title,class_id,starts_at,meet_link").gte("starts_at", new Date(Date.now() - 2 * 3600 * 1000).toISOString()).order("starts_at", { ascending: true }).limit(10),
-    sb.rpc("ta_fee_summary", { p_month: istMonthPeriod() }),
+    isAdmin ? sb.rpc("ta_fee_summary", { p_month: istMonthPeriod() }) : Promise.resolve({ data: [], error: null }),
     sb.from("attendance").select("student_id,status").eq("on_date", todayISO),
     sb.from("timetable_entries").select("class_id,subject_id,weekday,starts_at,ends_at").eq("weekday", todayWdS),
     fetchSubjects(),
-    Promise.resolve({ data: null }), // v90 (M8): total due bhi ta_fee_summary se
-    sb.from("fee_records").select("student_id,paid_amount,amount,fee_type,period,created_at").order("created_at", { ascending: false }).limit(3).is("deleted_at", null),
+    isAdmin ? sb.from("profiles").select("id", { count: "exact", head: true }).eq("role", "teacher") : sb.from("assignments").select("id", { count: "exact", head: true }).eq("status", "published"),
+    isAdmin ? sb.from("fee_records").select("student_id,paid_amount,amount,fee_type,period,created_at").order("created_at", { ascending: false }).limit(3).is("deleted_at", null) : Promise.resolve({ data: [], error: null }),
     getSignedAvatar(profile.photo_path),
   ]);
   if (mySeq !== navSeq) return;
-  if (firstErr(...staffRes.slice(0, 14))) { showLoadError("🏠 Dashboard", renderHome); return; }
-  const [{ count: sc }, { count: qc }, { count: tc }, { data: recentUsers }, { data: recentAttempts }, { data: anns }, { count: dc }, { data: sLives }, { data: feeSumRows }, { data: attToday }, { data: ttAll }, { data: subjAll }, , { data: recentFees }, { data: sg }] = staffRes;
+  if (firstErr(...staffRes.slice(0, 14))) { showLoadError("डैशबोर्ड • Dashboard", renderHome, firstErr(...staffRes.slice(0, 14))); return; }
+  const [{ count: sc }, { count: qc }, { count: tc }, { data: recentUsers }, { data: recentAttempts }, { data: anns }, { count: dc }, { data: sLives }, { data: feeSumRows }, { data: attToday }, { data: ttAll }, { data: subjAll }, { count: roleExtraCount }, { data: recentFees }, { data: sg }] = staffRes;
   const knownProfMap = new Map((recentUsers || []).map(u => [u.id, u.full_name]));
   const profIds = [...new Set([...(recentAttempts || []).map(a => a.student_id), ...(recentFees || []).map(r => r.student_id)].filter(id => id && !knownProfMap.has(id)))];
   const { data: profs } = profIds.length ? await sb.from("profiles").select("id,full_name").in("id", profIds) : { data: [] };
   if (mySeq !== navSeq) return;
   (profs || []).forEach(p => knownProfMap.set(p.id, p.full_name));
   const nameOf = (id) => knownProfMap.get(id) || "Student";
-  // v81: sg upar wale Promise.all se aaya hai — koi alag wait nahi
   const greetPhoto = sg?.signedUrl || null;
   const feeSm = (feeSumRows && feeSumRows[0]) || {};
-  const monthFees = +feeSm.month_paid || 0; // v90 (M8): period-based, Fees page jaisa
+  const monthFees = +feeSm.month_paid || 0;
   const totalDueAll = +feeSm.due || 0;
   const attByStudent = {}; (attToday || []).forEach(r => { if (r.status === "present") attByStudent[r.student_id] = "present"; else if (!attByStudent[r.student_id]) attByStudent[r.student_id] = r.status; });
   const attMarked = Object.keys(attByStudent).length;
@@ -1071,77 +1212,93 @@ async function renderHome() {
   const todayClasses = (ttAll || []).filter(e => e.weekday === todayWdS)
     .sort((a, b) => String(a.starts_at).localeCompare(String(b.starts_at)));
   const todayStr = new Date().toLocaleDateString("hi-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+
+  const kpiHTML = isAdmin ? `
+    <div class="stile-grid">
+      <div class="stile" data-go="users"><span class="si2 t-blue">${icon("users")}</span><div class="sl">छात्र व शिक्षक</div><div class="sv">${sc ?? 0}</div><div class="ssub">${roleExtraCount ?? 0} शिक्षक • प्रबंधन खोलें</div></div>
+      <div class="stile" data-go="fees"><span class="si2 t-green">${icon("fees")}</span><div class="sl">मासिक फ़ीस वसूली</div><div class="sv">₹${monthFees.toLocaleString("en-IN")}</div><div class="ssub" style="color:${totalDueAll > 0 ? "var(--bad)" : "var(--ok)"}; font-weight:700">कुल बकाया ₹${totalDueAll.toLocaleString("en-IN")}</div></div>
+      <div class="stile" data-go="attendance"><span class="si2 t-indigo">${icon("attendance")}</span><div class="sl">आज की उपस्थिति</div><div class="sv">${attMarked ? attPresentN + "/" + attMarked : "—"}</div><div class="ssub">${attMarked ? attPctToday + "% उपस्थित" : "आज अभी दर्ज नहीं"}</div></div>
+      <div class="stile" data-go="manage"><span class="si2 t-amber">${icon("tests")}</span><div class="sl">टेस्ट व प्रश्न बैंक</div><div class="sv">${tc ?? 0}</div><div class="ssub">${qc ?? 0} प्रश्न • ${dc ?? 0} खुले Doubts</div></div>
+    </div>` : `
+    <div class="stile-grid">
+      <div class="stile" data-go="timetable"><span class="si2 t-blue">${icon("timetable")}</span><div class="sl">आज की कक्षाएँ</div><div class="sv">${todayClasses.length}</div><div class="ssub">${todayClasses.length ? esc(subNameS(todayClasses[0].subject_id)) + " • " + String(todayClasses[0].starts_at || "").slice(0, 5) : "समय-सारणी देखें"}</div></div>
+      <div class="stile" data-go="attendance"><span class="si2 t-green">${icon("attendance")}</span><div class="sl">आज की उपस्थिति</div><div class="sv">${attMarked ? attPresentN + "/" + attMarked : "—"}</div><div class="ssub">${attMarked ? attPctToday + "% छात्र उपस्थित" : "उपस्थिति दर्ज करें"}</div></div>
+      <div class="stile" data-go="doubts"><span class="si2 t-red">${icon("doubts")}</span><div class="sl">बिना-जवाब Doubts</div><div class="sv">${dc ?? 0}</div><div class="ssub">${dc ? "उत्तर देने की प्रतीक्षा" : "सभी हल हैं ✓"}</div></div>
+      <div class="stile" data-go="tests"><span class="si2 t-indigo">${icon("tests")}</span><div class="sl">टेस्ट व गृहकार्य</div><div class="sv">${tc ?? 0}</div><div class="ssub">${qc ?? 0} प्रश्न • ${roleExtraCount ?? 0} गृहकार्य</div></div>
+    </div>`;
+
+  const quickActionsHTML = isAdmin ? `
+    <div class="card"><h3>${icon("manage")} त्वरित प्रबंधन • Admin Shortcuts</h3>
+      <div class="qa-grid3">
+        <div class="qa" data-go="users"><div class="qi t-amber">${icon("users")}</div><div class="ql">छात्र / स्टाफ़</div></div>
+        <div class="qa" data-go="fees"><div class="qi t-green">${icon("fees")}</div><div class="ql">फ़ीस प्रबंधन</div></div>
+        <div class="qa" data-go="attendance"><div class="qi t-blue">${icon("attendance")}</div><div class="ql">उपस्थिति</div></div>
+        <div class="qa" data-go="tests"><div class="qi t-red">${icon("tests")}</div><div class="ql">टेस्ट बनाएँ</div></div>
+        <div class="qa" data-go="manage"><div class="qi t-indigo">${icon("manage")}</div><div class="ql">कक्षा व नोटिस</div></div>
+        <div class="qa" data-go="grading"><div class="qi t-purple">${icon("grading")}</div><div class="ql">उत्तर जाँच</div></div>
+      </div>
+    </div>` : `
+    <div class="card"><h3>${icon("manage")} शिक्षण शॉर्टकट • Teaching Actions</h3>
+      <div class="qa-grid3">
+        <div class="qa" data-go="attendance"><div class="qi t-green">${icon("attendance")}</div><div class="ql">उपस्थिति लें</div></div>
+        <div class="qa" data-go="homework"><div class="qi t-amber">${icon("homework")}</div><div class="ql">गृहकार्य</div></div>
+        <div class="qa" data-go="tests"><div class="qi t-red">${icon("tests")}</div><div class="ql">टेस्ट बनाएँ</div></div>
+        <div class="qa" data-go="grading"><div class="qi t-indigo">${icon("grading")}</div><div class="ql">उत्तर जाँच</div></div>
+        <div class="qa" data-go="study"><div class="qi t-blue">${icon("study")}</div><div class="ql">नोट्स जोड़ें</div></div>
+        <div class="qa" data-go="manage"><div class="qi t-purple">${icon("megaphone")}</div><div class="ql">सूचना भेजें</div></div>
+      </div>
+    </div>`;
+
   $app.innerHTML = `
     <div class="dash-head">
       <div class="avatar">${greetPhoto ? `<img src="${greetPhoto}" alt="" loading="lazy" decoding="async">` : esc(((profile.full_name || "T").trim()[0] || "?").toUpperCase())}</div>
       <div class="flex-1-min">
-        <div class="dh-name">नमस्ते, ${esc(profile.full_name)} 🙏</div>
+        <div class="row" style="gap:8px; margin-bottom:2px">
+          <div class="dh-name">नमस्ते, ${esc(profile.full_name)}</div>
+          <span class="role-badge ${isAdmin ? "admin" : ""}">${icon("shield")} ${isAdmin ? "Admin Console" : "Teacher Portal"}</span>
+        </div>
         <div class="dh-sub">Target Academy • ${todayStr}</div>
       </div>
     </div>
-    <div class="searchbar"><span>🔍</span><input id="homeQ" placeholder="नोट्स, वीडियो, PDF खोजें…"><button class="small gold" id="homeGo">Search</button></div>
-    <div class="stile-grid">
-      <div class="stile" ${profile.role === "admin" ? `data-go="users"` : ""}><span class="si2 t-blue">👥</span><div class="sl">कुल छात्र</div><div class="sv">${sc ?? 0}</div><div class="ssub">Academy में कुल छात्र</div></div>
-      <div class="stile" data-go="attendance"><span class="si2 t-green">✅</span><div class="sl">आज की उपस्थिति</div><div class="sv">${attMarked ? attPresentN + "/" + attMarked : "—"}</div><div class="ssub">${attMarked ? attPctToday + "% छात्र उपस्थित" : "आज अभी दर्ज नहीं हुई"}</div></div>
-      <div class="stile" data-go="fees"><span class="si2 t-green">💰</span><div class="sl">फ़ीस — इस माह वसूली</div><div class="sv">₹${monthFees.toLocaleString("en-IN")}</div><div class="ssub" style="color:${totalDueAll > 0 ? "var(--bad)" : "var(--ok)"}; font-weight:800">कुल बकाया ₹${totalDueAll.toLocaleString("en-IN")}</div></div>
-      <div class="stile" data-go="doubts"><span class="si2 t-red">❓</span><div class="sl">बिना-जवाब Doubts</div><div class="sv">${dc ?? 0}</div><div class="ssub">${dc ? "जवाब का इंतज़ार है" : "सभी सवालों के जवाब मिल गए 🎉"}</div></div>
-    </div>
-    <div class="card"><h3>⚡ Quick Actions</h3>
-      <div class="qa-grid3">
-        ${profile.role === "admin" ? `<div class="qa" data-go="users"><div class="qi t-amber">👥</div><div class="ql">Add Student</div></div>` : ""}
-        <div class="qa" data-go="attendance"><div class="qi t-green">✅</div><div class="ql">Mark Attendance</div></div>
-        <div class="qa" data-go="fees"><div class="qi t-green">💰</div><div class="ql">Fees</div></div>
-        <div class="qa" data-go="tests"><div class="qi t-red">📝</div><div class="ql">Create Test</div></div>
-        <div class="qa" data-go="study"><div class="qi t-green">📚</div><div class="ql">Add Notes</div></div>
-        <div class="qa" data-go="manage"><div class="qi t-blue">📢</div><div class="ql">Send Notice</div></div>
-      </div>
-    </div>
-    <div class="card"><h3>🗓️ Today's Classes</h3>
-      ${todayClasses.length ? todayClasses.map(e => `<div class="frow"><div class="fic t-blue">🕐</div>
+
+    <div class="searchbar"><span aria-hidden="true">${icon("search")}</span><input id="homeQ" placeholder="नोट्स, वीडियो, PDF खोजें…" aria-label="अध्ययन सामग्री खोजें"><button type="button" class="small gold" id="homeGo">खोजें</button></div>
+
+    ${kpiHTML}
+    ${quickActionsHTML}
+
+    <div class="card"><h3>${icon("timetable")} आज की कक्षाएँ • Today's Classes</h3>
+      ${todayClasses.length ? todayClasses.map(e => `<div class="frow"><div class="fic t-blue">${icon("clock")}</div>
         <div class="flex-1-min"><div class="ft">${esc(subNameS(e.subject_id))}</div><div class="fs">${esc(clsNameS(e.class_id))} • ${String(e.starts_at || "").slice(0, 5)} – ${String(e.ends_at || "").slice(0, 5)}</div></div>
-        <button class="light small" data-go="timetable">Timetable</button></div>`).join("") : `<p class="muted m-0">आज कोई क्लास समय-सारणी में नहीं है।</p>`}
+        <button type="button" class="light small" data-go="timetable">समय-सारणी</button></div>`).join("") : emptyStateHTML(icon("timetable"), "आज कोई कक्षा समय-सारणी में नहीं है", "कक्षा समय जोड़ने के लिए Timetable खोलें।", `<button type="button" class="light small" data-go="timetable">Timetable खोलें</button>`)}
     </div>
-    <div class="card"><h3>📊 Academy at a Glance</h3>
-      <div class="stats">
-        <div class="stat"><div class="si t-blue">👥</div><div class="n">${sc ?? 0}</div><div class="l">छात्र</div></div>
-        <div class="stat"><div class="si t-amber">❓</div><div class="n">${qc ?? 0}</div><div class="l">प्रश्न बैंक</div></div>
-        <div class="stat"><div class="si t-red">📝</div><div class="n">${tc ?? 0}</div><div class="l">टेस्ट</div></div>
-      </div></div>
-    <div class="card"><h3>📌 Today's Work</h3>
-      <div class="frow" data-go="doubts" style="cursor:pointer"><div class="fic t-red">❓</div>
-        <div class="flex-1"><div class="ft">Doubts</div><div class="fs">जवाब बाकी</div></div>
-        <span class="pill ${dc ? "red" : "green"}">${dc ?? 0}</span></div>
-      <div class="frow" data-go="fees" style="cursor:pointer"><div class="fic t-green">💰</div>
-        <div class="flex-1"><div class="ft">फ़ीस वसूली</div><div class="fs">इस माह</div></div>
-        <span class="pill green">₹${monthFees.toLocaleString("en-IN")}</span></div>
-      <div class="frow" data-go="live" style="cursor:pointer"><div class="fic t-blue">📺</div>
-        <div class="flex-1"><div class="ft">Live Classes</div><div class="fs">${(sLives || []).length ? esc(sLives[0].title) : "कोई तय नहीं"}</div></div>
-        <span class="pill gold">${(sLives || []).length}</span></div>
-    </div>
-    ${(sLives || []).length ? `<div class="card"><h3>📺 Live Classes</h3>
-      ${(sLives || []).slice(0, 3).map(l => { const isLive = new Date(l.starts_at).getTime() <= Date.now(); return `<div class="frow"><div class="fic t-red">📺</div>
-        <div class="flex-1"><div class="ft">${esc(l.title)}</div><div class="fs">${esc((myClasses.find(c => c.id === l.class_id) || {}).name || "")} • 🕐 ${new Date(l.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div></div>
-        ${isLive ? `<button class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">Coming Soon</span>`}</div>`; }).join("")}
+
+    ${(sLives || []).length ? `<div class="card"><h3>${icon("live")} लाइव कक्षाएँ • Live Classes</h3>
+      ${(sLives || []).slice(0, 3).map(l => { const isLive = new Date(l.starts_at).getTime() <= Date.now(); return `<div class="frow"><div class="fic t-red">${icon("live")}</div>
+        <div class="flex-1"><div class="ft">${esc(l.title)}</div><div class="fs">${esc(clsNameS(l.class_id))} • ${new Date(l.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div></div>
+        ${isLive ? `<button type="button" class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">आगामी</span>`}</div>`; }).join("")}
     </div>` : ""}
-    <div class="card"><h3>🕘 Recent Activity</h3>
-      ${(recentUsers || []).map(u => `<div class="act"><div class="ai t-blue">👤</div>
+
+    <div class="card"><h3>${icon("clock")} हालिया गतिविधि • Recent Activity</h3>
+      ${isAdmin ? (recentUsers || []).map(u => `<div class="act"><div class="ai t-blue">${icon("users")}</div>
         <div><div class="at">नया खाता: ${esc(u.full_name)} (${esc(roleName(u.role))})</div>
-        <div class="as">${new Date(u.created_at).toLocaleString("en-IN")}</div></div></div>`).join("")}
-      ${(recentAttempts || []).map(a => `<div class="act"><div class="ai ${a.passed ? "t-green" : "t-red"}">📝</div>
+        <div class="as">${new Date(u.created_at).toLocaleString("en-IN")}</div></div></div>`).join("") : ""}
+      ${(recentAttempts || []).map(a => `<div class="act"><div class="ai ${a.passed ? "t-green" : "t-red"}">${icon("tests")}</div>
         <div><div class="at">${esc(nameOf(a.student_id))} ने टेस्ट दिया — ${a.score}/${a.max_score} (${a.percent}%)</div>
         <div class="as">${new Date(a.submitted_at).toLocaleString("en-IN")}</div></div></div>`).join("")}
-      ${(recentFees || []).map(r => `<div class="act"><div class="ai t-green">💰</div>
+      ${isAdmin ? (recentFees || []).map(r => `<div class="act"><div class="ai t-green">${icon("fees")}</div>
         <div><div class="at">${esc(nameOf(r.student_id))} — फ़ीस ₹${(+r.paid_amount || 0).toLocaleString("en-IN")} / ₹${(+r.amount || 0).toLocaleString("en-IN")} (${esc(r.fee_type || "")} • ${esc(periodLabel(r.period || ""))})</div>
-        <div class="as">${new Date(r.created_at).toLocaleString("en-IN")}</div></div></div>`).join("")}
-      ${(anns || []).map(a => `<div class="act"><div class="ai t-amber">📢</div>
+        <div class="as">${new Date(r.created_at).toLocaleString("en-IN")}</div></div></div>`).join("") : ""}
+      ${(anns || []).map(a => `<div class="act"><div class="ai t-amber">${icon("megaphone")}</div>
         <div class="flex-1"><div class="at">${esc(a.title)}</div><div class="as">${esc(a.body || "")}</div></div><span class="pill ${annCatMeta[annCatOf(a)].pill}">${ANN_CAT_EN[annCatOf(a)] || annCatOf(a)}</span></div>`).join("")}
-      ${!(recentUsers || []).length && !(recentAttempts || []).length && !(recentFees || []).length ? `<p class="muted">अभी कोई गतिविधि नहीं है।</p>` : ""}
+      ${!(recentUsers || []).length && !(recentAttempts || []).length && !(recentFees || []).length && !(anns || []).length ? emptyStateHTML(icon("clock"), "अभी कोई हालिया गतिविधि नहीं है", "छात्रों के टेस्ट, नोटिस और अपडेट यहाँ दिखाई देंगे।") : ""}
     </div>
-    <div class="card"><h3>🧭 All Services</h3>
-      <div class="hubrow" data-go="top"><span class="hic t-amber">🏆</span><span class="hub-tx"><span class="hub-t">Leaderboard</span><span class="hub-d">टॉप छात्र</span></span><span class="arr">›</span></div>
-      <div class="hubrow" data-go="tests"><span class="hic t-red">📊</span><span class="hub-tx"><span class="hub-t">Test Results</span><span class="hub-d">सभी परिणाम</span></span><span class="arr">›</span></div>
-      <div class="hubrow" data-go="more"><span class="hic t-blue">☰</span><span class="hub-tx"><span class="hub-t">सभी सेवाएँ</span><span class="hub-d">Video Studio, प्रबंध व सेटिंग्स</span></span><span class="arr">›</span></div>
+
+    <div class="card"><h3>${icon("more")} अन्य सेवाएँ • More Services</h3>
+      <div class="hubrow" data-go="top"><span class="hic t-amber">${icon("top")}</span><span class="hub-tx"><span class="hub-t">Leaderboard</span><span class="hub-d">टॉप छात्र रैंकिंग</span></span><span class="arr" aria-hidden="true">${icon("chevronRight")}</span></div>
+      <div class="hubrow" data-go="studio"><span class="hic t-indigo">${icon("studio")}</span><span class="hub-tx"><span class="hub-t">Video Studio</span><span class="hub-d">YouTube से नोट्स व MCQ बनाएँ</span></span><span class="arr" aria-hidden="true">${icon("chevronRight")}</span></div>
+      <div class="hubrow" data-go="more"><span class="hic t-blue">${icon("more")}</span><span class="hub-tx"><span class="hub-t">सभी सेवाएँ व सेटिंग्स</span><span class="hub-d">${isAdmin ? "प्रोफ़ाइल, सूचनाएँ और अन्य टूल्स" : "फ़ीस, प्रोफ़ाइल और अन्य टूल्स"}</span></span><span class="arr" aria-hidden="true">${icon("chevronRight")}</span></div>
     </div>`;
+
   wireQA();
   const hq2 = document.getElementById("homeQ");
   const goSearch2 = () => { studyQuery = (hq2?.value || "").trim(); studyLesson = null; tab = "study"; renderShell(); };
@@ -1220,7 +1377,7 @@ async function renderManage() {
     const name = document.getElementById("newClass").value.trim();
     if (!name) return toast("Enter the class name");
     const { error } = await withBusy(document.getElementById("addClassBtn"), () => sb.from("classes").insert({ name, sort_order: (classes || []).length + 1 })) || {};
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     toast("Class added ✅"); taCacheClear(); await refreshMyClasses(); renderManage();
   };
   guardForm("addClassBtn", ["newClass"], () => fv("newClass").length > 0);
@@ -1242,7 +1399,7 @@ async function renderManage() {
     const name = await taPrompt("Class का नया नाम लिखें:", c.name);
     if (!name || !name.trim() || name.trim() === c.name) return;
     const { data: upd, error } = await sb.from("classes").update({ name: name.trim() }).eq("id", c.id).select("id");
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     if (!upd || !upd.length) return toast("नाम नहीं बदला — अनुमति जाँचें");
     toast("Class renamed ✅"); taCacheClear(); await refreshMyClasses(); renderManage();
   });
@@ -1266,7 +1423,7 @@ async function renderManage() {
     if (!(await taConfirm(warn + `\n\nपक्का archive करें?`))) return;
     // v86 (H6): classes are archived, never deleted, so past results survive.
     const { data: gone, error } = await sb.from("classes").update({ archived_at: new Date().toISOString() }).eq("id", c.id).select("id");
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     if (!gone || !gone.length) return toast("Archive नहीं हुआ \u2014 दोबारा try करें");
     toast("Class archived \ud83d\uddc4\ufe0f"); taCacheClear(); await refreshMyClasses(); renderManage();
   });
@@ -1274,24 +1431,24 @@ async function renderManage() {
     const name = await taPrompt("Subject name (English):"); if (!name) return;
     const name_hi = await taPrompt("Subject name (Hindi) — you may leave it blank:") || null;
     const { error } = await withBusy(b, () => sb.from("subjects").insert({ class_id: +b.dataset.addsub, name: name.trim(), name_hi })) || {};
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     toast("Subject added ✅"); taCacheClear(); renderManage();
   });
   $app.querySelectorAll("[data-addchap]").forEach(b => b.onclick = async () => {
     const name = await taPrompt("Chapter name:"); if (!name) return;
     const { error } = await withBusy(b, () => sb.from("chapters").insert({ subject_id: +b.dataset.addchap, name: name.trim() })) || {};
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     toast("Chapter added ✅"); taCacheClear(); renderManage();
   });
   $app.querySelectorAll("[data-restoreclass]").forEach(b => b.onclick = async () => {
     const { data: upd, error } = await sb.from("classes").update({ archived_at: null }).eq("id", +b.dataset.restoreclass).select("id");
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     if (!upd || !upd.length) return toast("Restore नहीं हुआ — अनुमति जाँचें");
     toast("Class restore हो गई ↩"); taCacheClear(); await refreshMyClasses(); renderManage();
   });
   $app.querySelectorAll("[data-restoretest]").forEach(b => b.onclick = async () => {
     const { data: upd, error } = await sb.from("tests").update({ status: "draft" }).eq("id", +b.dataset.restoretest).select("id");
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     if (!upd || !upd.length) return toast("Restore नहीं हुआ — अनुमति जाँचें");
     toast("Test Draft में restore हो गया ↩ — Tests list से Publish करें"); renderManage();
   });
@@ -1384,7 +1541,7 @@ async function renderManage() {
         applyBrandLogo();
         toast("🏫 Logo updated — the new logo now shows across the app");
         renderManage();
-      } catch (e) { toast("Error: " + e.message); btn.disabled = false; btn.textContent = "Change Logo"; }
+      } catch (e) { toast("त्रुटि: " + friendlyErr(e)); btn.disabled = false; btn.textContent = "Change Logo"; }
     };
   }
   renderQBank(subjects || [], chapters || []);
@@ -2038,7 +2195,7 @@ async function renderStudy(force) {
   $app.querySelectorAll("[data-spub]").forEach(b => b.onclick = async () => {
     const [type, id, st] = b.dataset.spub.split(":");
     const { error } = await sb.from(type === "note" ? "notes" : "materials").update({ status: st === "published" ? "draft" : "published" }).eq("id", +id);
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     toast(st === "published" ? "Unpublished — अब सिर्फ़ staff को दिखेगा" : "Published ✅"); renderStudy(true);
   });
   $app.querySelectorAll("[data-sedit]").forEach(b => b.onclick = async () => {
@@ -2058,7 +2215,7 @@ async function renderStudy(force) {
       patch.external_url = safeLink(url.trim()) || null;
     }
     const { error } = await sb.from(type === "note" ? "notes" : "materials").update(patch).eq("id", +id);
-    if (error) return toast("Error: " + error.message);
+    if (error) return toast("त्रुटि: " + friendlyErr(error));
     toast("Saved ✅"); renderStudy(true);
   });
   $app.querySelectorAll("[data-body]").forEach(b => b.onclick = () => {
@@ -2732,7 +2889,7 @@ async function renderTests(force, filterOnly = false) {
         if (!qn) return toast("खाली test publish नहीं होगा — पहले questions जोड़ें", 4200);
       }
       const { data: upd, error } = await withBusy(b, () => sb.from("tests").update(publishTestPayload(publishing)).eq("id", +id).select("id,status")) || {};
-      if (error) return toast("Error: " + error.message);
+      if (error) return toast("त्रुटि: " + friendlyErr(error));
       if (!upd || !upd.length) return toast("बदलाव save नहीं हुआ — अनुमति जाँचें");
       if (publishing) {
         const t = allTests.find(x => x.id === +id);
@@ -2744,21 +2901,21 @@ async function renderTests(force, filterOnly = false) {
     $app.querySelectorAll("[data-tdel]").forEach(b => b.onclick = async () => {
       if (!(await taConfirm("Test archive करें? Test list से हट जाएगा, पुराने results सुरक्षित रहेंगे।"))) return;
       const { data: upd, error } = await sb.from("tests").update({ status: "archived" }).eq("id", +b.dataset.tdel).select("id");
-      if (error) return toast("Error: " + error.message);
+      if (error) return toast("त्रुटि: " + friendlyErr(error));
       if (!upd || !upd.length) return toast("Archive नहीं हुआ — अनुमति जाँचें");
       toast("Test archived \ud83d\uddc4"); renderTests(true);
     });
     $app.querySelectorAll("[data-trelease]").forEach(b => b.onclick = async () => {
       if (!(await taConfirm("Release results for this test? Students will see score and explanations."))) return;
       const { data: upd, error } = await sb.from("tests").update({ results_released: true }).eq("id", +b.dataset.trelease).select("id");
-      if (error) return toast("Error: " + error.message);
+      if (error) return toast("त्रुटि: " + friendlyErr(error));
       if (!upd || !upd.length) return toast("Release नहीं हुआ — अनुमति जाँचें");
       toast("Results released ✅"); renderTests(true);
     });
     $app.querySelectorAll("[data-tshuffle]").forEach(b => b.onclick = async () => {
       const [id, on] = b.dataset.tshuffle.split(":");
       const { data: upd, error } = await sb.from("tests").update({ shuffle_questions: on !== "1" }).eq("id", +id).select("id");
-      if (error) return toast("Error: " + error.message);
+      if (error) return toast("त्रुटि: " + friendlyErr(error));
       if (!upd || !upd.length) return toast("बदलाव save नहीं हुआ — अनुमति जाँचें");
       toast(on === "1" ? "🔀 Shuffle OFF — sawal wahi kram me milenge" : "🔀 Shuffle ON"); renderTests(true);
     });
@@ -2942,7 +3099,7 @@ async function renderTests(force, filterOnly = false) {
         if (liveN && !(await taConfirm(`${liveN} छात्र(ों) का attempt अभी चल रहा है। Practice Mode ON करने से उन्हें उत्तर चुनते ही सही उत्तर दिखने लगेगा।\n\nफिर भी ON करें?`))) return;
       }
       const { data: upd, error } = await sb.from("tests").update({ instant_feedback: on !== "1" }).eq("id", +id).select("id");
-      if (error) return toast("Error: " + error.message);
+      if (error) return toast("त्रुटि: " + friendlyErr(error));
       if (!upd || !upd.length) return toast("बदलाव save नहीं हुआ — अनुमति जाँचें");
       toast(on === "1" ? "⚡ Practice Mode बंद — उत्तर सबमिट के बाद दिखेंगे" : "⚡ Practice Mode चालू — उत्तर चुनते ही व्याख्या दिखेगी");
       renderTests(true);
@@ -4486,7 +4643,7 @@ async function renderMore() {
       btn.disabled = true; btn.textContent = "Uploading…";
       try {
         if (await uploadOwnPhoto(mpf)) { toast("📷 Photo updated"); renderMore(); return; }
-      } catch (e) { toast("Error: " + e.message); }
+      } catch (e) { toast("त्रुटि: " + friendlyErr(e)); }
       btn.disabled = false; btn.textContent = "📷 Change Photo";
     };
   }
@@ -4566,7 +4723,7 @@ async function renderProfile() {
       btn.disabled = true; btn.textContent = "Uploading…";
       try {
         if (await uploadOwnPhoto(ppf)) { toast("📷 Photo updated"); renderProfile(); return; }
-      } catch (e) { toast("Error: " + e.message); }
+      } catch (e) { toast("त्रुटि: " + friendlyErr(e)); }
       btn.disabled = false; btn.textContent = "📷 Change Photo";
     };
   }

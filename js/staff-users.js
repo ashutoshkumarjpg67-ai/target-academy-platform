@@ -1,6 +1,6 @@
 import { createClient } from "../vendor/supabase-2.89.0.js";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "../config.js?v=16";
-import { esc, firstErr, friendlyErr } from "./core.js?v=6";
+import { esc, firstErr, friendlyErr } from "./core.js?v=7";
 import { skeletonHTML } from "./enhancements.js?v=5";
 
 export function createStaffUsers(ctx) {

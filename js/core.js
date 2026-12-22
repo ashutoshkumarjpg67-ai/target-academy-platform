@@ -61,9 +61,49 @@ export function friendlyErr(err) {
   if (/foreign key/i.test(m)) return "चुनी गई कक्षा या विषय अब मौजूद नहीं है — पेज रिफ़्रेश करके दोबारा प्रयास करें";
   if (/row-level security|permission denied|not allowed/i.test(m)) return "इस कार्य की अनुमति नहीं है";
   if (/invalid input syntax|invalid uuid/i.test(m)) return "डेटा का फ़ॉर्मेट सही नहीं है — कृपया दोबारा जाँचें";
-  if (/failed to fetch|network|timeout/i.test(m)) return "इंटरनेट कनेक्शन की समस्या — नेटवर्क जाँचकर दोबारा प्रयास करें";
+  if (/failed to fetch|network|timeout|load failed/i.test(m)) return "इंटरनेट कनेक्शन की समस्या — नेटवर्क जाँचकर दोबारा प्रयास करें";
   if (/url/i.test(m)) return "लिंक सही नहीं है — पूरा https:// वाला लिंक डालें";
-  return m || "कुछ गड़बड़ हो गई — कृपया दोबारा प्रयास करें";
+  if (!m || m.length > 180 || /\b(postgres|pgrst|relation|syntax error|stack|trace|jwt)\b/i.test(m)) {
+    return "कुछ गड़बड़ हो गई — कृपया दोबारा प्रयास करें";
+  }
+  return m;
+}
+
+/* Safe, non-enumerating Hindi+English error messages for Login / Signup / Reset. */
+export function friendlyAuthErr(err, mode = "login") {
+  const m = String((err && err.message) || err || "");
+  if (/failed to fetch|network|timeout|load failed/i.test(m)) {
+    return "इंटरनेट कनेक्शन की समस्या — नेटवर्क जाँचकर दोबारा प्रयास करें।";
+  }
+  if (/rate limit|too many|over_email_send_rate_limit/i.test(m)) {
+    return "बहुत अधिक प्रयास हो गए — कृपया कुछ मिनट बाद दोबारा प्रयास करें।";
+  }
+  if (/email not confirmed/i.test(m)) {
+    return "कृपया पहले अपने ईमेल इनबॉक्स में भेजे गए लिंक से खाता वेरीफाई करें।";
+  }
+  if (/password|weak|at least|characters/i.test(m)) {
+    return "पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।";
+  }
+  if (/invalid.*email|unable to validate email/i.test(m)) {
+    return "कृपया सही ईमेल पता लिखें (उदाहरण: name@example.com)।";
+  }
+  if (mode === "signup" && /already registered|already exists/i.test(m)) {
+    return "खाता नहीं बन सका — यदि आपका खाता पहले से है तो लॉगिन करें या पासवर्ड रीसेट करें।";
+  }
+  if (mode === "login" && /invalid login credentials|invalid credentials|invalid grant/i.test(m)) {
+    return "ईमेल या पासवर्ड गलत है — कृपया दोबारा जाँचें।";
+  }
+  return mode === "signup"
+    ? "खाता नहीं बन सका — कृपया जानकारी जाँचकर दोबारा प्रयास करें।"
+    : "लॉगिन पूरा नहीं हो सका — कृपया ईमेल और पासवर्ड जाँचकर दोबारा प्रयास करें।";
+}
+
+/* Frontend role-based tab access guard (defense-in-depth alongside Supabase RLS). */
+export function canAccessTab(tabName, role) {
+  const r = String(role || "student");
+  if (tabName === "users") return r === "admin";
+  if (tabName === "manage" || tabName === "grading") return r === "admin" || r === "teacher";
+  return true;
 }
 
 /* Fill-in-the-blank normalization — matches PostgreSQL submit_attempt / reveal_answer logic. */
@@ -95,9 +135,9 @@ export function questionImageURL(path, supabaseUrl) {
   return `${supabaseUrl}/storage/v1/object/public/images/${clean.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-/* Consistent Empty State component used across sections. */
-export function emptyStateHTML(icon, title, subtitle = "") {
-  return `<div class="empty-state"><div class="es-ic" aria-hidden="true">${icon}</div><div class="es-t">${esc(title)}</div>${subtitle ? `<div class="es-s">${esc(subtitle)}</div>` : ""}</div>`;
+/* Consistent Empty State component used across sections (optional CTA actionHTML). */
+export function emptyStateHTML(iconHtml, title, subtitle = "", actionHTML = "") {
+  return `<div class="empty-state"><div class="es-ic" aria-hidden="true">${iconHtml}</div><div class="es-t">${esc(title)}</div>${subtitle ? `<div class="es-s">${esc(subtitle)}</div>` : ""}${actionHTML ? `<div class="es-act">${actionHTML}</div>` : ""}</div>`;
 }
 
 /* Unlimited Test rule: every published test must enforce max_attempts = 0 and duration_minutes = 99999. */

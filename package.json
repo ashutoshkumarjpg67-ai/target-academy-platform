@@ -5,7 +5,7 @@
   "description": "Target Academy web application",
   "type": "module",
   "scripts": {
-    "test:syntax": "node --check app.js && node --check config.js && node --check sw.js && node --check js/core.js && node --check js/csv.js && node --check js/media.js && node --check js/branding.js && node --check js/enhancements.js && node --check js/ai-format.js && node --check js/staff-fees.js && node --check js/staff-users.js && node --check js/studio.js && node --check app.min.js && node --check js/staff-fees.min.js && node --check js/staff-users.min.js && node --check js/studio.min.js && node --check vendor/supabase-2.89.0.js",
+    "test:syntax": "node --check app.js && node --check config.js && node --check sw.js && node --check js/core.js && node --check js/icons.js && node --check js/csv.js && node --check js/media.js && node --check js/branding.js && node --check js/enhancements.js && node --check js/ai-format.js && node --check js/staff-fees.js && node --check js/staff-users.js && node --check js/studio.js && node --check app.min.js && node --check js/staff-fees.min.js && node --check js/staff-users.min.js && node --check js/studio.min.js && node --check vendor/supabase-2.89.0.js",
     "test": "node --test tests/unit.test.mjs",
     "build": "npx --yes esbuild@0.27.0 app.js --format=esm --target=es2022 --minify --outfile=app.min.js && npx --yes esbuild@0.27.0 js/staff-fees.js --format=esm --target=es2022 --minify --outfile=js/staff-fees.min.js && npx --yes esbuild@0.27.0 js/staff-users.js --format=esm --target=es2022 --minify --outfile=js/staff-users.min.js && npx --yes esbuild@0.27.0 js/studio.js --format=esm --target=es2022 --minify --outfile=js/studio.min.js && npx --yes esbuild@0.27.0 styles.css --minify --outfile=styles.min.css"
   }
