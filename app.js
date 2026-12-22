@@ -1,14 +1,20 @@
 import { createClient } from "./vendor/supabase-2.89.0.js"; // v93: local pinned bundle (SW precache) — CDN round-trip gaya
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js?v=16";
 import { esc, istToday, safeLink, plural, periodLabel, qtypeLabel, correctLabel, firstErr, friendlyErr, checkFillBlank, sortOptions, questionImageURL as _qImgURL, emptyStateHTML, publishTestPayload, answerSnapKey, istMonthPeriod, normalizePeriod, roundCurrency, formatPayNote, computeFeeStatus, createTTLStore, splitTTSChunks, parseSSEBuffer } from "./js/core.js?v=6";
-import { downloadCSV } from "./js/csv.js?v=3";
-import { fmtKB, compressImageFile, enhanceFilePicker } from "./js/media.js?v=2";
 import { applyBrandLogo, resetBrandLogoProbe } from "./js/branding.js?v=2";
 import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, shareWhatsAppReport, cloudTTS, loadSnapshot, watchSnapshots, clearSnapshots, subscribeRealtime, unsubscribeRealtime } from "./js/enhancements.js?v=5";
-import { aiHTML } from "./js/ai-format.js?v=1";
+
+/* Lazy on-demand module loaders (v129): never downloaded/parsed during initial boot. */
+let _csvMod = null, _mediaMod = null, _aiFmtMod = null;
+const loadCSV = () => _csvMod || (_csvMod = import("./js/csv.js?v=3"));
+const loadMedia = () => _mediaMod || (_mediaMod = import("./js/media.js?v=2"));
+const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=1"));
+async function downloadCSV(...args) { return (await loadCSV()).downloadCSV(...args); }
+function enhanceFilePicker(el, opts) { if (el) loadMedia().then((m) => m.enhanceFilePicker(el, opts)).catch(() => {}); }
 
 /* Photo upload prep (kept here: uses toast). Compression itself lives in js/media.js. */
 async function prepareUploadFile(file) {
+  const { compressImageFile, fmtKB } = await loadMedia();
   const out = await compressImageFile(file);
   if (out !== file) toast(`📷 Photo compressed: ${fmtKB(file.size)} → ${fmtKB(out.size)}`);
   return out;
@@ -66,12 +72,21 @@ function linkLabels(root) {
     lab.htmlFor = el.id;
   });
 }
+let _labelMo = null, _labelRaf = 0, _labelStop = 0;
 function linkLabelsSoon() {
   linkLabels($app);
   try {
-    const mo = new MutationObserver(() => linkLabels($app));
-    mo.observe($app, { childList: true, subtree: true });
-    setTimeout(() => mo.disconnect(), 4000);
+    if (_labelMo) { _labelMo.disconnect(); _labelMo = null; }
+    clearTimeout(_labelStop);
+    _labelMo = new MutationObserver(() => {
+      if (_labelRaf) return;
+      _labelRaf = requestAnimationFrame(() => {
+        _labelRaf = 0;
+        linkLabels($app);
+      });
+    });
+    _labelMo.observe($app, { childList: true, subtree: true });
+    _labelStop = setTimeout(() => { if (_labelMo) { _labelMo.disconnect(); _labelMo = null; } }, 2500);
   } catch (_) {}
 }
 let tab = "home";
@@ -6288,6 +6303,7 @@ let tutorAbortCtrl = null;
 
 /* Photo → base64 for the AI Tutor (v125: 896px/0.78 JPEG = ~40% smaller & faster Vision response). */
 async function photoToBase64(file, maxDim = 896) {
+  const { compressImageFile } = await loadMedia();
   let blob = await compressImageFile(file, maxDim, 0.78);
   if (blob.type !== "image/jpeg") {
     try {
@@ -6374,6 +6390,9 @@ async function streamTutorAI(body, onChunk, signal) {
 }
 
 async function renderTutor() {
+  const mySeq = navSeq;
+  const { aiHTML } = await loadAiFormat();
+  if (mySeq !== navSeq) return;
   // v127: AI Tutor test ke dauran bhi khula hai (user order 22 Dec 2026) — adhure attempt par koi rok nahi.
   // v125: Load weak chapters asynchronously in the background so Tutor opens in 0ms!
   if (!isStaff() && !tutorWeakLoaded) {
@@ -6542,7 +6561,10 @@ let doubtTab = "open"; // staff filter: open | answered | all
 let doubtsDataCache = null;
 const pendingAiDoubtIds = new Set();
 async function renderDoubts(force) {
+  const mySeq = navSeq;
   if (force || !doubtsDataCache || Date.now() - doubtsDataCache.t >= 30000) $app.innerHTML = skeletonHTML("list");
+  const { aiHTML } = await loadAiFormat();
+  if (mySeq !== navSeq) return;
   const doubtsQ = isStaff()
     ? sb.from("doubts").select("id,student_id,class_id,subject_id,question_text,answer_text,ai_answer,answered_by,status,created_at,answered_at").order("created_at", { ascending: false })
     : sb.from("doubts").select("id,student_id,class_id,subject_id,question_text,answer_text,ai_answer,answered_by,status,created_at,answered_at").eq("student_id", me.id).order("created_at", { ascending: false });
