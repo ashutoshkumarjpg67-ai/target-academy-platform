@@ -2376,3 +2376,9 @@ input, textarea, select, [contenteditable="true"]{
   -webkit-touch-callout:default;
 }
 img{ -webkit-touch-callout:none; }
+
+/* v132: AI Tutor bubble — long streamed answers must never overflow/overlap */
+.tut-msgs > .chatrow{flex:0 0 auto; width:100%}
+.chatrow .bubble{flex:0 1 auto; min-width:0; overflow-wrap:anywhere}
+.chatrow.ai-row .bubble{flex:1 1 auto}
+.tut-body{min-width:0; overflow-wrap:anywhere}
