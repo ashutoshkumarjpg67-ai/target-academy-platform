@@ -2382,3 +2382,6 @@ img{ -webkit-touch-callout:none; }
 .chatrow .bubble{flex:0 1 auto; min-width:0; overflow-wrap:anywhere}
 .chatrow.ai-row .bubble{flex:1 1 auto}
 .tut-body{min-width:0; overflow-wrap:anywhere}
+
+/* v133: .bubble.ai collided with the .ai icon class (42x42 grid, line ~709) — bubble height was locked to 42px and the answer spilled out */
+.chatrow .bubble.ai{display:block; width:auto; height:auto; place-items:initial}
