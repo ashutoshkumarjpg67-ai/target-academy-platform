@@ -913,6 +913,11 @@ function renderShell() {
       return;
     }
   }
+  // v134: tab badalte hi turant skeleton — purani screen naye header ke
+  // neeche latki nahi rahegi (Leaderboard/Notices/Live par dikha tha).
+  // Tutor chhoda hai taaki streaming chat flicker na kare; cached screens
+  // usi frame me skeleton ko asli content se badal deti hain.
+  if (tabChanged && tab !== "tutor") $app.innerHTML = skeletonHTML("list");
   ({ home: renderHome, study: renderStudy, tests: renderTests, fees: isStaff() ? renderFeesPage : renderFeesStudent, doubts: renderDoubts, tutor: renderTutor, live: renderLive, top: renderTop, notif: renderNotifs, homework: renderHomework, attendance: renderAttendance, timetable: renderTimetable, manage: renderManage, users: renderUsers, studio: renderStudio, grading: renderGrading, more: renderMore, profile: renderProfile }[tab] || renderHome)();
   linkLabelsSoon();
 }
@@ -3610,6 +3615,7 @@ function activeSeconds() {
   if (!run) return 0;
   return Math.max(0, (run.activeBase || 0) + Math.floor((Date.now() - (run.activeSince || Date.now())) / 1000));
 }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") persistActive(); });
 function persistActive() {
   if (!run) return;
   try { localStorage.setItem("ta_active_" + run.attempt.id, String(activeSeconds())); } catch (e) {}
@@ -3621,7 +3627,9 @@ function tickTimer() {
   if (!run.endsAt) {
     const el = document.getElementById("tTimer");
     const s = activeSeconds();
-    try { localStorage.setItem("ta_active_" + run.attempt.id, String(s)); } catch (e) {}
+    // v134: timer display har tick waisa hi; localStorage write sirf
+    // har ~5s (aur tab chhupne par visibilitychange se) — battery/jank kam.
+    if (s - (run._activeSavedAt ?? -99) >= 5) { run._activeSavedAt = s; try { localStorage.setItem("ta_active_" + run.attempt.id, String(s)); } catch (e) {} }
     if (el) {
       el.textContent = `⏱ ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")} • Unlimited`;
     }
@@ -3984,6 +3992,19 @@ async function onPickOption(qid, key) {
     // dusra option click jawab nahi badlega (cheating rok).
     const existing = run.answers.get(qid);
     if (existing && existing.length && String(existing[0] ?? "").trim() !== "") {
+      // v134: feedback abhi tak nahi aaya (weak net par reveal fail) aur
+      // student wahi locked option dobara dabaye to sirf reveal retry —
+      // jawab kabhi nahi badlega, pehla-click lock jaisa tha waisa hai.
+      if (!run.feedback.get(qid) && key !== null && String(existing[0]) === String(key)) {
+        await saveAnswer(qid, true);
+        if (!run || run.attempt.id !== attId) return;
+        const fb2 = await revealWithRetry(attId, qid);
+        if (!run || run.attempt.id !== attId) return;
+        if (fb2) { run.feedback.set(qid, fb2); if (run.revealed) run.revealed.add(qid); }
+        else toast("Explanation load नहीं हुआ — उत्तर सेव है, विकल्प दोबारा दबाकर प्रयास करें", 4000);
+        refreshQBlock(q); updateRunMeta();
+        return;
+      }
       toast("उत्तर lock हो गया है — Practice में पहला उत्तर ही final होता है", 3000);
       refreshQBlock(q); updateRunMeta();
       return;
@@ -5231,6 +5252,7 @@ let tutorPhoto = null;      // {data, mimeType, url} — pending question photo,
 let tutorWeak = [];         // student's weak chapters (<70 avg) for suggestion chips
 let tutorWeakLoaded = false;
 let tutorAbortCtrl = null;
+let tutorGen = 0;   // v134: Clear par badhta hai — purana send() jawab wapas nahi la sakta
 
 /* Photo → base64 for the AI Tutor (v125: 896px/0.78 JPEG = ~40% smaller & faster Vision response). */
 async function photoToBase64(file, maxDim = 896) {
@@ -5261,7 +5283,13 @@ async function streamTutorAI(body, onChunk, signal) {
     if (signal.aborted) ctrl.abort();
     else signal.addEventListener("abort", onOuterAbort, { once: true });
   }
-  timer = setTimeout(() => ctrl.abort(), 35000);
+  // v134: idle-based timeout — chunk aata rahe to lamba jawab kabhi
+  // beech me nahi katega; 25s tak kuch na aaye ya kul 120s ho jayein
+  // tabhi abort. Cut hua jawab caller ko `cut` flag se pata chalta hai.
+  let cutByTimeout = false;
+  const armIdle = () => { if (timer) clearTimeout(timer); timer = setTimeout(() => { cutByTimeout = true; ctrl.abort(); }, 25000); };
+  armIdle();
+  const hardTimer = setTimeout(() => { cutByTimeout = true; ctrl.abort(); }, 120000);
   try {
     const resp = await fetch(`${SUPABASE_URL}/functions/v1/ask-tutor`, {
       method: "POST",
@@ -5300,6 +5328,7 @@ async function streamTutorAI(body, onChunk, signal) {
       for (const ev of parsed.events) {
         if (ev.t) {
           acc += ev.t;
+          armIdle();
           onChunk(acc);
         }
       }
@@ -5311,11 +5340,12 @@ async function streamTutorAI(body, onChunk, signal) {
       }
     }
     if (!acc.trim()) return { data: null, error: new Error("empty stream") };
-    return { data: { answer: acc.trim() }, error: null };
+    return { data: { answer: acc.trim() }, error: null, cut: cutByTimeout };
   } catch (e) {
-    return { data: null, error: e };
+    return { data: null, error: e, cut: cutByTimeout };
   } finally {
     if (timer) clearTimeout(timer);
+    clearTimeout(hardTimer);
     if (signal) signal.removeEventListener("abort", onOuterAbort);
   }
 }
@@ -5406,7 +5436,9 @@ async function renderTutor() {
     tutorBusy = true;
     tutorAbortCtrl = new AbortController();
     renderTutor();
-    const history = tutorChat.slice(0, -1).map(m => ({ role: m.role === "ai" ? "ai" : "user", text: m.text }));
+    const myGen = tutorGen;
+    // v134: history sirf aakhiri 10 turns; error wale ai turns history me nahi jayenge.
+    const history = tutorChat.slice(0, -1).filter(m => !m.err).slice(-10).map(m => ({ role: m.role === "ai" ? "ai" : "user", text: m.text }));
     const modePrefix = { easy: "इसे बहुत आसान भाषा में, रोज़ के उदाहरण से समझाओ: ", exam: "इसे परीक्षा के उत्तर की शैली में, मुख्य बिंदुओं के साथ समझाओ: " };
     const askQ = q || "Explain the question in this photo and give its answer.";
     const outQ = tutorMode === "normal" ? askQ : (modePrefix[tutorMode] || "") + askQ;
@@ -5440,13 +5472,16 @@ async function renderTutor() {
     }
     tutorBusy = false;
     tutorAbortCtrl = null;
-    const finalAnswer = (res.data?.answer || latestAcc || "").trim();
+    if (myGen !== tutorGen) return; // v134: Clear ho chuka — ye jawab chat me wapas nahi aayega
+    let finalAnswer = (res.data?.answer || latestAcc || "").trim();
+    // v134: stream beech me kata ho to chup-chaap adhoora jawab final nahi banega.
+    if (finalAnswer && (res.cut || (res.error && latestAcc && !wasAborted))) finalAnswer += "\n\n⚠️ जवाब अधूरा रह गया — फिर से पूछें।";
     if (finalAnswer) {
       tutorChat.push({ role: "ai", text: finalAnswer });
     } else if (wasAborted) {
-      tutorChat.push({ role: "ai", text: "उत्तर रोक दिया गया। नया सवाल पूछें। 🙏" });
+      tutorChat.push({ role: "ai", text: "उत्तर रोक दिया गया। नया सवाल पूछें। 🙏", err: true });
     } else {
-      tutorChat.push({ role: "ai", text: aiQuotaHit(res.error) ? "आज की AI limit ख़त्म हो गई है — कल फिर पूछें। तब तक notes पढ़ें या Doubts में Sir से पूछें। 🙏" : "माफ़ करें, AI से जवाब नहीं आया — net धीमा हो सकता है। थोड़ी देर में फिर पूछें। 🙏" });
+      tutorChat.push({ role: "ai", text: aiQuotaHit(res.error) ? "आज की AI limit ख़त्म हो गई है — कल फिर पूछें। तब तक notes पढ़ें या Doubts में Sir से पूछें। 🙏" : "माफ़ करें, AI से जवाब नहीं आया — net धीमा हो सकता है। थोड़ी देर में फिर पूछें। 🙏", err: true });
     }
     if (tab === "tutor") renderTutor();
   };
@@ -5478,7 +5513,7 @@ async function renderTutor() {
   $app.querySelectorAll("[data-tweak]").forEach(b => b.onclick = () => send(b.dataset.tweak + " को आसान उदाहरणों से समझाओ"));
   $app.querySelectorAll("[data-tfill]").forEach(b => b.onclick = () => { const inp = document.getElementById("tutorInput"); if (inp) { inp.value = b.dataset.tfill; tutorDraft = b.dataset.tfill; inp.focus(); } });
   const clr = document.getElementById("tutorClear");
-  if (clr) clr.onclick = () => { if (tutorAbortCtrl) tutorAbortCtrl.abort(); tutorChat = []; renderTutor(); };
+  if (clr) clr.onclick = () => { tutorGen++; if (tutorAbortCtrl) tutorAbortCtrl.abort(); tutorBusy = false; tutorChat = []; renderTutor(); };
   if (window._pendingTutorPrompt && !tutorBusy) {
     const p = window._pendingTutorPrompt;
     window._pendingTutorPrompt = null;

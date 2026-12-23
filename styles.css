@@ -2385,3 +2385,22 @@ img{ -webkit-touch-callout:none; }
 
 /* v133: .bubble.ai collided with the .ai icon class (42x42 grid, line ~709) — bubble height was locked to 42px and the answer spilled out */
 .chatrow .bubble.ai{display:block; width:auto; height:auto; place-items:initial}
+
+/* v134 tune-up batch */
+/* Study My Subject Progress rows: .subj tile style + undefined .sic/.bar
+   made a full-width green bar at 0% — row layout, icon chip, real track */
+.card > .subj{display:flex; align-items:center; gap:12px; text-align:left; cursor:default}
+.card > .subj .sic{width:42px; height:42px; border-radius:12px; flex:0 0 auto; display:grid; place-items:center; font-size:19px; color:#fff}
+.card > .subj .st{font-size:14.5px; font-weight:800; color:var(--ink); line-height:1.3}
+.card > .subj .ss{font-size:12px; color:var(--muted); margin-top:2px}
+.card > .subj .bar{height:9px; border-radius:999px; background:var(--card2); overflow:hidden; margin-top:7px}
+.card > .subj .bar > div{height:100%; border-radius:999px; transition:width .35s ease}
+.card > .subj .sp{font-weight:900; color:var(--ink); flex:0 0 auto}
+/* Tap targets: daily-use small buttons to 40-44px */
+button.small{min-height:40px}
+button.icon-btn{width:42px; height:42px; min-height:42px}
+.ph-back{width:42px; height:42px}
+.tut-act{min-height:40px; padding:8px 14px}
+.tut-ibtn{width:44px; height:44px; min-height:44px}
+/* Study blank-gap: content-visibility intrinsic 150px made rows jump/blank */
+.sitem{content-visibility:visible; contain-intrinsic-size:none}
