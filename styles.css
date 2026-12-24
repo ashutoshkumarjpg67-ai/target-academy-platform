@@ -2404,3 +2404,19 @@ button.icon-btn{width:42px; height:42px; min-height:42px}
 .tut-ibtn{width:44px; height:44px; min-height:44px}
 /* Study blank-gap: content-visibility intrinsic 150px made rows jump/blank */
 .sitem{content-visibility:visible; contain-intrinsic-size:none}
+
+/* v135 tune-up batch 2 */
+/* Correct-option contrast: pale green text on pale green -> dark green (light) / bright green (dark) */
+.option.right{color:#065f46; font-weight:700}
+[data-theme="dark"] .option.right{color:#6ee7b7}
+.opt-right{color:#065f46}
+[data-theme="dark"] .opt-right{color:#6ee7b7}
+/* Bookmark on/off clearly distinct: on = gold filled, off = plain outline */
+.sact.isbm,button.isbm{background:var(--gold,#c9a227); color:#1a2340; border-color:transparent; font-weight:900}
+.sact:not(.isbm){background:var(--card2); color:var(--muted)}
+/* Entrance fade: no washed-out stagger on every visit — short, subtle, no delays */
+#app > *,#pagehead:not(.hidden),
+.pw-subj-grid > .pw-subj-card,.pw-hub-grid > .pw-hub-item,.stile-grid > .stile,
+.fee-list > .fee-card,.fee-list > .test-card,.v45rows > .item,.flash-grid > .flash,.tut-grid > .tut-sug,.qa-grid3 > .qa,.stats > .stat,.cal-grid{
+  animation:taFadeIn .12s ease-out both; animation-delay:0ms !important;
+}

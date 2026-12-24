@@ -9,7 +9,7 @@ import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, s
 let _csvMod = null, _mediaMod = null, _aiFmtMod = null;
 const loadCSV = () => _csvMod || (_csvMod = import("./js/csv.js?v=3"));
 const loadMedia = () => _mediaMod || (_mediaMod = import("./js/media.js?v=2"));
-const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=1"));
+const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=2"));
 async function downloadCSV(...args) { return (await loadCSV()).downloadCSV(...args); }
 function enhanceFilePicker(el, opts) { if (el) loadMedia().then((m) => m.enhanceFilePicker(el, opts)).catch(() => {}); }
 
@@ -130,8 +130,8 @@ function taConfirm(message, opts = {}) {
     ov.innerHTML = `<div class="pal-sheet" role="alertdialog" aria-modal="true" aria-label="${esc(opts.title || "पक्का करें")}">
       <div class="pal-head"><b>${esc(opts.title || "पक्का करें • Confirm")}</b></div>
       <p style="white-space:pre-line; line-height:1.6; margin:14px 0">${esc(message)}</p>
-      <button type="button" class="gold w-full" data-tac-ok>${esc(opts.okText || "हाँ, आगे बढ़ें • Continue")}</button>
-      <button type="button" class="light w-full mt-sm" data-tac-cancel>${esc(opts.cancelText || "रद्द करें • Cancel")}</button>
+      <button type="button" class="gold w-full" data-tac-ok>${esc(opts.okText || "Continue")}</button>
+      <button type="button" class="light w-full mt-sm" data-tac-cancel>${esc(opts.cancelText || "Cancel")}</button>
     </div>`;
     document.body.appendChild(ov);
     const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); done(false); } };
@@ -139,7 +139,7 @@ function taConfirm(message, opts = {}) {
       document.removeEventListener("keydown", onKey);
       ov.remove();
       try { if (opener && typeof opener.focus === "function" && document.body.contains(opener)) opener.focus(); } catch (_) {}
-      if (!v) toast("रद्द किया गया — कोई बदलाव नहीं हुआ");
+      if (!v) toast("Cancelled — nothing was changed");
       resolve(v);
     };
     document.addEventListener("keydown", onKey);
@@ -160,8 +160,8 @@ function taPrompt(message, def = "", opts = {}) {
       <div class="pal-head"><b>${esc(opts.title || "लिखें • Enter")}</b></div>
       <p style="white-space:pre-line; line-height:1.6; margin:14px 0 8px">${esc(message)}</p>
       ${opts.multiline ? `<textarea data-tap-in rows="4" style="width:100%"></textarea>` : `<input data-tap-in style="width:100%" ${opts.type ? `type="${esc(opts.type)}"` : ""}>`}
-      <button type="button" class="gold w-full mt-10" data-tap-ok>${esc(opts.okText || "सेव करें • OK")}</button>
-      <button type="button" class="light w-full mt-sm" data-tap-cancel>रद्द करें • Cancel</button>
+      <button type="button" class="gold w-full mt-10" data-tap-ok>${esc(opts.okText || "Save")}</button>
+      <button type="button" class="light w-full mt-sm" data-tap-cancel>Cancel</button>
     </div>`;
     document.body.appendChild(ov);
     const inp = ov.querySelector("[data-tap-in]");
@@ -172,7 +172,7 @@ function taPrompt(message, def = "", opts = {}) {
       document.removeEventListener("keydown", onKey);
       ov.remove();
       try { if (opener && typeof opener.focus === "function" && document.body.contains(opener)) opener.focus(); } catch (_) {}
-      if (v === null) toast("रद्द किया गया — कोई बदलाव नहीं हुआ");
+      if (v === null) toast("Cancelled — nothing was changed");
       resolve(v);
     };
     document.addEventListener("keydown", onKey);
@@ -268,7 +268,7 @@ function showLoadError(title, retryFn, err) {
   $app.innerHTML = `<div class="card error-state" role="alert">
     <div class="er-head"><span class="er-ic">${icon("alert")}</span><span>${esc(title)}</span></div>
     <p class="muted m-0">डेटा लोड नहीं हो पाया — इंटरनेट कनेक्शन जाँचकर दोबारा प्रयास करें।${err ? `<br><span class="txt-sm">विवरण: ${esc(friendlyErr(err))}</span>` : ""}</p>
-    <button type="button" class="gold w-full" id="loadRetry">${icon("refresh")} दोबारा प्रयास करें • Try Again</button>
+    <button type="button" class="gold w-full" id="loadRetry">${icon("refresh")} Try Again</button>
   </div>`;
   const b = document.getElementById("loadRetry"); if (b) b.onclick = retryFn;
 }
@@ -439,12 +439,12 @@ function renderAuth(mode = "login") {
             <input id="f_pass" type="password" autocomplete="${isLogin ? "current-password" : "new-password"}" placeholder="${isLogin ? "अपना पासवर्ड लिखें" : "कम से कम 6 अक्षर"}" required>
             <button type="button" class="pw-eye" id="pwEye" aria-label="पासवर्ड दिखाएँ • Show password" aria-pressed="false">${icon("eye")}</button>
           </div>
-          ${isLogin ? `<div class="auth-row"><span class="muted txt-sm">आपका सेशन सुरक्षित रहेगा</span><button type="button" class="link" id="authForgot">पासवर्ड भूल गए? • Forgot?</button></div>` : ""}
+          ${isLogin ? `<div class="auth-row"><span class="muted txt-sm">आपका सेशन सुरक्षित रहेगा</span><button type="button" class="link" id="authForgot">Forgot password?</button></div>` : ""}
           <div class="error" id="authErr" role="alert" aria-live="assertive"></div>
-          <button type="submit" class="gold w-full" id="authGo">${isLogin ? "लॉगिन करें • Login" : "खाता बनाएँ • Create Account"}</button>
+          <button type="submit" class="gold w-full" id="authGo">${isLogin ? "Login" : "Create Account"}</button>
         </form>
         <div class="auth-or"><span>या • or</span></div>
-        <button type="button" class="btn-outline w-full" id="authSwap">${isLogin ? "नया छात्र खाता बनाएँ • Create Account" : "पहले से खाता है? लॉगिन करें • Login"}</button>
+        <button type="button" class="btn-outline w-full" id="authSwap">${isLogin ? "Create a new student account" : "Already have an account? Login"}</button>
       </div>
     </div>`;
   applyBrandLogo();
@@ -1059,8 +1059,8 @@ async function renderHome() {
     const hasFeeRecs = (feeRecs || []).length > 0;
     const mySubIds = new Set((subs || []).map(s => s.assignment_id));
     const hwPending = (assigns || []).filter(a => enrolledIds.includes(a.class_id) && !mySubIds.has(a.id)).length;
-    const recent = (attempts || []).slice(0, 3);
-    const pillFor = (p) => p >= 75 ? `<span class="pill green">उत्कृष्ट • Excellent</span>` : p >= 50 ? `<span class="pill blue">अच्छा • Good</span>` : p >= 40 ? `<span class="pill gold">सामान्य • Fair</span>` : `<span class="pill red">अभ्यास करें</span>`;
+    const recent = [...new Map((attempts || []).map(a => [a.test_id, a])).values()].slice(0, 3); // v135: ek test ek hi baar (retake duplicate nahi)
+    const pillFor = (p) => p >= 75 ? `<span class="pill green">Excellent</span>` : p >= 50 ? `<span class="pill blue">Good</span>` : p >= 40 ? `<span class="pill gold">Fair</span>` : `<span class="pill red">Keep Practising</span>`;
     const mySubjList = (subjects || []).filter(s => enrolledIds.includes(s.class_id));
     const resumeAtt = (liveAtts || []).find(a => testById[a.test_id]);
     const resumeTest = resumeAtt ? testById[resumeAtt.test_id] : null;
@@ -1073,25 +1073,25 @@ async function renderHome() {
           <div class="pw-hero-name">${esc(profile.full_name)}</div>
           <div class="pw-hero-badges">
             <span class="pw-batch-pill">${clsNames ? esc(clsNames) : "Target Academy"}${profile.roll_number ? " • Roll " + esc(profile.roll_number) : ""}</span>
-            <span class="pw-batch-pill gold-accent">${homeDoneCount}/${(pubTests || []).length} टेस्ट पूर्ण</span>
+            <span class="pw-batch-pill gold-accent">${homeDoneCount}/${(pubTests || []).length} tests completed</span>
           </div>
         </div>
         <span class="pw-hero-chev" aria-hidden="true">${icon("chevronRight")}</span>
       </div>
 
-      ${resumeTest ? `<div class="card card-warn"><div class="resume-row"><div class="flex-1-min"><div class="fw-700">अधूरा टेस्ट जारी रखें • Incomplete Test</div><div class="muted mt-4">${esc(resumeTest.title)}</div></div><button type="button" class="gold small" data-resume-test="${resumeTest.id}">▶ जारी रखें</button></div></div>` : ""}
+      ${resumeTest ? `<div class="card card-warn"><div class="resume-row"><div class="flex-1-min"><div class="fw-700">Incomplete Test</div><div class="muted mt-4">${esc(resumeTest.title)}</div></div><button type="button" class="gold small" data-resume-test="${resumeTest.id}">▶ Continue</button></div></div>` : ""}
 
       <div class="stile-grid">
-        <div class="stile" data-go="timetable"><span class="si2 t-blue">${icon("timetable")}</span><div class="sl">आज की कक्षा</div><div class="sv">${todayTT.length}</div><div class="ssub">${todayTT.length ? esc(subById[todayTT[0].subject_id]?.name || "Class") + " • " + String(todayTT[0].starts_at || "").slice(0, 5) : "आज कोई कक्षा नहीं"}</div></div>
-        <div class="stile" data-go="tests"><span class="si2 t-indigo">${icon("tests")}</span><div class="sl">आगामी टेस्ट</div><div class="sv">${nextTest ? (nextTest.starts_at ? new Date(nextTest.starts_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" }) : "तैयार") : "पूर्ण ✓"}</div><div class="ssub">${nextTest ? esc(nextTest.title) : "सभी टेस्ट पूरे हैं"}</div></div>
-        <div class="stile" data-go="attendance"><span class="si2 t-green">${icon("attendance")}</span><div class="sl">उपस्थिति</div><div class="sv">${attPct === null ? "—" : attPct + "%"}</div><div class="ssub">${attTotal ? attPresent + "/" + attTotal + " दिन" : "रिकॉर्ड नहीं"}</div></div>
-        <div class="stile" data-go="homework"><span class="si2 t-amber">${icon("homework")}</span><div class="sl">गृहकार्य</div><div class="sv">${hwPending}</div><div class="ssub" style="color:${hwPending > 0 ? "var(--gold)" : "var(--ok)"}; font-weight:700">${hwPending ? "बाकी • Pending" : "सभी पूर्ण ✓"}</div></div>
+        <div class="stile" data-go="timetable"><span class="si2 t-blue">${icon("timetable")}</span><div class="sl">Today's Class</div><div class="sv">${todayTT.length}</div><div class="ssub">${todayTT.length ? esc(subById[todayTT[0].subject_id]?.name || "Class") + " • " + String(todayTT[0].starts_at || "").slice(0, 5) : "No class today"}</div></div>
+        <div class="stile" data-go="tests"><span class="si2 t-indigo">${icon("tests")}</span><div class="sl">${resumeTest ? "Incomplete Test" : "Upcoming Test"}</div><div class="sv">${resumeTest ? "Continue ▶" : nextTest ? (nextTest.starts_at ? new Date(nextTest.starts_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "Ready") : homeDoneCount < (pubTests || []).length ? "Checking…" : "All Done ✓"}</div><div class="ssub">${resumeTest ? esc(resumeTest.title) : nextTest ? esc(nextTest.title) : homeDoneCount < (pubTests || []).length ? "Result checking in progress" : "Every test completed"}</div></div>
+        <div class="stile" data-go="attendance"><span class="si2 t-green">${icon("attendance")}</span><div class="sl">Attendance</div><div class="sv">${attPct === null ? "—" : attPct + "%"}</div><div class="ssub">${attTotal ? attPresent + "/" + attTotal + " days" : "No record yet"}</div></div>
+        <div class="stile" data-go="homework"><span class="si2 t-amber">${icon("homework")}</span><div class="sl">Homework</div><div class="sv">${hwPending}</div><div class="ssub" style="color:${hwPending > 0 ? "var(--gold)" : "var(--ok)"}; font-weight:700">${hwPending ? "Pending" : "All done ✓"}</div></div>
       </div>
 
       ${mySubjList.length ? `
         <div class="pw-sec-head">
           <div class="pw-sec-title">मेरे विषय • My Subjects</div>
-          <button type="button" class="pw-sec-more" data-go="study">सभी देखें ›</button>
+          <button type="button" class="pw-sec-more" data-go="study">View All ›</button>
         </div>
         <div class="pw-subj-grid">
           ${mySubjList.map(s => {
@@ -1122,22 +1122,22 @@ async function renderHome() {
       <div class="card"><h3>${icon("award")} हालिया परिणाम • Recent Results</h3>
         ${recent.length ? recent.map(a => { const t = testById[a.test_id]; return `<div class="frow"><div class="fic ${a.passed ? "t-green" : "t-red"}">${icon(a.passed ? "award" : "tests")}</div>
           <div class="flex-1-min"><div class="ft">${esc(t?.title || "टेस्ट")}</div><div class="fs">${t?.subject_id && subById[t.subject_id] ? esc(subById[t.subject_id].name) + " • " : ""}${new Date(a.submitted_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}</div></div>
-          <div style="text-align:right; flex:0 0 auto"><div style="font-weight:800; color:var(--ink)">${a.score}/${a.max_score}</div>${pillFor(+a.percent || 0)}${liveIds.has(a.test_id) ? `<div class="fs" style="color:var(--bad); font-weight:700">अधूरा प्रयास</div>` : ""}</div></div>`; }).join("") : emptyStateHTML(icon("tests"), "अभी कोई टेस्ट नहीं दिया है", "अपनी तैयारी जाँचने के लिए पहला ऑनलाइन टेस्ट दें।", `<button type="button" class="gold small" data-go="tests">टेस्ट शुरू करें</button>`)}
+          <div style="text-align:right; flex:0 0 auto"><div style="font-weight:800; color:var(--ink)">${a.score}/${a.max_score}</div>${pillFor(+a.percent || 0)}${liveIds.has(a.test_id) ? `<div class="fs" style="color:var(--bad); font-weight:700">Incomplete attempt</div>` : ""}</div></div>`; }).join("") : emptyStateHTML(icon("tests"), "No test taken yet", "Take your first online test to check your preparation.", `<button type="button" class="gold small" data-go="tests">Start a Test</button>`)}
         ${recent.length ? `<div class="row mt-md">
-          <button type="button" data-go="tests">सभी टेस्ट देखें ›</button>
-          <button type="button" class="wa-btn" id="homeWaReport">WhatsApp रिपोर्ट</button>
+          <button type="button" data-go="tests">View All Tests ›</button>
+          <button type="button" class="wa-btn" id="homeWaReport">Send Report on WhatsApp</button>
         </div>` : ""}
       </div>
 
       ${myLives.length ? `<div class="card"><h3>${icon("live")} आगामी लाइव कक्षाएँ • Live Classes</h3>
         ${myLives.map(l => { const isLive = new Date(l.starts_at).getTime() <= Date.now(); return `<div class="frow"><div class="fic t-red">${icon("live")}</div>
           <div class="flex-1"><div class="ft">${esc(l.title)}</div><div class="fs">${esc((myClasses.find(c => c.id === l.class_id) || {}).name || "")} • ${new Date(l.starts_at).toLocaleString("hi-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div></div>
-          ${isLive ? `<button type="button" class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">आगामी</span>`}</div>`; }).join("")}
+          ${isLive ? `<button type="button" class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">Upcoming</span>`}</div>`; }).join("")}
       </div>` : ""}
 
       <div class="card"><h3>${icon("megaphone")} महत्वपूर्ण सूचनाएँ • Announcements</h3>
         ${(anns || []).length ? (anns || []).slice(0, 3).map(a => `<div class="hubrow" data-nav="notif"><span class="hic t-amber">${icon("megaphone")}</span><span class="hub-tx"><span class="hub-t">${esc(a.title)}</span><span class="hub-d">${new Date(a.created_at).toLocaleDateString("hi-IN", { day: "numeric", month: "short" })}${a.body ? " • " + esc(a.body) : ""}</span></span><span class="pill ${annCatMeta[annCatOf(a)].pill}">${ANN_CAT_EN[annCatOf(a)] || annCatOf(a)}</span><span class="arr" aria-hidden="true">${icon("chevronRight")}</span></div>`).join("")
-        : emptyStateHTML(icon("notif"), "कोई नई सूचना नहीं है", "अकादमी से कोई नया नोटिस आने पर यहाँ दिखाई देगा।")}
+        : emptyStateHTML(icon("notif"), "No new notices", "New academy notices will appear here.")}
       </div>`;
 
     wireQA();
@@ -1280,7 +1280,7 @@ async function renderHome() {
     ${(sLives || []).length ? `<div class="card"><h3>${icon("live")} लाइव कक्षाएँ • Live Classes</h3>
       ${(sLives || []).slice(0, 3).map(l => { const isLive = new Date(l.starts_at).getTime() <= Date.now(); return `<div class="frow"><div class="fic t-red">${icon("live")}</div>
         <div class="flex-1"><div class="ft">${esc(l.title)}</div><div class="fs">${esc(clsNameS(l.class_id))} • ${new Date(l.starts_at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</div></div>
-        ${isLive ? `<button type="button" class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">आगामी</span>`}</div>`; }).join("")}
+        ${isLive ? `<button type="button" class="gold small" data-join="${esc(l.meet_link)}">▶ Join</button>` : `<span class="pill gold">Upcoming</span>`}</div>`; }).join("")}
     </div>` : ""}
 
     <div class="card"><h3>${icon("clock")} हालिया गतिविधि • Recent Activity</h3>
@@ -1938,6 +1938,7 @@ async function renderStudy(force) {
   // fail ho to fresh data ke saath wapas sahi haal.
   const toggleBm = (type, id) => {
     const had = isBm(type, id);
+    toast(had ? "☆ Bookmark removed" : "★ Bookmark added");
     if (studyDataCache) studyDataCache.bms = had
       ? (studyDataCache.bms || []).filter(x => !(x.item_type === type && x.item_id === id))
       : [...(studyDataCache.bms || []), { item_type: type, item_id: id }];
@@ -1945,7 +1946,7 @@ async function renderStudy(force) {
     const write = had
       ? sb.from("bookmarks").delete().eq("user_id", me.id).eq("item_type", type).eq("item_id", id)
       : sb.from("bookmarks").insert({ user_id: me.id, item_type: type, item_id: id });
-    Promise.resolve(write).then(({ error }) => { if (error) { toast("Bookmark save nahi hua — dobara try karein"); renderStudy(true); } }).catch(() => renderStudy(true));
+    Promise.resolve(write).then(({ error }) => { if (error) { toast("Bookmark could not be saved — please try again"); renderStudy(true); } }).catch(() => renderStudy(true));
   };
   const setDone = (type, id, val) => {
     if (studyDataCache) {
@@ -1963,7 +1964,20 @@ async function renderStudy(force) {
   const inClass = (x) => !studyClassId || x.class_id === studyClassId;
   const ytIdOf = (u = "") => (String(u).match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{6,})/) || [])[1] || null;
   const qLow = studyQuery.trim().toLowerCase();
-  const matchQ = (x) => !qLow || (x.title || "").toLowerCase().includes(qLow) || subName(x.subject_id).toLowerCase().includes(qLow);
+  // v135: English search aliases — "Optics" se प्रकाशिकी chapter mile,
+  // "Grammar"/"Biology" jaise English naam bhi. name/name_hi dono index me.
+  const SEARCH_ALIASES = [["प्रकाशिकी","optics"],["व्याकरण","grammar"],["जीवविज्ञान","biology"],["जीव विज्ञान","biology"],["भौतिकी","physics"],["रसायन","chemistry"],["गणित","maths mathematics"],["हिंदी","hindi"],["अंग्रेज़ी","english"],["अंग्रेजी","english"],["संस्कृत","sanskrit"],["सामाजिक विज्ञान","social science sst"],["इतिहास","history"],["भूगोल","geography"],["अर्थशास्त्र","economics"],["राजनीति","political science civics"],["संज्ञा","noun"],["सर्वनाम","pronoun"],["विशेषण","adjective"],["क्रिया","verb"],["विद्युत","electricity electric"],["चुंबक","magnetism magnetic"],["ऊष्मा","heat thermodynamics"],["गति","motion"],["बल","force"],["ऊर्जा","energy"],["प्रकाश","light"],["ध्वनि","sound"],["कोशिका","cell"],["आनुवंशिकता","heredity genetics"],["पर्यावरण","environment"],["प्रजनन","reproduction"],["अम्ल","acid"],["क्षार","base alkali"],["परमाणु","atom atomic"],["त्रिकोणमिति","trigonometry"],["बीजगणित","algebra"],["ज्यामिति","geometry"],["प्रायिकता","probability"],["सांख्यिकी","statistics"],["समाकलन","integration calculus"],["अवकलन","differentiation derivative"],["आव्यूह","matrix matrices"],["सदिश","vector"],["ताप","temperature"],["दाब","pressure"],["तरंग","wave"],["गुरुत्व","gravitation gravity"],["पादप","plant"],["जंतु","animal"],["मानव","human"],["श्वसन","respiration breathing"],["पाचन","digestion"],["रक्त","blood"],["तंत्रिका","nervous neuron"],["हार्मोन","hormone"],["विकास","evolution"],["पारिस्थितिकी","ecology ecosystem"],["धातु","metal"],["अधातु","non-metal nonmetal"],["कार्बन","carbon organic"],["विलयन","solution"],["गैस","gas"],["ठोस","solid"],["द्रव","liquid"],["वृत्त","circle"],["त्रिभुज","triangle"],["चतुर्भुज","quadrilateral"],["निर्देशांक","coordinate"],["फलन","function"],["सीमा","limit"],["श्रेढ़ी","progression series"],["क्रमचय","permutation"],["संचय","combination"],["द्विपद","binomial"],["जटिल संख्या","complex number"],["समुच्चय","set"],["संबंध","relation"],["आवर्त","periodic"],["रासायनिक बंध","chemical bonding"],["साम्य","equilibrium"],["गतिकी","kinetics dynamics"],["ऊष्मागतिकी","thermodynamics"],["विद्युत रसायन","electrochemistry"],["पृष्ठ रसायन","surface chemistry"],["समन्वय","coordination"],["हैलोऐल्केन","haloalkane"],["ऐल्कोहॉल","alcohol phenol"],["ऐल्डिहाइड","aldehyde ketone"],["ऐमीन","amine"],["जैव अणु","biomolecule"],["आनुवंशिकी","genetics"],["जैव प्रौद्योगिकी","biotechnology"],["प्रतिरक्षा","immunity"],["रोग","disease health"],["कृषि","agriculture"],["मृदा","soil"],["जल","water"],["वायु","air atmosphere"],["जलवायु","climate"],["मानचित्र","map"],["संविधान","constitution"],["लोकतंत्र","democracy"],["स्वतंत्रता","independence freedom"],["मुगल","mughal"],["प्राचीन","ancient"],["मध्यकालीन","medieval"],["आधुनिक","modern"],["कविता","poetry poem"],["कहानी","story"],["निबंध","essay"],["पत्र","letter"],["अपठित","unseen passage comprehension"],["शब्द","word vocabulary"],["वाक्य","sentence"],["काल","tense"],["उपसर्ग","prefix"],["प्रत्यय","suffix"],["समास","compound"],["संधि","sandhi"],["मुहावरा","idiom"],["पर्यायवाची","synonym"],["विलोम","antonym"]];
+  const subjOf = (id) => (subjects || []).find(s => s.id === id) || {};
+  const chapOf = (id) => (chapters || []).find(c => c.id === id) || {};
+  const hayOf = (x) => {
+    let hay = [x.title, x.description, subjOf(x.subject_id).name, subjOf(x.subject_id).name_hi, chapOf(x.chapter_id).name, chapOf(x.chapter_id).name_hi].filter(Boolean).join(" ").toLowerCase();
+    for (const [hi, en] of SEARCH_ALIASES) {
+      if (hay.includes(hi)) hay += " " + en;
+      if (en.split(" ").some(w => hay.includes(w))) hay += " " + hi;
+    }
+    return hay;
+  };
+  const matchQ = (x) => !qLow || hayOf(x).includes(qLow);
   const myNotes = (notes || []).filter(inClass).filter(matchQ);
   const myMats = (materials || []).filter(inClass).filter(matchQ);
 
@@ -2031,10 +2045,10 @@ async function renderStudy(force) {
         <div class="sicon" style="background:${bg}">${ic}</div>
         <div class="stx" data-openrow="${x._t}:${x.id}">
           <div class="st-t">${esc(x.title)}</div>
-          <div class="st-s">${kl}${dt ? " • " + dt : ""}${x.chapter_id ? " • अध्याय: " + esc(chapName(x.chapter_id)) : ""}${x.subject_id ? " • " + esc(subName(x.subject_id)) : ""}</div>
+          <div class="st-s">${kl}${dt ? " • " + dt : ""}${x.chapter_id ? " • Chapter: " + esc(chapName(x.chapter_id)) : ""}${x.subject_id ? " • " + esc(subName(x.subject_id)) : ""}</div>
         </div>
         <div class="sacts">
-          <button class="sact" data-bm="${x._t}:${x.id}" title="Bookmark">${isBm(x._t, x.id) ? "★" : "☆"}</button>
+          <button class="sact${isBm(x._t, x.id) ? " isbm" : ""}" data-bm="${x._t}:${x.id}" title="Bookmark" aria-pressed="${isBm(x._t, x.id)}">${isBm(x._t, x.id) ? "★" : "☆"}</button>
           ${x.file_path ? `<button class="sact" data-open="${x._t}:${x.id}" title="Open / Download">⬇</button>` : ""}
           ${!isDone(x._t, x.id) ? `<button class="sact" data-done="${x._t}:${x.id}" title="Marked as Read">✓</button>` : `<span class="sact isdone" title="Marked as Read">✓</span>`}
         </div>
@@ -2049,32 +2063,32 @@ async function renderStudy(force) {
     const chapOpts = studySubjId ? (chapters || []).filter(c => c.subject_id === studySubjId) : [];
     const tabNoun = { notes: "notes", pdf: "PDF", worksheet: "worksheet", videos: "videos", more: "material" }[studyTab] || "material";
     const emptyMsg = studySubjId
-      ? `${esc(subName(studySubjId))} में अभी ${tabNoun} नहीं हैं — जल्द आएँगे।`
-      : studyTab === "worksheet" ? "अभी कोई वर्कशीट नहीं है — जल्द आएगी।" : "इस श्रेणी में अभी कुछ नहीं है — जल्द आएगा।";
+      ? `No ${tabNoun} in ${esc(subName(studySubjId))} yet — coming soon.`
+      : studyTab === "worksheet" ? "No worksheets yet — coming soon." : "Nothing in this section yet — coming soon.";
     const progressHTML = subjOpts.map(s => {
           const si = [...(notes || []).filter(n => n.subject_id === s.id && inClass(n)).map(n => ({ ...n, type: "note" })), ...(materials || []).filter(m => m.subject_id === s.id && inClass(m)).map(m => ({ ...m, type: "material" }))];
           if (!si.length) return "";
           const sd = si.filter(x => isDone(x.type, x.id)).length;
           const p = Math.round((sd / si.length) * 100);
           const st = subjStyle(s.name);
-          return `<div class="subj mb-8"><div class="sic" style="background:${st.c}">${st.i}</div><div class="flex-1"><div class="st">${esc(s.name)}</div><div class="ss">${sd}/${si.length} पढ़ा</div><div class="bar"><div style="width:${p}%; background:${st.c}"></div></div></div><div class="sp">${p}%</div></div>`;
+          return `<div class="subj mb-8"><div class="sic" style="background:${st.c}">${st.i}</div><div class="flex-1"><div class="st">${esc(s.name)}</div><div class="ss">${sd}/${si.length} read</div><div class="bar"><div style="width:${p}%; background:${st.c}"></div></div></div><div class="sp">${p}%</div></div>`;
         }).join("");
     $app.innerHTML = `
-      <div class="searchbar"><span>🔍</span><input id="studyQ" placeholder="नोट्स, PDF, विषय खोजें…" value="${esc(studyQuery)}"><button class="small gold" id="studyGo">Search</button></div>
+      <div class="searchbar"><span>🔍</span><input id="studyQ" placeholder="Search notes, PDF, subjects…" value="${esc(studyQuery)}"><button class="small gold" id="studyGo">Search</button></div>
       <div class="seg-tabs">
         ${[["notes", "Notes"], ["pdf", "PDF"], ["worksheet", "Worksheets"], ["videos", "Videos"], ["more", "More"]].map(([k, l]) => `<button class="${studyTab === k ? "on" : ""}" data-stab="${k}">${l}</button>`).join("")}
       </div>
       <div class="filter-row">
-        <select id="fCls" aria-label="कक्षा"><option value="">कक्षा: सभी</option>${myClasses.map(c => `<option value="${c.id}" ${c.id === studyClassId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
-        <select id="fSubj" aria-label="विषय"><option value="">विषय: सभी</option>${subjOpts.map(s => `<option value="${s.id}" ${s.id === studySubjId ? "selected" : ""}>${esc(subjLabel(s))}</option>`).join("")}</select>
-        <select id="fChap" aria-label="अध्याय" ${studySubjId ? "" : "disabled"}><option value="">${studySubjId ? "अध्याय: सभी" : "अध्याय: पहले विषय चुनें"}</option>${chapOpts.map(c => `<option value="${c.id}" ${c.id === studyChapId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+        <select id="fCls" aria-label="Class"><option value="">Class: All</option>${myClasses.map(c => `<option value="${c.id}" ${c.id === studyClassId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+        <select id="fSubj" aria-label="Subject"><option value="">Subject: All</option>${subjOpts.map(s => `<option value="${s.id}" ${s.id === studySubjId ? "selected" : ""}>${esc(subjLabel(s))}</option>`).join("")}</select>
+        <select id="fChap" aria-label="Chapter" ${studySubjId ? "" : "disabled"}><option value="">${studySubjId ? "Chapter: All" : "Chapter: pick a subject first"}</option>${chapOpts.map(c => `<option value="${c.id}" ${c.id === studyChapId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
       </div>
       ${recentItems.length && !qLow && studyTab === "notes" ? `<div class="card"><h3>🕘 Recently Viewed</h3>${recentItems.map(x => rowHTML(x, true)).join("")}</div>` : ""}
       <div class="card"><h3>${{notes:"📗 Notes",pdf:"📕 PDF",worksheet:"📝 Worksheets",videos:"🎬 Videos",more:"📚 More Material"}[studyTab] || "📚 Material"} (${tabList.length})</h3>
         ${tabList.map(x => rowHTML(x)).join("") || `<p class="muted m-0">${emptyMsg}</p>`}
       </div>
       <div class="card"><h3>📊 My Subject Progress</h3>
-        ${progressHTML || `<p class="muted m-0">${studySubjId ? `${esc(subName(studySubjId))} में अभी notes/material नहीं हैं — आते ही प्रगति यहाँ दिखेगी।` : "अभी notes/material नहीं हैं — आते ही प्रगति यहाँ दिखेगी।"}</p>`}
+        ${progressHTML || `<p class="muted m-0">${studySubjId ? `No notes/material in ${esc(subName(studySubjId))} yet — progress will show here once added.` : "No notes/material yet — progress will show here once added."}</p>`}
       </div>`;
     document.getElementById("fCls").onchange = (e) => { studyClassId = e.target.value ? +e.target.value : null; studySubjId = null; studyChapId = null; renderStudy(); };
     document.getElementById("fSubj").onchange = (e) => { studySubjId = e.target.value ? +e.target.value : null; studyChapId = null; renderStudy(); };
@@ -2121,7 +2135,7 @@ async function renderStudy(force) {
       <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-end">
         ${isStaff() ? `<span class="pill ${x.status === "published" ? "green" : ""}">${esc(x.status)}</span>` : ""}
         <div class="row" style="flex-wrap:nowrap">
-          <button class="light small" data-bm="${type}:${x.id}">${isBm(type, x.id) ? "★" : "☆"}</button>
+          <button class="light small${isBm(type, x.id) ? " isbm" : ""}" data-bm="${type}:${x.id}" aria-pressed="${isBm(type, x.id)}">${isBm(type, x.id) ? "★" : "☆"}</button>
           ${type === "note" && x.body ? `<button class="small" data-body="${x.id}">Read</button>` : ""}
           ${x.file_path ? `<button class="small" data-open="${type}:${x.id}">Open</button>` : ""}
           ${x.external_url ? (type === "material" && (x.kind === "video_link" || ytIdOf(x.external_url)) ? `<button class="small" data-lesson="${x.id}">▶ Lesson</button>` : `<button class="small" data-ext="${x.id}">Open</button>`) : ""}
@@ -2644,7 +2658,7 @@ async function renderTests(force, filterOnly = false) {
         ` : t.status === "published" ? (
           live
             ? `<button type="button" class="gold small" data-tstart="${t.id}">▶ Continue Test</button><button type="button" class="light small" data-tsubmitlive="${live.id}:${t.id}">✅ Submit Saved Answers</button>${latest ? `<button type="button" class="light small" data-tresult="${latest.id}:${t.id}">📊 View Result</button>` : ""}`
-            : `${(inWindow && (!t.max_attempts || submitted.length < t.max_attempts)) ? `<button type="button" class="gold small" data-tstart="${t.id}">${latest ? (t.max_attempts ? `🔁 Retake (${submitted.length}/${t.max_attempts})` : "🔁 Retake") : "▶ Start Test"}</button>` : (!inWindow ? `<span class="muted txt-xs">${sc.state === "upcoming" ? "⏳ " + sc.text : "⛔ टेस्ट समाप्त हो गया"}</span>` : "")}${latest ? `<button type="button" class="light small" data-tresult="${latest.id}:${t.id}">📊 View Result</button>` : ""}`
+            : `${(inWindow && (!t.max_attempts || submitted.length < t.max_attempts)) ? `<button type="button" class="gold small" data-tstart="${t.id}">${latest ? (t.max_attempts ? `🔁 Retake (${submitted.length}/${t.max_attempts})` : "🔁 Retake") : "▶ Start Test"}</button>` : (!inWindow ? `<span class="muted txt-xs">${sc.state === "upcoming" ? "⏳ " + sc.text : "⛔ Test has ended"}</span>` : "")}${latest ? `<button type="button" class="light small" data-tresult="${latest.id}:${t.id}">📊 View Result</button>` : ""}`
         ) : ""}
       </div>
       ${isStaff() ? `<div id="tEdit-${t.id}" class="hidden mt-10"></div>` : ""}
@@ -2654,8 +2668,8 @@ async function renderTests(force, filterOnly = false) {
   const groupedTests = () => {
     if (!filteredTests.length) {
       const selSub = testFilterSubj ? subById[testFilterSubj] : null;
-      const eTitle = testSearch.trim() ? `“${testSearch.trim()}” के लिए कोई टेस्ट नहीं मिला` : selSub ? `${selSub.name} में अभी कोई टेस्ट नहीं है` : allTests.length ? "इस फ़िल्टर में कोई टेस्ट नहीं" : "अभी कोई टेस्ट उपलब्ध नहीं";
-      const eSub = testSearch.trim() ? "नाम बदलकर या फ़िल्टर हटाकर देखें।" : "नए टेस्ट जुड़ते ही यहाँ दिखेंगे।";
+      const eTitle = testSearch.trim() ? `No test found for “${testSearch.trim()}”` : selSub ? `No tests in ${selSub.name} yet` : allTests.length ? "No tests in this filter" : "No tests available yet";
+      const eSub = testSearch.trim() ? "Try a different name or clear the filter." : "New tests will appear here as they are added.";
       return `<div class="card">${emptyStateHTML("📝", eTitle, eSub)}</div>`;
     }
     const classIds = [...new Set(filteredTests.map(t => t.class_id))];
@@ -3445,7 +3459,7 @@ function confirmStartTest(test, myAttempts) {
   ov.innerHTML = `<div class="pal-sheet">
     <div class="pal-head"><b>📝 ${esc(test.title)}</b><button class="light small" id="csClose">✕</button></div>
     <div class="drow"><span class="dl">Mode</span><span class="dv">${test.instant_feedback ? "⚡ Practice — उत्तर चुनते ही सही/गलत + व्याख्या (multi-select में Check Answer दबाने के बाद)" : "🎓 Exam — सही उत्तर Submit के बाद दिखेंगे"}</span></div>
-    <div class="drow"><span class="dl">Questions</span><span class="dv" id="csQCount">…</span></div>
+    <div class="drow"><span class="dl">Questions</span><span class="dv" id="csQCount">${test.total_marks}</span></div>
     <div class="drow"><span class="dl">Total Marks</span><span class="dv">${test.total_marks}</span></div>
     <div class="drow"><span class="dl">Time</span><span class="dv">${isUnlimitedTime(test.duration_minutes) ? "Unlimited" : test.duration_minutes + " min"}</span></div>
     <div class="drow"><span class="dl">Attempts</span><span class="dv">${test.max_attempts ? `${submitted.length}/${test.max_attempts} उपयोग हुए • ${left} बचे` : "Unlimited"}</span></div>
@@ -3468,18 +3482,34 @@ function confirmStartTest(test, myAttempts) {
     .then(({ count }) => { const el = ov.querySelector("#csQCount"); if (el) el.textContent = (count != null && count > 0 ? count : test.total_marks); })
     .catch(() => {});
   ov.querySelector("#csGo").onclick = async () => {
-    close();
-    if (expired) {
-      toast("⏰ पिछला attempt जमा हो रहा है…");
-      await taFlushOfflineQueue(live.id);
-      const { error } = await sb.rpc("submit_attempt", { p_attempt_id: live.id });
-      if (error && !/already submitted/i.test(error.message || "")) { toast("पिछला attempt जमा नहीं हुआ: " + friendlyErr(error), 4500); return; }
-      testsDataCache = null;
-      taQueueClear(live.id);
-      showResult(live.id, test);
-      return;
+    // v135: modal tab tak khula + button par Loading, jab tak attempt
+    // screen na khul jaye — pehle modal band hokar list khaali padti thi.
+    const goBtn = ov.querySelector("#csGo");
+    const goLabel = goBtn.innerHTML;
+    goBtn.disabled = true; goBtn.innerHTML = "⏳ Loading…";
+    const csCancel = ov.querySelector("#csCancel"); if (csCancel) csCancel.disabled = true;
+    const csClose = ov.querySelector("#csClose"); if (csClose) csClose.disabled = true;
+    try {
+      if (expired) {
+        toast("⏰ पिछला attempt जमा हो रहा है…");
+        await taFlushOfflineQueue(live.id);
+        const { error } = await sb.rpc("submit_attempt", { p_attempt_id: live.id });
+        if (error && !/already submitted/i.test(error.message || "")) { toast("पिछला attempt जमा नहीं हुआ: " + friendlyErr(error), 4500); return; }
+        testsDataCache = null;
+        taQueueClear(live.id);
+        close();
+        showResult(live.id, test);
+        return;
+      }
+      await startTest(test, myAttempts);
+      if (curView === "run") close();
+    } finally {
+      if (document.body.contains(ov)) {
+        goBtn.disabled = false; goBtn.innerHTML = goLabel;
+        if (csCancel) csCancel.disabled = false;
+        if (csClose) csClose.disabled = false;
+      }
     }
-    startTest(test, myAttempts);
   };
 }
 /* v88: reveal ek-ek karke, retry ke saath. Parallel reveal DB ke
@@ -3796,11 +3826,11 @@ function palGridHTML() {
     return `<button class="${cls}" data-pal="${i}">${i + 1}${run.review.has(q.question_id) ? `<span class="pal-dot"></span>` : ""}</button>`;
   }).join("")}</div>
   <div class="pal-legend">
-    <span><i class="lg ans"></i>उत्तर दिया (${run.qs.filter(qAnswered).length})</span>
-    <span><i class="lg skp"></i>छोड़ा (${skipped})</span>
-    <span><i class="lg"></i>अभी देखा नहीं (${untouched})</span>
-    <span><i class="lg mk"></i>चिह्नित (${run.review.size})</span>
-    <span><i class="lg cur"></i>वर्तमान प्रश्न</span>
+    <span><i class="lg ans"></i>Answered (${run.qs.filter(qAnswered).length})</span>
+    <span><i class="lg skp"></i>Skipped (${skipped})</span>
+    <span><i class="lg"></i>Not seen (${untouched})</span>
+    <span><i class="lg mk"></i>Marked (${run.review.size})</span>
+    <span><i class="lg cur"></i>Current question</span>
   </div>`;
 }
 async function flushCurrentInput() {
@@ -4561,7 +4591,7 @@ async function renderMore() {
   const mySeq = navSeq;
   const moreRes = await Promise.all([
     profile.role === "student"
-      ? sb.from("test_attempts").select("percent").eq("student_id", me.id).neq("status", "in_progress")
+      ? sb.from("test_attempts").select("test_id,percent").eq("student_id", me.id).neq("status", "in_progress")
       : Promise.resolve({ data: [] }),
     moreFeeQ || Promise.resolve({ data: [] }),
     getSignedAvatar(profile.photo_path),
@@ -4571,8 +4601,12 @@ async function renderMore() {
   if (profile.role === "student") {
     const atts = moreRes[0].data;
     classNames = myClasses.map(c => c.name).filter(Boolean);
-    testsGiven = (atts || []).length;
-    avg = testsGiven ? Math.round((atts || []).reduce((s, a) => s + (+a.percent || 0), 0) / testsGiven) : 0;
+    // v135: ek hi definition har jagah — distinct tests completed,
+    // average = best score per test (Leaderboard RPC jaisa hi).
+    const bestByTest = {};
+    (atts || []).forEach(a => { if (bestByTest[a.test_id] == null || (+a.percent || 0) > bestByTest[a.test_id]) bestByTest[a.test_id] = +a.percent || 0; });
+    testsGiven = Object.keys(bestByTest).length;
+    avg = testsGiven ? Math.round(Object.values(bestByTest).reduce((s, v) => s + v, 0) / testsGiven) : 0;
   }
   const myFees = moreRes[1].data || [];
   const myPhoto = moreRes[2].data?.signedUrl || null;
@@ -4591,9 +4625,9 @@ async function renderMore() {
         <button class="gold small mt-sm" id="morePhotoGo">📷 Change Photo</button>
       </div>
       ${profile.role === "student" ? `<div class="stats" style="margin-top:14px">
-        <div class="stat"><div class="n">${testsGiven}</div><div class="l">दिए गए टेस्ट • Tests</div></div>
-        <div class="stat"><div class="n">${avg}%</div><div class="l">औसत अंक • Average</div></div>
-        <div class="stat"><div class="n">${classNames.length}</div><div class="l">कक्षाएँ • Classes</div></div>
+        <div class="stat"><div class="n">${testsGiven}</div><div class="l">Tests Completed</div></div>
+        <div class="stat"><div class="n">${avg}%</div><div class="l">Average (Best)</div></div>
+        <div class="stat"><div class="n">${classNames.length}</div><div class="l">Classes</div></div>
       </div>` : ""}
     </div>
     ${(profile.role === "student" || profile.role === "parent") ? `
@@ -4709,23 +4743,23 @@ async function renderProfile() {
       <div class="menu-item"><span class="mi">👨‍🏫</span>Director<span class="arr">Ashutosh Kumar</span></div>
     </div>
     <div class="card"><h3>🔗 Quick Access</h3>
-      ${row("fees", "💰", "#fff4cf", "Fee Details", "फ़ीस की स्थिति और रिकॉर्ड")}
-      ${row("attendance", "✅", "#e2f4ec", "Attendance Report", "मेरी हाज़िरी का हाल")}
-      ${row("tests", "📝", "#e8f1fe", "Results", "दिए गए टेस्ट और नंबर")}
-      ${row("homework", "📒", "#e2f4ec", "Homework", "शिक्षकों के असाइनमेंट")}
-      ${row("doubts", "❓", "#fdecea", "My Doubts", "सवाल पूछें, जवाब पाएँ")}
-      ${row("tutor", "🤖", "#efe7fd", "AI Tutor", "कदम-दर-कदम सीखें")}
-      ${row("studio", "🎬", "#fdecea", "Video Studio", "YouTube video से अपने notes और MCQ बनाएँ")}
-      ${row("live", "📺", "#fdecea", "Live Class", "आने वाली लाइव कक्षाएँ")}
-      ${row("timetable", "🗓️", "#e8f1fe", "Timetable", "क्लास का समय")}
-      ${row("notif", "🔔", "#fff4cf", "Notifications", "सभी ताज़ा अपडेट")}
+      ${row("fees", "💰", "#fff4cf", "Fee Details", "Fee status and records")}
+      ${row("attendance", "✅", "#e2f4ec", "Attendance Report", "Your attendance record")}
+      ${row("tests", "📝", "#e8f1fe", "Results", "Tests taken and scores")}
+      ${row("homework", "📒", "#e2f4ec", "Homework", "Assignments from your teachers")}
+      ${row("doubts", "❓", "#fdecea", "My Doubts", "Ask a question, get an answer")}
+      ${row("tutor", "🤖", "#efe7fd", "AI Tutor", "Learn anything, step by step")}
+      ${row("studio", "🎬", "#fdecea", "Video Studio", "YouTube lesson → your own notes & MCQs")}
+      ${row("live", "📺", "#fdecea", "Live Class", "Upcoming live sessions")}
+      ${row("timetable", "🗓️", "#e8f1fe", "Timetable", "Your class schedule")}
+      ${row("notif", "🔔", "#fff4cf", "Notifications", "All the latest updates")}
     </div>
     <div class="card" id="profSettings"><h3>⚙️ Settings — Phone Notifications</h3>
       ${pushSupported()
         ? (pushOn
-          ? `<p class="m-0">✅ इस फ़ोन पर सूचनाएँ चालू हैं।</p>`
-          : `<p class="muted mt-0">नई सूचना, टेस्ट और जवाब सीधे फ़ोन पर पाएँ — ऐप बंद होने पर भी।</p><button class="gold w-full" id="profPush">📲 Enable Phone Notifications</button>`)
-        : `<p class="muted m-0">यह ब्राउज़र फ़ोन सूचना नहीं देता — ऐप को Chrome में खोलें।</p>`}
+          ? `<p class="m-0">✅ Notifications are on for this phone.</p>`
+          : `<p class="muted mt-0">Get new notices, tests and replies straight on your phone — even when the app is closed.</p><button class="gold w-full" id="profPush">📲 Enable Phone Notifications</button>`)
+        : `<p class="muted m-0">This browser cannot send phone notifications — open the app in Chrome.</p>`}
     </div>
     <div class="card"><h3>🔑 Change Password</h3>
       <label>Current Password</label><input type="password" id="np0" autocomplete="current-password" placeholder="Current password">
@@ -5013,7 +5047,7 @@ async function renderTop() {
           <b>${medals[i] || (i + 1) + "."} ${esc(r.full_name)}${r.student_id === me.id ? " (You)" : ""}</b>
           <span class="pill ${i === 0 ? "green" : ""}">${r.avg_pct}% average</span>
         </div>
-        <div class="s muted mt-4">Tests: ${r.tests_given} (best score per test)</div>
+        <div class="s muted mt-4">Tests completed: ${r.tests_given} (best score per test)</div>
       </div>`).join("") || `<div class="card"><p class="muted">No one has taken a test yet — the ranking will appear here after the first test.</p></div>`}`;
   $app.querySelectorAll("[data-tclass]").forEach(b => b.onclick = () => { topClass = b.dataset.tclass; renderTop(); });
 }
@@ -5506,7 +5540,7 @@ async function renderTutor() {
   $app.querySelectorAll("[data-sayidx]").forEach(b => b.onclick = () => speakText(tutorChat[+b.dataset.sayidx].text, b));
   $app.querySelectorAll("[data-copyidx]").forEach(b => b.onclick = () => {
     const txt = tutorChat[+b.dataset.copyidx]?.text || "";
-    if (navigator.clipboard && txt) navigator.clipboard.writeText(txt).then(() => toast("📋 उत्तर कॉपी हो गया"), () => toast("कॉपी नहीं हो सका"));
+    if (navigator.clipboard && txt) navigator.clipboard.writeText(txt).then(() => toast("📋 Answer copied"), () => toast("Could not copy"));
   });
   $app.querySelectorAll("[data-tchip]").forEach(b => b.onclick = () => send(b.dataset.tchip));
   $app.querySelectorAll("[data-tmode]").forEach(b => b.onclick = () => { tutorMode = b.dataset.tmode; renderTutor(); });

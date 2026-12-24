@@ -16,13 +16,32 @@ export function aiMath(t) {
   return t;
 }
 
+/* v135: AI jawab me chipke shabd theek karo — "हलx = 2औरx = 3",
+   "ऊर्जाATP(...)" — Devanagari<->Latin/ank seema par space, aur
+   Devanagari ke saath chipka Arabic-script kachra hatao. Code span
+   surakshit rakhe jate hain taaki formula/code na bigde. */
+export function aiFixSpacing(s) {
+  s = String(s || "");
+  s = s.replace(/([\u0900-\u097F])[\u0600-\u06FF\u0750-\u077F]+/g, "$1");
+  s = s.replace(/[\u0600-\u06FF\u0750-\u077F]+([\u0900-\u097F])/g, "$1");
+  s = s.replace(/([\u0900-\u097F])([A-Za-z])/g, "$1 $2");
+  s = s.replace(/([A-Za-z])([\u0900-\u097F])/g, "$1 $2");
+  s = s.replace(/([0-9])([\u0900-\u097F])/g, "$1 $2");
+  return s;
+}
+
 export function aiInline(s) {
+  const codeSpans = [];
+  s = s.replace(/`([^`]+)`/g, (m, inner) => { codeSpans.push(inner); return "\u0001" + (codeSpans.length - 1) + "\u0002"; });
+  s = aiFixSpacing(s);
   s = s.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/__([^_]+)__/g, "<b>$1</b>");
   s = s.replace(/\$\$([^$]+)\$\$/g, (m, inner) => aiMath(inner));
   s = s.replace(/\$([^$]+)\$/g, (m, inner) => aiMath(inner));
   s = aiMath(s);
   s = s.replace(/(^|[^*\w])\*([^*\n]+)\*/g, "$1<i>$2</i>");
-  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/(<\/(?:b|i)>)(?=[\w\u0900-\u097F])/g, "$1 ");
+  s = s.replace(/([\w\u0900-\u097F])(<(?:b|i)>)/g, "$1 $2");
+  s = s.replace(/\u0001(\d+)\u0002/g, (m, i) => "<code>" + codeSpans[+i] + "</code>");
   return s;
 }
 
