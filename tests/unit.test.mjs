@@ -134,6 +134,19 @@ test("aiHTML formats math/markdown safely and escapes raw HTML tags", () => {
   assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
 });
 
+test("aiHTML spacing: v135/v136 live-QA stuck-word samples", () => {
+  const cases = [
+    ["हलx = 2औरx = 3होंगे", "हल x = 2 और x = 3 होंगे"],
+    ["चरण 1:बीच के पद", "चरण 1: बीच के पद"],
+    ["-5xको", "-5x को"],
+    ["x = 2याx = 3", "x = 2 या x = 3"],
+    ["ऊर्जाATP(एडेनोसिन)", "ऊर्जा ATP(एडेनोसिन)"],
+  ];
+  for (const [input, expected] of cases) {
+    assert.ok(aiHTML(input).includes(expected), `${input} -> ${aiHTML(input)}`);
+  }
+});
+
 test("unsubscribeRealtime cleans up active Supabase channel without throwing", () => {
   let removed = 0;
   const fakeChannel = {

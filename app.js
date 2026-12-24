@@ -9,7 +9,7 @@ import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, s
 let _csvMod = null, _mediaMod = null, _aiFmtMod = null;
 const loadCSV = () => _csvMod || (_csvMod = import("./js/csv.js?v=3"));
 const loadMedia = () => _mediaMod || (_mediaMod = import("./js/media.js?v=2"));
-const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=2"));
+const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=136"));
 async function downloadCSV(...args) { return (await loadCSV()).downloadCSV(...args); }
 function enhanceFilePicker(el, opts) { if (el) loadMedia().then((m) => m.enhanceFilePicker(el, opts)).catch(() => {}); }
 
@@ -915,9 +915,11 @@ function renderShell() {
   }
   // v134: tab badalte hi turant skeleton — purani screen naye header ke
   // neeche latki nahi rahegi (Leaderboard/Notices/Live par dikha tha).
-  // Tutor chhoda hai taaki streaming chat flicker na kare; cached screens
-  // usi frame me skeleton ko asli content se badal deti hain.
-  if (tabChanged && tab !== "tutor") $app.innerHTML = skeletonHTML("list");
+  // v136: Tutor par bhi skeleton — renderTutor async hai (ai-format lazy
+  // load), bina skeleton ke purani screen Tutor header ke neeche latakti thi.
+  // tabChanged matlab doosre tab se aa rahe hain, streaming flicker ka risk
+  // nahi; Tutor ke andar re-render par skeleton nahi lagta.
+  if (tabChanged) $app.innerHTML = skeletonHTML("list");
   ({ home: renderHome, study: renderStudy, tests: renderTests, fees: isStaff() ? renderFeesPage : renderFeesStudent, doubts: renderDoubts, tutor: renderTutor, live: renderLive, top: renderTop, notif: renderNotifs, homework: renderHomework, attendance: renderAttendance, timetable: renderTimetable, manage: renderManage, users: renderUsers, studio: renderStudio, grading: renderGrading, more: renderMore, profile: renderProfile }[tab] || renderHome)();
   linkLabelsSoon();
 }
@@ -1559,7 +1561,7 @@ let _pendingFeeTab = null;
 async function getStaffFeesMod() {
   if (_staffFeesMod) return _staffFeesMod;
   if (!_staffFeesPromise) {
-    _staffFeesPromise = import("./js/staff-fees.min.js?v=1").then((m) => {
+    _staffFeesPromise = import("./js/staff-fees.min.js?v=136").then((m) => {
       _staffFeesMod = m.createStaffFees({
         sb, $app,
         getMe: () => me,
@@ -1847,7 +1849,7 @@ let _staffUsersPromise = null;
 async function getStaffUsersMod() {
   if (_staffUsersMod) return _staffUsersMod;
   if (!_staffUsersPromise) {
-    _staffUsersPromise = import("./js/staff-users.min.js?v=1").then((m) => {
+    _staffUsersPromise = import("./js/staff-users.min.js?v=136").then((m) => {
       _staffUsersMod = m.createStaffUsers({
         sb, $app,
         getMe: () => me,
@@ -6433,7 +6435,7 @@ let _studioPromise = null;
 async function getStudioMod() {
   if (_studioMod) return _studioMod;
   if (!_studioPromise) {
-    _studioPromise = import("./js/studio.min.js?v=1").then((m) => {
+    _studioPromise = import("./js/studio.min.js?v=136").then((m) => {
       _studioMod = m.createStudio({
         sb, $app,
         getMe: () => me,

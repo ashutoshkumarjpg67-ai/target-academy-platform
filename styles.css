@@ -2420,3 +2420,9 @@ button.icon-btn{width:42px; height:42px; min-height:42px}
 .fee-list > .fee-card,.fee-list > .test-card,.v45rows > .item,.flash-grid > .flash,.tut-grid > .tut-sug,.qa-grid3 > .qa,.stats > .stat,.cal-grid{
   animation:taFadeIn .12s ease-out both; animation-delay:0ms !important;
 }
+
+/* v136: sticky Previous/Next bar mobile par "Mark for Review" ko dhak raha tha —
+   nav do rows ka hai, buttons wrap hone par aur uncha; card ke neeche nav se
+   zyada scroll jagah taaki markrow hamesha nav ke upar tak scroll ho sake */
+.qcard{margin-bottom:184px; padding-bottom:18px}
+.markrow{scroll-margin-bottom:196px}

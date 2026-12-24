@@ -27,6 +27,10 @@ export function aiFixSpacing(s) {
   s = s.replace(/([\u0900-\u097F])([A-Za-z])/g, "$1 $2");
   s = s.replace(/([A-Za-z])([\u0900-\u097F])/g, "$1 $2");
   s = s.replace(/([0-9])([\u0900-\u097F])/g, "$1 $2");
+  /* v136: live QA me phir chipka mila — "चरण 1:बीच", "चरण1", "(ATP)ऊर्जा" */
+  s = s.replace(/([:;])([\u0900-\u097F])/g, "$1 $2");
+  s = s.replace(/([\u0900-\u097F])([0-9])/g, "$1 $2");
+  s = s.replace(/([\]\)])([\u0900-\u097F])/g, "$1 $2");
   return s;
 }
 
