@@ -2470,3 +2470,38 @@ button.icon-btn{width:42px; height:42px; min-height:42px}
   border-radius:999px; padding:2px 10px; margin:2px 0 10px;
 }
 .nb-doc > :first-child,.note-body > :first-child{margin-top:0}
+
+/* v139: MATH typography — fractions, sub/sup, variables, equation pill.
+   Notes (.nb-doc/.note-body) + test explanations (.expl-box) dono me. */
+.nb-math{
+  font-family:Georgia,"Times New Roman","Noto Serif Devanagari",serif;
+  font-style:italic; font-size:1.07em; letter-spacing:.01em; color:var(--ink);
+}
+.nb-fn{font-style:normal}
+.nb-num{
+  font-family:Georgia,"Times New Roman",serif; font-size:1.04em;
+  font-variant-numeric:tabular-nums; color:var(--ink);
+}
+.nb-op{font-size:1.05em; font-weight:600; color:var(--ink)}
+.nb-doc sub,.note-body sub,.expl-box sub{
+  font-size:.74em; line-height:0; vertical-align:-.3em; font-style:normal;
+}
+.nb-doc sup,.note-body sup,.expl-box sup{
+  font-size:.74em; line-height:0; vertical-align:.55em; font-style:normal;
+}
+.nb-frac{
+  display:inline-flex; flex-direction:column; align-items:center;
+  vertical-align:middle; margin:.08em .22em; line-height:1.25;
+  font-size:.94em; text-align:center;
+}
+.nb-frac .nb-numr{padding:0 .4em .04em; border-bottom:1.6px solid currentColor}
+.nb-frac .nb-den{padding:.04em .4em 0}
+.nb-sqrt{border-top:1.6px solid currentColor; padding:0 .18em}
+.nb-eq{
+  display:inline-flex; flex-wrap:wrap; align-items:center;
+  gap:.05em .3em; vertical-align:middle;
+  background:var(--goldsoft); border:1px solid var(--line);
+  border-radius:12px; padding:.16em .55em; margin:.18em .12em;
+  font-size:1.03em; line-height:1.5; max-width:100%;
+}
+.nb-q .nb-eq{background:transparent; border-color:transparent; padding:.05em .2em}

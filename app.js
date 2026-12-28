@@ -9,7 +9,7 @@ import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, s
 let _csvMod = null, _mediaMod = null, _aiFmtMod = null;
 const loadCSV = () => _csvMod || (_csvMod = import("./js/csv.js?v=3"));
 const loadMedia = () => _mediaMod || (_mediaMod = import("./js/media.js?v=2"));
-const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=138"));
+const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=139"));
 async function downloadCSV(...args) { return (await loadCSV()).downloadCSV(...args); }
 function enhanceFilePicker(el, opts) { if (el) loadMedia().then((m) => m.enhanceFilePicker(el, opts)).catch(() => {}); }
 
@@ -1530,7 +1530,7 @@ let _pendingFeeTab = null;
 async function getStaffFeesMod() {
   if (_staffFeesMod) return _staffFeesMod;
   if (!_staffFeesPromise) {
-    _staffFeesPromise = import("./js/staff-fees.min.js?v=138").then((m) => {
+    _staffFeesPromise = import("./js/staff-fees.min.js?v=139").then((m) => {
       _staffFeesMod = m.createStaffFees({
         sb, $app,
         getMe: () => me,
@@ -1818,7 +1818,7 @@ let _staffUsersPromise = null;
 async function getStaffUsersMod() {
   if (_staffUsersMod) return _staffUsersMod;
   if (!_staffUsersPromise) {
-    _staffUsersPromise = import("./js/staff-users.min.js?v=138").then((m) => {
+    _staffUsersPromise = import("./js/staff-users.min.js?v=139").then((m) => {
       _staffUsersMod = m.createStaffUsers({
         sb, $app,
         getMe: () => me,
@@ -1869,6 +1869,92 @@ async function uploadTo(bucket, classId, file) {
 }
 
 
+/* v139: MATH typography — formula plain text (1/v, i_c, f₁) students ko
+   padhne me mushkil tha. mathHTML() escaped text ko asli math ki tarah
+   render karta hai: stacked fractions, bade sub/superscripts, italic
+   serif variables, tabular numbers, aur equation-chain soft highlight
+   pill me. Koi dependency nahi (KaTeX/MathJax bhaari padta), sirf CSS.
+   Notes + test explanations dono me lagta hai. Content text nahi badalta.
+   Generated HTML placeholder se surakshit rehta hai taaki baad wale
+   replace (operator spacing aadi) class="…" ke = ko na chhuen. */
+const _SUBMAP = { "₀": "0", "₁": "1", "₂": "2", "₃": "3", "₄": "4", "₅": "5", "₆": "6", "₇": "7", "₈": "8", "₉": "9", "ₑ": "e", "ₚ": "p", "ₘ": "m", "ₙ": "n" };
+const _SUPMAP = { "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9", "⁻": "−" };
+const _unsub = (s) => [...s].map(c => _SUBMAP[c] || c).join("");
+const _unsup = (s) => [...s].map(c => _SUPMAP[c] || c).join("");
+/* Ek math "core": number / trig / 2-bade-akshar (AP, PC) / ek variable,
+   optional subscript-superscript (unicode ya _x / ^x) ke saath. */
+const _CORE = String.raw`(?:\d+(?:\.\d+)?|sin|cos|tan|log|[A-Z]{2}|[A-Za-zλβωμθΔπδ])(?:[₀-₉ₑₚₘₙ]+|[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+|_[A-Za-z0-9]+|\^[0-9+\-]+|′)?`;
+const _TRIG = String.raw`(?:sin|cos|tan)\s*[A-Za-zθ]`;
+const _PAREN = String.raw`\([0-9A-Za-zλβωμθΔπδ₀-₉²³⁴+\-−× ]{1,16}\)`;
+const _FRACPART = String.raw`(?:${_PAREN}|${_TRIG}|(?:${_CORE}){1,3})`;
+const _FRAC_RE = new RegExp(
+  String.raw`(?<![A-Za-z0-9_])(${_FRACPART})\s*/\s*(${_FRACPART})(?![A-Za-z0-9_])`, "g");
+const _TOK = String.raw`(?:\d+(?:\.\d+)?\s?°|${_FRACPART}(?:\s*/\s*${_FRACPART})?(?:\s(?:cm|mm|km|kg|kPa|Pa|dyne|D|m))?)`;
+const _CHAIN_RE = new RegExp(
+  String.raw`(?<![A-Za-z0-9_])[+\-−]?${_TOK}(?:\s*(?:=|⇒|→|∝|≤|≥|<|>|\+|−|×|÷)\s*[+\-−]?${_TOK})+`, "g");
+
+function _mathInline(t, store) {
+  const keep = (html) => { store.push(html); return "\u0001" + (store.length - 1) + "\u0002"; };
+  /* Stacked fraction: 1/v, h₂/h₁, (f₂−f₁)/(f₁f₂), sin i / sin r */
+  t = t.replace(_FRAC_RE, (m, num, den, off, whole) => {
+    /* (Pa) / N — band koshthak ke andar ka shabd numerator nahi hai;
+       lekin (1/R₁ − …) me ank wala fraction banna chahiye. */
+    if (whole[off - 1] === "(" && !/^[0-9(]/.test(num)) return m;
+    if (/^\(\s*[A-Za-z]{2,}\s*\)$/.test(num)) return m; /* (Pa) / N */
+    const strip = (s) => s.replace(/^\((.*)\)$/, "$1");
+    return keep(`<span class="nb-frac"><span class="nb-numr">${_mathInline(strip(num), store)}</span><span class="nb-den">${_mathInline(strip(den), store)}</span></span>`);
+  });
+  /* √x aur √(…) */
+  t = t.replace(/√\s*\(([^)]{1,24})\)/g, (m, x) => keep(`<span class="nb-math">√</span><span class="nb-sqrt">${_mathInline(x, store)}</span>`));
+  t = t.replace(/√\s*([0-9A-Za-zλβωμθΔπδ]+)/g, (m, x) => keep(`<span class="nb-math">√</span><span class="nb-sqrt">${_mathInline(x, store)}</span>`));
+  /* variable_sub / variable^sup / unicode sub-sup — bade, padhne layak */
+  t = t.replace(/([A-Za-zλβωμθΔπδ])_([A-Za-z0-9]+)/g,
+    (m, v, s) => keep(`<span class="nb-math">${v}<sub>${s}</sub></span>`));
+  t = t.replace(/(\d+)([⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+)/g,
+    (m, v, s) => keep(`<span class="nb-num">${v}<sup>${_unsup(s)}</sup></span>`));
+  t = t.replace(/([A-Za-zλβωμθΔπδ])\^([0-9+\-]+)/g,
+    (m, v, s) => keep(`<span class="nb-math">${v}<sup>${s.replace(/-/g, "−")}</sup></span>`));
+  t = t.replace(/([A-Za-zλβωμθΔπδ])([₀-₉ₑₚₘₙ]+)/g,
+    (m, v, s) => keep(`<span class="nb-math">${v}<sub>${_unsub(s)}</sub></span>`));
+  t = t.replace(/([A-Za-zλβωμθΔπδ])([⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+)/g,
+    (m, v, s) => keep(`<span class="nb-math">${v}<sup>${_unsup(s)}</sup></span>`));
+  /* number + variable/unit/degree: 3f, 1.5f, 90°, 25 cm, 2π, 10 D */
+  t = t.replace(/(?<![0-9A-Za-z])(\d+(?:\.\d+)?)(\s?)(°|π|λ|cm|mm|km|kg|kPa|Pa|dyne|[A-Za-z])(?![A-Za-z])/g,
+    (m, n, sp, u) => keep(`<span class="nb-num">${n}</span><span class="nb-math">${sp && u !== "°" ? " " : ""}${u}</span>`));
+  /* sin i / cos θ — function naam seedha, variable italic */
+  t = t.replace(/\b(sin|cos|tan|log)\s+([A-Za-zθ])(?![A-Za-z])/g,
+    (m, fn, v) => keep(`<span class="nb-math"><span class="nb-fn">${fn}</span> ${v}</span>`));
+  /* Greek akshar hamesha math italic (nλ, δm me bhi) */
+  t = t.replace(/[λβωμθΔπδ]/g, (g) => keep(`<span class="nb-math">${g}</span>`));
+  /* akela variable (Hindi vakya me f, u, v, D, A …) — English 'a' chhodo,
+     'I' sirf operator ke paas; H2O jaise chipke akshar nahi chhedo */
+  t = t.replace(/(?<![A-Za-z0-9;'’])([A-HJ-Zb-hj-z])(?![A-Za-z0-9])/g,
+    (m, v) => keep(`<span class="nb-math">${v}</span>`));
+  t = t.replace(/(?<![A-Za-z0-9])([Iai])(?=\s*[=∝≤≥<>])/g,
+    (m, v) => keep(`<span class="nb-math">${v}</span>`));
+  /* operators saaf aur thode bade */
+  t = t.replace(/\s*(=|⇒|→|∝|≤|≥|×|÷|±|∴)\s*/g, (m, op) => " " + keep(`<span class="nb-op">${op}</span>`) + " ");
+  return t;
+}
+function mathHTML(text) {
+  const raw = String(text ?? "");
+  const store = [];
+  const render = (s) => _mathInline(esc(s), store);
+  /* Equation chain (= / ⇒ wala) soft highlight pill me; baaki inline. */
+  let out = "", last = 0;
+  for (const m of raw.matchAll(_CHAIN_RE)) {
+    if (!/[=⇒∝≤≥]/.test(m[0])) continue;
+    out += render(raw.slice(last, m.index));
+    out += `<span class="nb-eq">${render(m[0].trim())}</span>`;
+    last = m.index + m[0].length;
+  }
+  out += render(raw.slice(last));
+  /* placeholders wapas asli HTML me (nested bhi — loop se) */
+  let prev;
+  do { prev = out; out = out.replace(/\u0001(\d+)\u0002/g, (m, i) => store[+i]); } while (out !== prev);
+  return out;
+}
+
 /* v138: note body ko CODE jaisa plain-text block nahi — normal Hindi
    prose ki tarah render karo: title, section heading, prashn (bold navy),
    uttar (label alag rang), paragraph spacing. Content text bilkul nahi
@@ -1879,7 +1965,7 @@ function renderNoteBody(el, body) {
   let seenDivider = false, headCount = 0, last = null;
   const add = (cls, text) => {
     const d = document.createElement("div");
-    d.className = cls; d.textContent = text;
+    d.className = cls; d.innerHTML = mathHTML(text);
     el.appendChild(d); last = d; return d;
   };
   for (const raw of lines) {
@@ -1894,7 +1980,8 @@ function renderNoteBody(el, body) {
     if (am) {
       const d = document.createElement("div"); d.className = "nb-a";
       const lab = document.createElement("span"); lab.className = "nb-a-lab"; lab.textContent = am[1] + ": ";
-      d.append(lab, document.createTextNode(am[2]));
+      const rest = document.createElement("span"); rest.innerHTML = mathHTML(am[2]);
+      d.append(lab, rest);
       el.appendChild(d); last = d; continue;
     }
     if (/^\[.*\d{4}.*\]$/.test(line)) { add("nb-tag", line); continue; }
@@ -1904,7 +1991,8 @@ function renderNoteBody(el, body) {
     if (isHead) { add("nb-h", line); continue; }
     if (/^([•\-–]|\(?[ivxIVX]{1,4}[.)])\s/.test(line)) { add("nb-li", line); continue; }
     if (last && (last.classList.contains("nb-a") || last.classList.contains("nb-p") || last.classList.contains("nb-q"))) {
-      last.appendChild(document.createTextNode(" " + line)); continue;
+      const cont = document.createElement("span"); cont.innerHTML = " " + mathHTML(line);
+      last.appendChild(cont); continue;
     }
     add("nb-p", line);
   }
@@ -3260,7 +3348,7 @@ async function renderGrading() {
       ${Array.isArray(r.options) && r.options.length ? `<div class="mt-sm">${r.options.map(o => `<div style="padding:8px 10px; border-radius:10px; border:1.5px solid var(--line); background:var(--card2); margin-top:6px"><b>${esc(o.key)}.</b> ${esc(o.text)}</div>`).join("")}</div>` : ""}
       <div style="margin-top:10px; padding:10px 12px; border-radius:10px; background:var(--goldsoft); border:1.5px solid var(--gold); color:var(--ink)"><b>छात्र का जवाब:</b> ${esc(gradeAnsText(r.my_answer))}</div>
       ${r.model_answer ? `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:var(--ok-soft); border:1.5px solid var(--ok); color:var(--ink)"><b>Model answer:</b> ${esc(gradeAnsText(r.model_answer))}</div>` : `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:var(--bad-soft); border:1.5px solid var(--bad); color:var(--ink)"><b>⚠️ Model answer set नहीं है</b> — अपने विवेक से marks दें और Question Bank में model answer जोड़ दें।</div>`}
-      ${r.explanation ? `<div class="expl-box">💡 <b>Explanation:</b> ${esc(r.explanation)}</div>` : ""}
+      ${r.explanation ? `<div class="expl-box">💡 <b>Explanation:</b> ${mathHTML(r.explanation)}</div>` : ""}
       <div class="row" style="margin-top:12px; gap:8px; flex-wrap:wrap; align-items:center">
         <input type="number" id="gr-marks-${i}" min="0" max="${r.q_marks}" step="0.5" value="${r.is_correct !== null ? r.marks_awarded : (gradingTyped[r.attempt_id + ":" + r.question_id] ?? "")}" placeholder="0–${r.q_marks}" style="width:110px">
         <span class="muted">/ ${plural(r.q_marks, "mark", "marks")}</span>
@@ -3329,7 +3417,7 @@ async function previewTest(test) {
         <div class="s">${esc(q.qtype)} • ${q.marks} marks • Match layout</div>
         ${questionImageHTML(q.image_path)}
         ${opts.map((o, oi) => `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; border:1.5px solid ${corr.includes(String(o.key)) ? "var(--ok)" : "var(--line)"}; background:${corr.includes(String(o.key)) ? "var(--ok-soft)" : "var(--card)"}"><b>(${"abcdefgh"[oi] || esc(String(o.key).toLowerCase())})</b> ${esc(o.text)} ${corr.includes(String(o.key)) ? "✅" : ""}</div>`).join("")}
-        ${q.explanation ? `<p class="muted mt-sm">💡 ${esc(q.explanation)}</p>` : ""}
+        ${q.explanation ? `<p class="muted mt-sm">💡 ${mathHTML(q.explanation)}</p>` : ""}
       </div>`;
       }
       return `<div class="card">
@@ -3338,7 +3426,7 @@ async function previewTest(test) {
         ${questionImageHTML(q.image_path)}
         ${opts.length ? opts.map(o => `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; border:1.5px solid ${corr.includes(String(o.key)) ? "var(--ok)" : "var(--line)"}; background:${corr.includes(String(o.key)) ? "var(--ok-soft)" : "var(--card)"}"><b>${esc(o.key)}.</b> ${esc(o.text)} ${corr.includes(String(o.key)) ? "✅" : ""}</div>`).join("")
           : (corr.length ? `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:var(--ok-soft); border:1.5px solid var(--ok)"><b>Answer:</b> ${esc(corr.join(", "))}</div>` : "")}
-        ${q.explanation ? `<p class="muted mt-sm">💡 ${esc(q.explanation)}</p>` : ""}
+        ${q.explanation ? `<p class="muted mt-sm">💡 ${mathHTML(q.explanation)}</p>` : ""}
       </div>`;
     }).join("")}
     <div class="card"><button class="light w-full" id="pv_back2">← Back to Tests</button></div>`;
@@ -3919,7 +4007,7 @@ function explHTML(fb, { showRightText = false } = {}) {
     : fb.is_correct ? "✅ <b>सही उत्तर!</b> बहुत बढ़िया 🎉"
     : showRightText && rightList.length ? `❌ <b>गलत उत्तर</b> — सही उत्तर: <b>${esc(rightList.join(" / "))}</b>`
     : "❌ <b>गलत उत्तर</b> — सही विकल्प ऊपर हरे रंग में दिखाया गया है।";
-  return `<div class="expl-box">${head}${fb.explanation ? `<br>💡 <b>Explanation:</b> ${esc(fb.explanation)}` : ""}</div>`;
+  return `<div class="expl-box">${head}${fb.explanation ? `<br>💡 <b>Explanation:</b> ${mathHTML(fb.explanation)}` : ""}</div>`;
 }
 const questionImageURL = (path) => _qImgURL(path, SUPABASE_URL);
 function questionImageHTML(path) {
@@ -4401,7 +4489,7 @@ function reviewRowHTML(r) {
     </div>
     ${opts.length ? opts.map((o, oi) => `<div class="option ${rightArr.includes(String(o.key)) ? "right" : mineArr.includes(String(o.key)) ? "wrong" : ""}" style="cursor:default"><span class="k">${esc(o.key === "true" ? "✓" : o.key === "false" ? "✗" : ("ABCDEFGH"[oi] || o.key))}</span>${esc(o.text)}</div>`).join("")
       : `<div class="s mt-xs">Your answer: <b>${mine === null ? "— (not given)" : esc(mineArr.join(", "))}</b><br>Correct answer: <b>${esc(rightArr.join(", ") || "—")}</b></div>`}
-    ${r.explanation ? `<div class="expl-box">💡 <b>Explanation:</b> ${esc(r.explanation)}</div>` : ""}
+    ${r.explanation ? `<div class="expl-box">💡 <b>Explanation:</b> ${mathHTML(r.explanation)}</div>` : ""}
   </div>`;
 }
 function reviewHasAnswer(r) {
@@ -6437,7 +6525,7 @@ let _studioPromise = null;
 async function getStudioMod() {
   if (_studioMod) return _studioMod;
   if (!_studioPromise) {
-    _studioPromise = import("./js/studio.min.js?v=138").then((m) => {
+    _studioPromise = import("./js/studio.min.js?v=139").then((m) => {
       _studioMod = m.createStudio({
         sb, $app,
         getMe: () => me,
