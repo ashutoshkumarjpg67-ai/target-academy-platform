@@ -9,7 +9,7 @@ import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, s
 let _csvMod = null, _mediaMod = null, _aiFmtMod = null;
 const loadCSV = () => _csvMod || (_csvMod = import("./js/csv.js?v=3"));
 const loadMedia = () => _mediaMod || (_mediaMod = import("./js/media.js?v=2"));
-const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=141"));
+const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=142"));
 async function downloadCSV(...args) { return (await loadCSV()).downloadCSV(...args); }
 function enhanceFilePicker(el, opts) { if (el) loadMedia().then((m) => m.enhanceFilePicker(el, opts)).catch(() => {}); }
 
@@ -1530,7 +1530,7 @@ let _pendingFeeTab = null;
 async function getStaffFeesMod() {
   if (_staffFeesMod) return _staffFeesMod;
   if (!_staffFeesPromise) {
-    _staffFeesPromise = import("./js/staff-fees.min.js?v=141").then((m) => {
+    _staffFeesPromise = import("./js/staff-fees.min.js?v=142").then((m) => {
       _staffFeesMod = m.createStaffFees({
         sb, $app,
         getMe: () => me,
@@ -1818,7 +1818,7 @@ let _staffUsersPromise = null;
 async function getStaffUsersMod() {
   if (_staffUsersMod) return _staffUsersMod;
   if (!_staffUsersPromise) {
-    _staffUsersPromise = import("./js/staff-users.min.js?v=141").then((m) => {
+    _staffUsersPromise = import("./js/staff-users.min.js?v=142").then((m) => {
       _staffUsersMod = m.createStaffUsers({
         sb, $app,
         getMe: () => me,
@@ -6525,7 +6525,7 @@ let _studioPromise = null;
 async function getStudioMod() {
   if (_studioMod) return _studioMod;
   if (!_studioPromise) {
-    _studioPromise = import("./js/studio.min.js?v=141").then((m) => {
+    _studioPromise = import("./js/studio.min.js?v=142").then((m) => {
       _studioMod = m.createStudio({
         sb, $app,
         getMe: () => me,
