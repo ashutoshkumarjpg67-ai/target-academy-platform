@@ -9,7 +9,7 @@ import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, s
 let _csvMod = null, _mediaMod = null, _aiFmtMod = null;
 const loadCSV = () => _csvMod || (_csvMod = import("./js/csv.js?v=3"));
 const loadMedia = () => _mediaMod || (_mediaMod = import("./js/media.js?v=2"));
-const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=142"));
+const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=143"));
 async function downloadCSV(...args) { return (await loadCSV()).downloadCSV(...args); }
 function enhanceFilePicker(el, opts) { if (el) loadMedia().then((m) => m.enhanceFilePicker(el, opts)).catch(() => {}); }
 
@@ -1003,29 +1003,22 @@ async function renderHome() {
       // Single live uncached test_attempts query (never cached)
       sb.from("test_attempts").select("id,test_id,score,max_score,percent,passed,submitted_at,started_at,status").eq("student_id", me.id).order("started_at", { ascending: false }),
       sb.from("announcements").select("class_id,title,body,created_at,category").or(enrolledIds.length ? `class_id.is.null,class_id.in.(${enrolledIds.join(",")})` : "class_id.is.null").order("created_at", { ascending: false }).limit(4),
-      inMyClasses(sb.from("live_classes").select("title,class_id,starts_at,meet_link").gte("starts_at", new Date(Date.now() - 2 * 3600 * 1000).toISOString()).order("starts_at", { ascending: true }).limit(10)),
-      inMyClasses(sb.from("timetable_entries").select("class_id,subject_id,weekday,starts_at,ends_at").eq("weekday", todayWd)),
       sb.from("attendance").select("status").eq("student_id", me.id).order("on_date", { ascending: false }).limit(400),
       inMyClasses(sb.from("tests").select("id,class_id,subject_id,title,starts_at").eq("status", "published")),
-      inMyClasses(sb.from("assignments").select("id,class_id").eq("status", "published")),
-      sb.from("submissions").select("assignment_id,student_id").eq("student_id", me.id),
       sb.from("fee_records").select("amount,paid_amount").eq("student_id", me.id).is("deleted_at", null),
       getSignedAvatar(profile.photo_path),
     ]);
     if (mySeq !== navSeq) return;
-    if (firstErr(...homeRes.slice(0, 10))) { showLoadError("डैशबोर्ड • Dashboard", renderHome, firstErr(...homeRes.slice(0, 10))); return; }
-    const [{ data: subjects }, { data: allAtts }, { data: anns }, { data: lives }, { data: tt }, { data: att }, { data: pubTests }, { data: assigns }, { data: subs }, { data: feeRecs }, { data: sg }] = homeRes;
+    if (firstErr(...homeRes.slice(0, 6))) { showLoadError("डैशबोर्ड • Dashboard", renderHome, firstErr(...homeRes.slice(0, 6))); return; }
+    const [{ data: subjects }, { data: allAtts }, { data: anns }, { data: att }, { data: pubTests }, { data: feeRecs }, { data: sg }] = homeRes;
     const liveAtts = (allAtts || []).filter(a => a.status === "in_progress");
     const attempts = (allAtts || []).filter(a => a.status !== "in_progress")
       .sort((a, b) => String(b.submitted_at || "").localeCompare(String(a.submitted_at || "")));
     const greetPhoto = sg?.signedUrl || null;
-    const myLives = (lives || []).filter(l => enrolledIds.includes(l.class_id)).slice(0, 3);
     const clsNames = myClasses.map(c => c.name).join(", ");
     const isClass12 = /\b12\b|12th|xii|inter/i.test(clsNames);
     const testById = {}; (pubTests || []).forEach(t => { testById[t.id] = t; });
     const subById = {}; (subjects || []).forEach(s => { subById[s.id] = s; });
-    const todayTT = (tt || []).filter(e => enrolledIds.includes(e.class_id) && e.weekday === todayWd)
-      .sort((a, b) => String(a.starts_at).localeCompare(String(b.starts_at)));
     const attTotal = (att || []).length;
     const attPresent = (att || []).filter(r => r.status === "present").length;
     const attPct = attTotal ? Math.round((attPresent / attTotal) * 100) : null;
@@ -1050,8 +1043,6 @@ async function renderHome() {
     const nextTest = upcoming[0] || null;
     const feeDue = (feeRecs || []).reduce((s, r) => s + Math.max(0, +r.amount - +r.paid_amount), 0);
     const hasFeeRecs = (feeRecs || []).length > 0;
-    const mySubIds = new Set((subs || []).map(s => s.assignment_id));
-    const hwPending = (assigns || []).filter(a => enrolledIds.includes(a.class_id) && !mySubIds.has(a.id)).length;
     const recent = [...new Map((attempts || []).map(a => [a.test_id, a])).values()].slice(0, 3); // v135: ek test ek hi baar (retake duplicate nahi)
     const pillFor = (p) => p >= 75 ? `<span class="pill green">Excellent</span>` : p >= 50 ? `<span class="pill blue">Good</span>` : p >= 40 ? `<span class="pill gold">Fair</span>` : `<span class="pill red">Keep Practising</span>`;
     const mySubjList = (subjects || []).filter(s => enrolledIds.includes(s.class_id));
@@ -1170,18 +1161,16 @@ async function renderHome() {
     sb.from("test_attempts").select("student_id,score,max_score,percent,passed,submitted_at").neq("status", "in_progress").order("submitted_at", { ascending: false }).limit(4),
     sb.from("announcements").select("title,body,created_at,category").order("created_at", { ascending: false }).limit(3),
     sb.from("doubts").select("id", { count: "exact", head: true }).eq("status", "open"),
-    sb.from("live_classes").select("title,class_id,starts_at,meet_link").gte("starts_at", new Date(Date.now() - 2 * 3600 * 1000).toISOString()).order("starts_at", { ascending: true }).limit(10),
     isAdmin ? sb.rpc("ta_fee_summary", { p_month: istMonthPeriod() }) : Promise.resolve({ data: [], error: null }),
     sb.from("attendance").select("student_id,status").eq("on_date", todayISO),
-    sb.from("timetable_entries").select("class_id,subject_id,weekday,starts_at,ends_at").eq("weekday", todayWdS),
     fetchSubjects(),
     isAdmin ? sb.from("profiles").select("id", { count: "exact", head: true }).eq("role", "teacher") : sb.from("assignments").select("id", { count: "exact", head: true }).eq("status", "published"),
     isAdmin ? sb.from("fee_records").select("student_id,paid_amount,amount,fee_type,period,created_at").order("created_at", { ascending: false }).limit(3).is("deleted_at", null) : Promise.resolve({ data: [], error: null }),
     getSignedAvatar(profile.photo_path),
   ]);
   if (mySeq !== navSeq) return;
-  if (firstErr(...staffRes.slice(0, 14))) { showLoadError("डैशबोर्ड • Dashboard", renderHome, firstErr(...staffRes.slice(0, 14))); return; }
-  const [{ count: sc }, { count: qc }, { count: tc }, { data: recentUsers }, { data: recentAttempts }, { data: anns }, { count: dc }, { data: sLives }, { data: feeSumRows }, { data: attToday }, { data: ttAll }, { data: subjAll }, { count: roleExtraCount }, { data: recentFees }, { data: sg }] = staffRes;
+  if (firstErr(...staffRes.slice(0, 12))) { showLoadError("डैशबोर्ड • Dashboard", renderHome, firstErr(...staffRes.slice(0, 12))); return; }
+  const [{ count: sc }, { count: qc }, { count: tc }, { data: recentUsers }, { data: recentAttempts }, { data: anns }, { count: dc }, { data: feeSumRows }, { data: attToday }, { data: subjAll }, { count: roleExtraCount }, { data: recentFees }, { data: sg }] = staffRes;
   const knownProfMap = new Map((recentUsers || []).map(u => [u.id, u.full_name]));
   const profIds = [...new Set([...(recentAttempts || []).map(a => a.student_id), ...(recentFees || []).map(r => r.student_id)].filter(id => id && !knownProfMap.has(id)))];
   const { data: profs } = profIds.length ? await sb.from("profiles").select("id,full_name").in("id", profIds) : { data: [] };
@@ -1198,8 +1187,6 @@ async function renderHome() {
   const attPctToday = attMarked ? Math.round((attPresentN / attMarked) * 100) : null;
   const clsNameS = (id) => (myClasses.find(c => c.id === id) || {}).name || "";
   const subNameS = (id) => (subjAll || []).find(s => s.id === id)?.name || "क्लास";
-  const todayClasses = (ttAll || []).filter(e => e.weekday === todayWdS)
-    .sort((a, b) => String(a.starts_at).localeCompare(String(b.starts_at)));
   const todayStr = new Date().toLocaleDateString("hi-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
   const kpiHTML = isAdmin ? `
@@ -1530,7 +1517,7 @@ let _pendingFeeTab = null;
 async function getStaffFeesMod() {
   if (_staffFeesMod) return _staffFeesMod;
   if (!_staffFeesPromise) {
-    _staffFeesPromise = import("./js/staff-fees.min.js?v=142").then((m) => {
+    _staffFeesPromise = import("./js/staff-fees.min.js?v=143").then((m) => {
       _staffFeesMod = m.createStaffFees({
         sb, $app,
         getMe: () => me,
@@ -1818,7 +1805,7 @@ let _staffUsersPromise = null;
 async function getStaffUsersMod() {
   if (_staffUsersMod) return _staffUsersMod;
   if (!_staffUsersPromise) {
-    _staffUsersPromise = import("./js/staff-users.min.js?v=142").then((m) => {
+    _staffUsersPromise = import("./js/staff-users.min.js?v=143").then((m) => {
       _staffUsersMod = m.createStaffUsers({
         sb, $app,
         getMe: () => me,
@@ -1999,6 +1986,15 @@ function renderNoteBody(el, body) {
 }
 
 let studyDataCache = null; // v93: filter/tab/search par refetch nahi
+// v143 speed: notes ka poora body list me NAHI aata (34 notes ~700KB text tha);
+// sirf khulne par ek note ka body aata hai, phir object me cache.
+async function fetchNoteBody(note) {
+  if (!note) return "";
+  if (note.body != null) return note.body;
+  const { data } = await sb.from("notes").select("body").eq("id", note.id).maybeSingle();
+  note.body = data?.body || "";
+  return note.body;
+}
 async function renderStudy(force) {
   const mySeq = navSeq;
   const studyClassIds = myClasses.map(c => c.id);
@@ -2011,8 +2007,8 @@ async function renderStudy(force) {
     // v93: subjects/chapters cache se, baaki sab EK parallel round me
     // (pehle subjects sequential tha, phir dusra round).
     const notesQ = isStaff()
-      ? sb.from("notes").select("id,class_id,subject_id,chapter_id,title,description,body,file_path,status,created_at").order("created_at", { ascending: false })
-      : studyClsQ(sb.from("notes").select("id,class_id,subject_id,chapter_id,title,description,body,file_path,status,created_at").eq("status", "published").order("created_at", { ascending: false }));
+      ? sb.from("notes").select("id,class_id,subject_id,chapter_id,title,description,file_path,status,created_at").order("created_at", { ascending: false })
+      : studyClsQ(sb.from("notes").select("id,class_id,subject_id,chapter_id,title,description,file_path,status,created_at").eq("status", "published").order("created_at", { ascending: false }));
     const matsQ = isStaff()
       ? sb.from("materials").select("id,class_id,subject_id,chapter_id,title,description,kind,file_path,external_url,difficulty,status,created_at").order("created_at", { ascending: false })
       : studyClsQ(sb.from("materials").select("id,class_id,subject_id,chapter_id,title,description,kind,file_path,external_url,difficulty,status,created_at").eq("status", "published").order("created_at", { ascending: false }));
@@ -2088,7 +2084,7 @@ async function renderStudy(force) {
     if (!lm) { studyLesson = null; }
     else {
       const yt = ytIdOf(lm.external_url);
-      const relNote = (notes || []).find(n => n.chapter_id && lm.chapter_id && n.chapter_id === lm.chapter_id && n.class_id === lm.class_id && n.body);
+      const relNote = (notes || []).find(n => n.chapter_id && lm.chapter_id && n.chapter_id === lm.chapter_id && n.class_id === lm.class_id);
       $app.innerHTML = `
         <button class="light small" id="lessonBack">← Back to all Material</button>
         <div class="card" style="margin-top:12px; padding:0; overflow:hidden">
@@ -2113,7 +2109,7 @@ async function renderStudy(force) {
       const ld = document.getElementById("lessonDone");
       if (ld) ld.onclick = () => setDone("material", lm.id, !isDone("material", lm.id));
       const nb = document.getElementById("lessonNoteBody");
-      if (nb && relNote) renderNoteBody(nb, relNote.body || "");
+      if (nb && relNote) fetchNoteBody(relNote).then(b => { if (b) renderNoteBody(nb, b); else nb.closest(".card")?.remove(); });
       return;
     }
   }
@@ -2153,7 +2149,7 @@ async function renderStudy(force) {
           ${x.file_path ? `<button class="sact" data-open="${x._t}:${x.id}" title="Open / Download">⬇</button>` : ""}
           ${!isDone(x._t, x.id) ? `<button class="sact" data-done="${x._t}:${x.id}" title="Marked as Read">✓</button>` : `<span class="sact isdone" title="Marked as Read">✓</span>`}
         </div>
-        ${x._t === "note" && x.body && !inRecent ? `<div class="note-body sbody hidden" id="sbody-${x.id}"></div>` : ""}
+        ${x._t === "note" && !inRecent ? `<div class="note-body sbody hidden" id="sbody-${x.id}"></div>` : ""}
       </div>`;
     };
     const recentProg = (prog || []).filter(p => p.last_opened_at).sort((a, b) => new Date(b.last_opened_at) - new Date(a.last_opened_at)).slice(0, 3);
@@ -2199,7 +2195,7 @@ async function renderStudy(force) {
     const applyQ2 = () => { studyQuery = (sq2?.value || "").trim(); renderStudy(); };
     document.getElementById("studyGo")?.addEventListener("click", applyQ2);
     sq2?.addEventListener("keydown", (e) => { if (e.key === "Enter") applyQ2(); });
-    $app.querySelectorAll("[data-openrow]").forEach(el => el.onclick = () => {
+    $app.querySelectorAll("[data-openrow]").forEach(el => el.onclick = async () => {
       const [type, id] = el.dataset.openrow.split(":");
       const src = type === "note" ? (notes || []).find(n => n.id === +id) : (materials || []).find(m => m.id === +id);
       if (!src) return;
@@ -2207,7 +2203,7 @@ async function renderStudy(force) {
       // v100: khulne par note ke TOP (title + Close button) par scroll
       // karo — pehle poori body par "nearest" scroll top ko paar kar
       // jata tha aur Close button upar chhup jata tha.
-      if (src.body) { const b = document.getElementById("sbody-" + id); if (b) { const show = b.classList.contains("hidden"); b.classList.toggle("hidden", !show); b.innerHTML = ""; if (show) { const cb = document.createElement("button"); cb.type = "button"; cb.className = "light small sbody-close"; cb.textContent = "✕ Close"; cb.onclick = (ev) => { ev.stopPropagation(); b.classList.add("hidden"); b.innerHTML = ""; }; const tx = document.createElement("div"); tx.className = "nb-doc"; renderNoteBody(tx, src.body); b.append(cb, tx); (el.closest(".sitem") || b).scrollIntoView({ behavior: "smooth", block: "start" }); } } return; }
+      if (type === "note") { const b = document.getElementById("sbody-" + id); if (b) { const show = b.classList.contains("hidden"); b.classList.toggle("hidden", !show); b.innerHTML = ""; if (show) { b.innerHTML = '<p class="muted">Loading…</p>'; const bodyTxt = await fetchNoteBody(src); if (b.classList.contains("hidden")) return; b.innerHTML = ""; if (!bodyTxt) { if (src.file_path) { b.classList.add("hidden"); openStoredFile("notes-files", src.file_path); } else b.innerHTML = '<p class="muted">इस note में text नहीं है।</p>'; return; } const cb = document.createElement("button"); cb.type = "button"; cb.className = "light small sbody-close"; cb.textContent = "✕ Close"; cb.onclick = (ev) => { ev.stopPropagation(); b.classList.add("hidden"); b.innerHTML = ""; }; const tx = document.createElement("div"); tx.className = "nb-doc"; renderNoteBody(tx, bodyTxt); b.append(cb, tx); (el.closest(".sitem") || b).scrollIntoView({ behavior: "smooth", block: "start" }); } } return; }
       if (src.file_path) { openStoredFile(type === "note" ? "notes-files" : "materials", src.file_path); return; }
       if (src.external_url) openSafeLink(src.external_url);
     });
@@ -2231,13 +2227,13 @@ async function renderStudy(force) {
       <div>
         <div class="t">${type === "material" ? (KIND_ICON[x.kind] || "📄") + " " : "📗 "}${esc(x.title)}</div>
         <div class="s">${esc(clsName(x.class_id))} • ${esc(subName(x.subject_id))}${x.chapter_id ? " • " + esc(chapName(x.chapter_id)) : ""}${x.difficulty ? " • " + esc(x.difficulty) : ""}${x.description ? "<br>" + esc(x.description) : ""}</div>
-        ${type === "note" && x.body ? `<div class="note-body" id="body-${x.id}"></div>` : ""}
+        ${type === "note" ? `<div class="note-body" id="body-${x.id}"></div>` : ""}
       </div>
       <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-end">
         ${isStaff() ? `<span class="pill ${x.status === "published" ? "green" : ""}">${esc(x.status)}</span>` : ""}
         <div class="row" style="flex-wrap:nowrap">
           <button class="light small${isBm(type, x.id) ? " isbm" : ""}" data-bm="${type}:${x.id}" aria-pressed="${isBm(type, x.id)}">${isBm(type, x.id) ? "★" : "☆"}</button>
-          ${type === "note" && x.body ? `<button class="small" data-body="${x.id}">Read</button>` : ""}
+          ${type === "note" ? `<button class="small" data-body="${x.id}">Read</button>` : ""}
           ${x.file_path ? `<button class="small" data-open="${type}:${x.id}">Open</button>` : ""}
           ${x.external_url ? (type === "material" && (x.kind === "video_link" || ytIdOf(x.external_url)) ? `<button class="small" data-lesson="${x.id}">▶ Lesson</button>` : `<button class="small" data-ext="${x.id}">Open</button>`) : ""}
         </div>
@@ -2325,7 +2321,7 @@ async function renderStudy(force) {
     if (!title.trim()) return toast("Title खाली नहीं हो सकता");
     const patch = { title: title.trim() };
     if (type === "note") {
-      const body = await taPrompt("Note text", src.body || ""); if (body === null) return;
+      const body = await taPrompt("Note text", await fetchNoteBody(src)); if (body === null) return;
       patch.body = body.trim() || null;
     } else {
       const desc = await taPrompt("Description", src.description || ""); if (desc === null) return;
@@ -2338,9 +2334,11 @@ async function renderStudy(force) {
     if (error) return toast("त्रुटि: " + friendlyErr(error));
     toast("Saved ✅"); renderStudy(true);
   });
-  $app.querySelectorAll("[data-body]").forEach(b => b.onclick = () => {
+  $app.querySelectorAll("[data-body]").forEach(b => b.onclick = async () => {
     const el = document.getElementById("body-" + b.dataset.body);
-    if (el.childNodes.length) el.innerHTML = ""; else renderNoteBody(el, noteById(+b.dataset.body).body || "");
+    if (el.childNodes.length) { el.innerHTML = ""; return; }
+    el.innerHTML = '<p class="muted">Loading…</p>';
+    renderNoteBody(el, await fetchNoteBody(noteById(+b.dataset.body)));
   });
   $app.querySelectorAll("[data-bm]").forEach(b => b.onclick = () => { const [type, id] = b.dataset.bm.split(":"); toggleBm(type, +id); });
   $app.querySelectorAll("[data-done]").forEach(b => b.onclick = () => { const [type, id] = b.dataset.done.split(":"); setDone(type, +id, !isDone(type, +id)); });
@@ -6525,7 +6523,7 @@ let _studioPromise = null;
 async function getStudioMod() {
   if (_studioMod) return _studioMod;
   if (!_studioPromise) {
-    _studioPromise = import("./js/studio.min.js?v=142").then((m) => {
+    _studioPromise = import("./js/studio.min.js?v=143").then((m) => {
       _studioMod = m.createStudio({
         sb, $app,
         getMe: () => me,
