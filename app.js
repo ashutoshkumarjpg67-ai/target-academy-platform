@@ -9,7 +9,7 @@ import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, s
 let _csvMod = null, _mediaMod = null, _aiFmtMod = null;
 const loadCSV = () => _csvMod || (_csvMod = import("./js/csv.js?v=3"));
 const loadMedia = () => _mediaMod || (_mediaMod = import("./js/media.js?v=2"));
-const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=137"));
+const loadAiFormat = () => _aiFmtMod || (_aiFmtMod = import("./js/ai-format.js?v=138"));
 async function downloadCSV(...args) { return (await loadCSV()).downloadCSV(...args); }
 function enhanceFilePicker(el, opts) { if (el) loadMedia().then((m) => m.enhanceFilePicker(el, opts)).catch(() => {}); }
 
@@ -1530,7 +1530,7 @@ let _pendingFeeTab = null;
 async function getStaffFeesMod() {
   if (_staffFeesMod) return _staffFeesMod;
   if (!_staffFeesPromise) {
-    _staffFeesPromise = import("./js/staff-fees.min.js?v=137").then((m) => {
+    _staffFeesPromise = import("./js/staff-fees.min.js?v=138").then((m) => {
       _staffFeesMod = m.createStaffFees({
         sb, $app,
         getMe: () => me,
@@ -1818,7 +1818,7 @@ let _staffUsersPromise = null;
 async function getStaffUsersMod() {
   if (_staffUsersMod) return _staffUsersMod;
   if (!_staffUsersPromise) {
-    _staffUsersPromise = import("./js/staff-users.min.js?v=137").then((m) => {
+    _staffUsersPromise = import("./js/staff-users.min.js?v=138").then((m) => {
       _staffUsersMod = m.createStaffUsers({
         sb, $app,
         getMe: () => me,
@@ -1866,6 +1866,48 @@ async function uploadTo(bucket, classId, file) {
   const { error } = await sb.storage.from(bucket).upload(path, file);
   if (error) throw error;
   return path;
+}
+
+
+/* v138: note body ko CODE jaisa plain-text block nahi — normal Hindi
+   prose ki tarah render karo: title, section heading, prashn (bold navy),
+   uttar (label alag rang), paragraph spacing. Content text bilkul nahi
+   badalta, sirf structure banta hai. textContent se banta hai (safe). */
+function renderNoteBody(el, body) {
+  el.innerHTML = "";
+  const lines = String(body || "").replace(/\r\n?/g, "\n").split("\n");
+  let seenDivider = false, headCount = 0, last = null;
+  const add = (cls, text) => {
+    const d = document.createElement("div");
+    d.className = cls; d.textContent = text;
+    el.appendChild(d); last = d; return d;
+  };
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) { last = null; continue; }
+    if (/^[━─—_=\-]{6,}$/.test(line)) { seenDivider = true; const hr = document.createElement("div"); hr.className = "nb-rule"; el.appendChild(hr); last = null; continue; }
+    if (!seenDivider && headCount < 2 && line.length <= 90 && !/[।?]$/.test(line)) {
+      add(headCount === 0 ? "nb-title" : "nb-sub", line); headCount++; continue;
+    }
+    if (/^(प्रश्न|Q\.?|Question)\s*\d+/.test(line) || /^\d+[.)]\s+\S/.test(line)) { add("nb-q", line); continue; }
+    const am = line.match(/^(उत्तर|Ans(?:wer)?)\s*[:：]\s*(.*)$/);
+    if (am) {
+      const d = document.createElement("div"); d.className = "nb-a";
+      const lab = document.createElement("span"); lab.className = "nb-a-lab"; lab.textContent = am[1] + ": ";
+      d.append(lab, document.createTextNode(am[2]));
+      el.appendChild(d); last = d; continue;
+    }
+    if (/^\[.*\d{4}.*\]$/.test(line)) { add("nb-tag", line); continue; }
+    const isHead = line.length <= 95 && !/[।.,]$/.test(line) &&
+      (/^[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u.test(line) ||
+       /(प्रश्न|Questions?|Section|भाग|अध्याय|Chapter)\b/.test(line) && /[—–:(]/.test(line));
+    if (isHead) { add("nb-h", line); continue; }
+    if (/^([•\-–]|\(?[ivxIVX]{1,4}[.)])\s/.test(line)) { add("nb-li", line); continue; }
+    if (last && (last.classList.contains("nb-a") || last.classList.contains("nb-p") || last.classList.contains("nb-q"))) {
+      last.appendChild(document.createTextNode(" " + line)); continue;
+    }
+    add("nb-p", line);
+  }
 }
 
 let studyDataCache = null; // v93: filter/tab/search par refetch nahi
@@ -1983,7 +2025,7 @@ async function renderStudy(force) {
       const ld = document.getElementById("lessonDone");
       if (ld) ld.onclick = () => setDone("material", lm.id, !isDone("material", lm.id));
       const nb = document.getElementById("lessonNoteBody");
-      if (nb && relNote) nb.textContent = relNote.body || "";
+      if (nb && relNote) renderNoteBody(nb, relNote.body || "");
       return;
     }
   }
@@ -2077,7 +2119,7 @@ async function renderStudy(force) {
       // v100: khulne par note ke TOP (title + Close button) par scroll
       // karo — pehle poori body par "nearest" scroll top ko paar kar
       // jata tha aur Close button upar chhup jata tha.
-      if (src.body) { const b = document.getElementById("sbody-" + id); if (b) { const show = b.classList.contains("hidden"); b.classList.toggle("hidden", !show); b.innerHTML = ""; if (show) { const cb = document.createElement("button"); cb.type = "button"; cb.className = "light small sbody-close"; cb.textContent = "✕ Close"; cb.onclick = (ev) => { ev.stopPropagation(); b.classList.add("hidden"); b.innerHTML = ""; }; const tx = document.createElement("div"); tx.textContent = src.body; b.append(cb, tx); (el.closest(".sitem") || b).scrollIntoView({ behavior: "smooth", block: "start" }); } } return; }
+      if (src.body) { const b = document.getElementById("sbody-" + id); if (b) { const show = b.classList.contains("hidden"); b.classList.toggle("hidden", !show); b.innerHTML = ""; if (show) { const cb = document.createElement("button"); cb.type = "button"; cb.className = "light small sbody-close"; cb.textContent = "✕ Close"; cb.onclick = (ev) => { ev.stopPropagation(); b.classList.add("hidden"); b.innerHTML = ""; }; const tx = document.createElement("div"); tx.className = "nb-doc"; renderNoteBody(tx, src.body); b.append(cb, tx); (el.closest(".sitem") || b).scrollIntoView({ behavior: "smooth", block: "start" }); } } return; }
       if (src.file_path) { openStoredFile(type === "note" ? "notes-files" : "materials", src.file_path); return; }
       if (src.external_url) openSafeLink(src.external_url);
     });
@@ -2210,7 +2252,7 @@ async function renderStudy(force) {
   });
   $app.querySelectorAll("[data-body]").forEach(b => b.onclick = () => {
     const el = document.getElementById("body-" + b.dataset.body);
-    el.textContent = el.textContent ? "" : (noteById(+b.dataset.body).body || "");
+    if (el.childNodes.length) el.innerHTML = ""; else renderNoteBody(el, noteById(+b.dataset.body).body || "");
   });
   $app.querySelectorAll("[data-bm]").forEach(b => b.onclick = () => { const [type, id] = b.dataset.bm.split(":"); toggleBm(type, +id); });
   $app.querySelectorAll("[data-done]").forEach(b => b.onclick = () => { const [type, id] = b.dataset.done.split(":"); setDone(type, +id, !isDone(type, +id)); });
@@ -6395,7 +6437,7 @@ let _studioPromise = null;
 async function getStudioMod() {
   if (_studioMod) return _studioMod;
   if (!_studioPromise) {
-    _studioPromise = import("./js/studio.min.js?v=137").then((m) => {
+    _studioPromise = import("./js/studio.min.js?v=138").then((m) => {
       _studioMod = m.createStudio({
         sb, $app,
         getMe: () => me,
