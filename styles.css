@@ -2427,14 +2427,16 @@ button.icon-btn{width:42px; height:42px; min-height:42px}
 .qcard{margin-bottom:184px; padding-bottom:18px}
 .markrow{scroll-margin-bottom:196px}
 
-/* v138: Study/Notes typography — note body "coding jaisa" plain-text
+/* v140: colour-coded typography — chapter/topic BLUE, question RED,
+   section (Short/Long) teal, answer label orange, body neutral.
+   v138: Study/Notes typography — note body "coding jaisa" plain-text
    block lagta tha. Ab normal Hindi prose: bada font, khuli line-height,
    prashn/uttar alag, koi monospace/code-box nahi. */
-:root{--read-q:#1e3a5f; --read-lab:#b45309}
-[data-theme="dark"]{--read-q:#93c5fd; --read-lab:#fbbf24}
+:root{--read-chapter:#1d4ed8; --read-q:#b91c1c; --read-sec:#0f766e; --read-lab:#b45309}
+[data-theme="dark"]{--read-chapter:#60a5fa; --read-q:#f87171; --read-sec:#2dd4bf; --read-lab:#fbbf24}
 .sitem{align-items:flex-start; padding:15px 0}
 .sitem .sicon{margin-top:2px}
-.st-t{font-size:16px; font-weight:700; line-height:1.5; letter-spacing:0}
+.st-t{font-size:16px; font-weight:700; line-height:1.5; letter-spacing:0; color:var(--read-chapter)}
 .st-s{font-size:12.5px; line-height:1.6; margin-top:4px}
 .sacts{margin-top:2px}
 .filter-row select{padding:11px 12px; font-size:14px; line-height:1.4}
@@ -2449,12 +2451,12 @@ button.icon-btn{width:42px; height:42px; min-height:42px}
   font-size:16.5px; line-height:1.85; color:var(--ink2);
   max-width:68ch; overflow-wrap:break-word; margin-top:6px;
 }
-.nb-title{font-size:20px; font-weight:700; line-height:1.45; color:var(--ink); margin:2px 0 4px}
+.nb-title{font-size:20px; font-weight:700; line-height:1.45; color:var(--read-chapter); margin:2px 0 4px}
 .nb-sub{font-size:13.5px; font-weight:600; line-height:1.6; color:var(--muted); margin:0 0 2px}
 .nb-rule{border-top:2px solid var(--gold); opacity:.55; margin:14px 0 6px; border-radius:2px}
 .nb-h{
-  font-size:17px; font-weight:700; line-height:1.55; color:var(--ink);
-  margin:28px 0 12px; padding-left:12px; border-left:4px solid var(--gold);
+  font-size:17px; font-weight:700; line-height:1.55; color:var(--read-sec);
+  margin:28px 0 12px; padding-left:12px; border-left:4px solid var(--read-sec);
 }
 .nb-q{
   font-size:16.5px; font-weight:700; line-height:1.7; color:var(--read-q);
