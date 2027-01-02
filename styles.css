@@ -2508,3 +2508,7 @@ button.icon-btn{width:42px; height:42px; min-height:42px}
 }
 .nb-q .nb-eq{background:transparent; border-color:transparent; padding:.05em .2em}
 
+
+/* v144: rekhankit (underlined) part in question text */
+.qhl{color:#c62828; text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:3px; font-weight:800}
+[data-theme="dark"] .qhl{color:#ff8a80}

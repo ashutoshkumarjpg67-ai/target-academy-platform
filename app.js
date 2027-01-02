@@ -5,6 +5,9 @@ import { icon } from "./js/icons.js?v=1";
 import { applyBrandLogo, resetBrandLogoProbe } from "./js/branding.js?v=2";
 import { skeletonHTML, initOfflineBanner, recordStudyActivity, streakCardHTML, shareWhatsAppReport, cloudTTS, loadSnapshot, watchSnapshots, clearSnapshots, subscribeRealtime, unsubscribeRealtime } from "./js/enhancements.js?v=5";
 
+// [[...]] in question text = underlined/highlighted part (rekhankit), shown red+underline
+const qTextHTML = (s) => esc(s).replace(/\[\[([^\]]+)\]\]/g, '<span class="qhl">$1</span>');
+
 /* Lazy on-demand module loaders (v129): never downloaded/parsed during initial boot. */
 let _csvMod = null, _mediaMod = null, _aiFmtMod = null;
 const loadCSV = () => _csvMod || (_csvMod = import("./js/csv.js?v=3"));
@@ -3342,7 +3345,7 @@ async function renderGrading() {
     <div class="card">
       <div class="t">${esc(r.student_name || "Student")} • ${esc(r.test_title)}</div>
       <div class="s">${r.submitted_at ? new Date(r.submitted_at).toLocaleString("en-IN") : ""} • ${esc(qtypeLabel(r.qtype))} • ${plural(r.q_marks, "mark", "marks")}${r.is_correct !== null ? ` • अभी: ${plural(r.marks_awarded, "mark", "marks")}` : ""}</div>
-      <div style="margin-top:10px; font-weight:700">Q. ${esc(r.question_text)}</div>
+      <div style="margin-top:10px; font-weight:700">Q. ${qTextHTML(r.question_text)}</div>
       ${Array.isArray(r.options) && r.options.length ? `<div class="mt-sm">${r.options.map(o => `<div style="padding:8px 10px; border-radius:10px; border:1.5px solid var(--line); background:var(--card2); margin-top:6px"><b>${esc(o.key)}.</b> ${esc(o.text)}</div>`).join("")}</div>` : ""}
       <div style="margin-top:10px; padding:10px 12px; border-radius:10px; background:var(--goldsoft); border:1.5px solid var(--gold); color:var(--ink)"><b>छात्र का जवाब:</b> ${esc(gradeAnsText(r.my_answer))}</div>
       ${r.model_answer ? `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:var(--ok-soft); border:1.5px solid var(--ok); color:var(--ink)"><b>Model answer:</b> ${esc(gradeAnsText(r.model_answer))}</div>` : `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; background:var(--bad-soft); border:1.5px solid var(--bad); color:var(--ink)"><b>⚠️ Model answer set नहीं है</b> — अपने विवेक से marks दें और Question Bank में model answer जोड़ दें।</div>`}
@@ -3419,7 +3422,7 @@ async function previewTest(test) {
       </div>`;
       }
       return `<div class="card">
-        <div class="t">Question ${i + 1}. ${esc(q.question_text)}</div>
+        <div class="t">Question ${i + 1}. ${qTextHTML(q.question_text)}</div>
         <div class="s">${esc(q.qtype)} • ${q.marks} marks</div>
         ${questionImageHTML(q.image_path)}
         ${opts.length ? opts.map(o => `<div style="margin-top:8px; padding:10px 12px; border-radius:10px; border:1.5px solid ${corr.includes(String(o.key)) ? "var(--ok)" : "var(--line)"}; background:${corr.includes(String(o.key)) ? "var(--ok-soft)" : "var(--card)"}"><b>${esc(o.key)}.</b> ${esc(o.text)} ${corr.includes(String(o.key)) ? "✅" : ""}</div>`).join("")
@@ -4039,18 +4042,18 @@ function qBlockHTML(q, n) {
     const hint = q.qtype === "mcq_multi" ? `<p class="muted" style="margin:4px 0">Select all correct answers${run.test.instant_feedback && !fb ? ", then press Check Answer" : ""}</p>` : "";
     const multiChk = (q.qtype === "mcq_multi" && run.test.instant_feedback && !fb)
       ? `<div class="mt-sm"><button type="button" class="light small" data-multichk="${q.question_id}">✓ Check Answer</button></div>` : "";
-    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)}</div>${imgHTML}${hint}${body}${multiChk}</div>`;
+    return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${qTextHTML(q.question_text)}</div>${imgHTML}${hint}${body}${multiChk}</div>`;
   }
   if (q.qtype === "fill_blank") {
     const parts = String(q.question_text).split(/_____+/);
     const fbCls = fb ? (fb.is_correct ? " mok" : " mbad") : "";
     const blankIn = `<input class="blank-in${fbCls}" data-fillq="${q.question_id}" value="${esc(cur ?? "")}" placeholder="……"${fb ? " disabled" : ""}>`;
     // Old questions without _____ still get an answer box at the end.
-    const sentence = parts.length > 1 ? parts.map(p => esc(p)).join(blankIn) : `${esc(q.question_text)} ${blankIn}`;
+    const sentence = parts.length > 1 ? parts.map(p => esc(p)).join(blankIn) : `${qTextHTML(q.question_text)} ${blankIn}`;
     const chkBtn = (run.test.instant_feedback && !fb) ? `<div class="mt-sm"><button type="button" class="light small" data-fillchk="${q.question_id}">✓ Check Answer</button></div>` : "";
     return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${sentence}</div>${imgHTML}${chkBtn}${fb ? explHTML(fb, { showRightText: true }) : ""}</div>`;
   }
-  return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${esc(q.question_text)}</div>${imgHTML}
+  return `<div class="qblock" id="qq-${q.question_id}" data-n="${n}"><div class="qline"><span class="qno">${n}.</span> ${qTextHTML(q.question_text)}</div>${imgHTML}
     <textarea data-textq="${q.question_id}" placeholder="Write your answer here">${esc(cur ?? "")}</textarea>
     <p class="muted mt-4">The teacher will check this answer.</p></div>`;
 }
@@ -4480,7 +4483,7 @@ function reviewRowHTML(r) {
   const opts = Array.isArray(r.options) ? r.options : []; // v117: test wala shuffle kram hi review me (sortOptions kram tod deta tha)
   const partial = reviewIsPartial(r);
   return `<div style="padding:14px 0; border-bottom:1px solid var(--line)">
-    <div class="fw-700">Q${r._i + 1}. ${esc(r.question_text)}</div>
+    <div class="fw-700">Q${r._i + 1}. ${qTextHTML(r.question_text)}</div>
     ${questionImageHTML(r.image_path)}
     <div class="mt-xs">
       ${!mineArr.length ? `<span class="pill">Not Attempted</span>` : r.is_correct === null ? `<span class="pill gold">Teacher Will Check</span>` : r.is_correct ? `<span class="pill green">✅ Correct • +${r.marks_awarded} marks</span>` : partial ? `<span class="pill gold">🟡 Partial • +${r.marks_awarded}${r.q_marks ? `/${r.q_marks}` : ""} marks</span>` : `<span class="pill red">❌ Wrong • ${r.marks_awarded} marks</span>`}
